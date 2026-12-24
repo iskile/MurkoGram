@@ -144,6 +144,28 @@ public class NekoConfig {
 
     public static String cfAccountID = "";
     public static String cfApiToken = "";
+
+    public static final int AI_PROVIDER_OPENAI = 0;
+    public static final int AI_PROVIDER_ANTHROPIC = 1;
+    public static final int AI_PROVIDER_GEMINI = 2;
+
+    public static final String AI_OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
+    public static final String AI_OPENAI_DEFAULT_MODEL = "gpt-5-mini";
+    public static final String AI_ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-6";
+    public static final String AI_GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
+
+    public static int aiProvider = AI_PROVIDER_OPENAI;
+    public static String aiOpenAiBaseUrl = AI_OPENAI_DEFAULT_BASE_URL;
+    public static String aiOpenAiKey = "";
+    public static String aiOpenAiModel = AI_OPENAI_DEFAULT_MODEL;
+    public static String aiAnthropicKey = "";
+    public static String aiAnthropicModel = AI_ANTHROPIC_DEFAULT_MODEL;
+    public static String aiGeminiKey = "";
+    public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
+    public static String aiSummaryInstructions = "";
+    public static int aiSummaryMaxMessages = 300;
+    public static boolean aiSummaryButton = true;
+    public static boolean aiSummarySkipMuted = true;
     public static String externalTranslationProvider;
     public static String translationProvider = Translator.PROVIDER_GOOGLE;
     public static String translationTarget = "app";
@@ -250,6 +272,18 @@ public class NekoConfig {
             voiceEnhancements = preferences.getBoolean("voiceEnhancements", false);
             cfAccountID = preferences.getString("cfAccountID", "");
             cfApiToken = preferences.getString("cfApiToken", "");
+            aiProvider = preferences.getInt("aiProvider", AI_PROVIDER_OPENAI);
+            aiOpenAiBaseUrl = preferences.getString("aiOpenAiBaseUrl", AI_OPENAI_DEFAULT_BASE_URL);
+            aiOpenAiKey = preferences.getString("aiOpenAiKey", "");
+            aiOpenAiModel = preferences.getString("aiOpenAiModel", AI_OPENAI_DEFAULT_MODEL);
+            aiAnthropicKey = preferences.getString("aiAnthropicKey", "");
+            aiAnthropicModel = preferences.getString("aiAnthropicModel", AI_ANTHROPIC_DEFAULT_MODEL);
+            aiGeminiKey = preferences.getString("aiGeminiKey", "");
+            aiGeminiModel = preferences.getString("aiGeminiModel", AI_GEMINI_DEFAULT_MODEL);
+            aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
+            aiSummaryMaxMessages = preferences.getInt("aiSummaryMaxMessages", 300);
+            aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
+            aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             externalTranslationProvider = preferences.getString("externalTranslationProvider", null);
             translationProvider = preferences.getString("translationProvider2", Translator.PROVIDER_GOOGLE);
             translationTarget = preferences.getString("translationTarget", "app");
@@ -1161,6 +1195,100 @@ public class NekoConfig {
     public static void setCfApiToken(String value) {
         cfApiToken = value;
         preferences.edit().putString("cfApiToken", value).apply();
+    }
+
+    public static void setAiProvider(int value) {
+        aiProvider = value;
+        preferences.edit().putInt("aiProvider", value).apply();
+    }
+
+    public static String getAiApiKey() {
+        return switch (aiProvider) {
+            case AI_PROVIDER_ANTHROPIC -> aiAnthropicKey;
+            case AI_PROVIDER_GEMINI -> aiGeminiKey;
+            default -> aiOpenAiKey;
+        };
+    }
+
+    public static void setAiApiKey(String value) {
+        switch (aiProvider) {
+            case AI_PROVIDER_ANTHROPIC -> {
+                aiAnthropicKey = value;
+                preferences.edit().putString("aiAnthropicKey", value).apply();
+            }
+            case AI_PROVIDER_GEMINI -> {
+                aiGeminiKey = value;
+                preferences.edit().putString("aiGeminiKey", value).apply();
+            }
+            default -> {
+                aiOpenAiKey = value;
+                preferences.edit().putString("aiOpenAiKey", value).apply();
+            }
+        }
+    }
+
+    public static String getAiModel() {
+        return switch (aiProvider) {
+            case AI_PROVIDER_ANTHROPIC -> aiAnthropicModel;
+            case AI_PROVIDER_GEMINI -> aiGeminiModel;
+            default -> aiOpenAiModel;
+        };
+    }
+
+    public static String getAiDefaultModel() {
+        return switch (aiProvider) {
+            case AI_PROVIDER_ANTHROPIC -> AI_ANTHROPIC_DEFAULT_MODEL;
+            case AI_PROVIDER_GEMINI -> AI_GEMINI_DEFAULT_MODEL;
+            default -> AI_OPENAI_DEFAULT_MODEL;
+        };
+    }
+
+    public static void setAiModel(String value) {
+        if (value == null || value.isEmpty()) {
+            value = getAiDefaultModel();
+        }
+        switch (aiProvider) {
+            case AI_PROVIDER_ANTHROPIC -> {
+                aiAnthropicModel = value;
+                preferences.edit().putString("aiAnthropicModel", value).apply();
+            }
+            case AI_PROVIDER_GEMINI -> {
+                aiGeminiModel = value;
+                preferences.edit().putString("aiGeminiModel", value).apply();
+            }
+            default -> {
+                aiOpenAiModel = value;
+                preferences.edit().putString("aiOpenAiModel", value).apply();
+            }
+        }
+    }
+
+    public static void setAiOpenAiBaseUrl(String value) {
+        if (value == null || value.isEmpty()) {
+            value = AI_OPENAI_DEFAULT_BASE_URL;
+        }
+        aiOpenAiBaseUrl = value;
+        preferences.edit().putString("aiOpenAiBaseUrl", value).apply();
+    }
+
+    public static void setAiSummaryInstructions(String value) {
+        aiSummaryInstructions = value;
+        preferences.edit().putString("aiSummaryInstructions", value).apply();
+    }
+
+    public static void setAiSummaryMaxMessages(int value) {
+        aiSummaryMaxMessages = value;
+        preferences.edit().putInt("aiSummaryMaxMessages", value).apply();
+    }
+
+    public static void toggleAiSummaryButton() {
+        aiSummaryButton = !aiSummaryButton;
+        preferences.edit().putBoolean("aiSummaryButton", aiSummaryButton).apply();
+    }
+
+    public static void toggleAiSummarySkipMuted() {
+        aiSummarySkipMuted = !aiSummarySkipMuted;
+        preferences.edit().putBoolean("aiSummarySkipMuted", aiSummarySkipMuted).apply();
     }
 
     public static void setExternalTranslationProvider(String value) {

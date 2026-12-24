@@ -284,6 +284,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
 import tw.nekomimi.nekogram.folder.FolderIconHelper;
+import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.forward.ForwardContext;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.forward.SendItemOptions;
@@ -3771,6 +3772,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                             })
                             .addIf(hasUnread, R.drawable.msg_markread, LocaleController.getString(R.string.MarkAllAsRead), () -> {
                                 markDialogsAsRead(dialogs);
+                            })
+                            .addIf(hasUnread, R.drawable.input_ai, LocaleController.getString(R.string.AiSummaryUnread), () -> {
+                                UnreadSummaryHelper.summarizeDialogs(DialogsActivity.this, dialogs, dialogFilter == null || TextUtils.isEmpty(dialogFilter.name) ? LocaleController.getString(R.string.FilterAllChats) : dialogFilter.name);
                             })
                             .addIf(unreadOnlyFilter != null, unreadOnly ? R.drawable.msg_discussion : R.drawable.msg_markunread, LocaleController.getString(unreadOnly ? R.string.FilterShowAllChats : R.string.FilterShowUnread), () -> {
                                 getMessagesController().setFilterUnreadOnly(unreadOnlyFilter, !unreadOnly);
@@ -13728,6 +13732,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new DialogsActivity(args));
             });
         }
+        io.add(R.drawable.input_ai, getString(R.string.AiSummaryUnread), () -> {
+            UnreadSummaryHelper.summarizeDialogs(this, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats));
+        });
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });

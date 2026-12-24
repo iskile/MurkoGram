@@ -345,4 +345,30 @@
     <string name="InvalidPassQr">Неверный QR-код для доступа</string>
     <!-- Accessibility -->
     <string name="AccessibilitySettings">Настройки доступности</string>
+
+    <!-- AI summary -->
+    <string name="AiSettings">AI</string>
+    <string name="AiProvider">Провайдер</string>
+    <string name="AiProviderOpenAiCompatible">OpenAI-совместимый</string>
+    <string name="AiBaseUrl">Базовый URL</string>
+    <string name="AiApiKey">API-ключ</string>
+    <string name="AiApiKeyNotSet">Не задан</string>
+    <string name="AiModel">Модель</string>
+    <string name="AiProviderAbout">Запросы отправляются напрямую с вашего устройства выбранному провайдеру с вашим API-ключом. «OpenAI-совместимый» подходит также для OpenRouter, Ollama, LM Studio и похожих сервисов: укажите их базовый URL.</string>
+    <string name="AiSummary">AI-сводка</string>
+    <string name="AiSummaryUnread">Сводка непрочитанного</string>
+    <string name="AiSummaryMaxMessages">Сообщений на сводку</string>
+    <string name="AiSummaryInstructions">Дополнительные инструкции</string>
+    <string name="AiSummaryInstructionsHint">Например: не больше 5 пунктов</string>
+    <string name="AiSummarySkipMuted">Пропускать чаты без звука в сводках папок</string>
+    <string name="AiSummaryButton">Показывать кнопку в чатах</string>
+    <string name="AiSummaryAbout">Непрочитанные сообщения чата или папки отправляются AI-провайдеру как текст. Чаты не отмечаются прочитанными. Секретные чаты никогда не отправляются.</string>
+    <string name="AiSummaryNotConfigured">Выберите AI-провайдера и введите API-ключ, чтобы получать сводки непрочитанных сообщений.</string>
+    <string name="AiSummaryNoUnread">Нет непрочитанных сообщений для сводки.</string>
+    <string name="AiSummaryLoadingMessages">Загрузка сообщений…</string>
+    <string name="AiSummarySummarizing">Составляю сводку сообщений (%1$d)…</string>
+    <string name="AiSummaryChatInfo">%1$s · непрочитанных сообщений: %2$d</string>
+    <string name="AiSummaryRecentInfo">%1$s · непрочитанных нет, последние сообщения: %2$d</string>
+    <string name="AiSummaryDigestInfo">%1$s · чатов: %2$d, сообщений: %3$d</string>
+    <string name="AiSummaryTruncated">Учтены только самые новые сообщения: непрочитанных было больше, чем позволяют лимиты.</string>
 </resources>

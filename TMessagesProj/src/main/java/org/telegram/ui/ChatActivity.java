@@ -363,6 +363,8 @@ import tw.nekomimi.nekogram.helpers.MessageHelper;
 import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.EmojiHelper;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
+import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
+import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.tlv.TlViewer;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorSettingsPopupWrapper;
@@ -1737,6 +1739,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int show_pinned = 90;
     private final static int delete_history = 91;
     private final static int recent_actions = 92;
+    private final static int ai_summary = 93;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -4253,6 +4256,8 @@ public class ChatActivity extends BaseFragment implements
                     updatePinnedMessageView(true);
                 } else if (id == recent_actions) {
                     presentFragment(new ChannelAdminLogActivity(currentChat));
+                } else if (id == ai_summary) {
+                    openUnreadSummary();
                 } else if (id == topic_close) {
                     if (forumTopic == null)
                         return;
@@ -4649,6 +4654,9 @@ public class ChatActivity extends BaseFragment implements
 
             if (searchItem != null) {
                 headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
+            }
+            if (isUnreadSummaryAvailable()) {
+                headerItem.lazilyAddSubItem(ai_summary, R.drawable.input_ai, LocaleController.getString(R.string.AiSummaryUnread));
             }
             boolean allowShowPinned;
             if (currentChat != null) {
@@ -7524,6 +7532,7 @@ public class ChatActivity extends BaseFragment implements
         sideControlsButtonsLayout = new ChatActivitySideControlsButtonsLayout(context, resourceProvider, blurredBackgroundButtonsColorProvider, glassBackgroundDrawableFactory);
         sideControlsButtonsLayout.setOnClickListener(this::onSideControlButtonOnClick);
         sideControlsButtonsLayout.setOnLongClickListener(this::onSideControlButtonOnLongClick);
+        captureUnreadSummaryStart();
         {
             final int indexToAdd = chatActivityFadeView != null ? contentView.indexOfChild(chatActivityFadeView) : -1;
             contentView.addView(sideControlsButtonsLayout, indexToAdd, LayoutHelper.createFrame(57, 300, Gravity.RIGHT | Gravity.BOTTOM));
@@ -17956,6 +17965,7 @@ public class ChatActivity extends BaseFragment implements
         if (prevSetUnreadCount != newUnreadMessageCount) {
             prevSetUnreadCount = newUnreadMessageCount;
             sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, newUnreadMessageCount, openAnimationEnded);
+            updateUnreadSummaryButton(openAnimationEnded);
         }
     }
 
@@ -17963,6 +17973,7 @@ public class ChatActivity extends BaseFragment implements
         if (prevSetUnreadCount != newUnreadMessageCount) {
             prevSetUnreadCount = newUnreadMessageCount;
             sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN,  newUnreadMessageCount, true);
+            updateUnreadSummaryButton(true);
         }
     }
 
@@ -18698,6 +18709,71 @@ public class ChatActivity extends BaseFragment implements
         // [DICTATION] hidden while dictating (the growing field scrolls the list), without dropping what it returns to
         final boolean dictating = chatActivityEnterView != null && chatActivityEnterView.isDictationListening();
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, show && !dictating, animated);
+        updateUnreadSummaryButton(animated);
+    }
+
+    private boolean unreadSummaryStartCaptured;
+    private int unreadSummaryStartId;
+    private int unreadSummaryInitialCount;
+
+    private boolean isUnreadSummaryAvailable() {
+        return chatMode == MODE_DEFAULT && currentEncryptedChat == null && !isInsideContainer
+                && (threadMessageId == 0 || isTopic) && !UserObject.isUserSelf(currentUser)
+                && UnreadSummaryHelper.canSummarize(dialog_id);
+    }
+
+    /** Remembers where the unread messages started before opening the chat marks them as read. */
+    private void captureUnreadSummaryStart() {
+        if (unreadSummaryStartCaptured) {
+            return;
+        }
+        unreadSummaryStartCaptured = true;
+        if (isTopic) {
+            unreadSummaryStartId = threadMaxInboxReadId;
+            if (forumTopic != null) {
+                unreadSummaryStartId = Math.max(unreadSummaryStartId, forumTopic.read_inbox_max_id);
+                unreadSummaryInitialCount = forumTopic.unread_count;
+                if (unreadSummaryInitialCount <= 0) {
+                    unreadSummaryStartId = Math.max(unreadSummaryStartId, forumTopic.top_message);
+                }
+            }
+        } else {
+            TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
+            if (dialog != null) {
+                unreadSummaryInitialCount = dialog.unread_count;
+                unreadSummaryStartId = unreadSummaryInitialCount > 0 ? dialog.read_inbox_max_id : Math.max(dialog.read_inbox_max_id, dialog.top_message);
+            } else {
+                Integer maxId = getMessagesController().dialogs_read_inbox_max.get(dialog_id);
+                unreadSummaryStartId = maxId != null ? maxId : 0;
+            }
+        }
+    }
+
+    private void updateUnreadSummaryButton(boolean animated) {
+        if (sideControlsButtonsLayout == null) {
+            return;
+        }
+        final boolean show = NekoConfig.aiSummaryButton && isUnreadSummaryAvailable()
+                && Math.max(unreadSummaryInitialCount, newUnreadMessageCount) >= 5
+                && sideControlsButtonsLayout.isButtonVisible(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN);
+        sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY, show, animated);
+    }
+
+    private void openUnreadSummary() {
+        if (!isUnreadSummaryAvailable()) {
+            return;
+        }
+        captureUnreadSummaryStart();
+        final CharSequence title;
+        if (isTopic && forumTopic != null && !TextUtils.isEmpty(forumTopic.title)) {
+            title = forumTopic.title;
+        } else if (currentChat != null) {
+            title = currentChat.title;
+        } else {
+            title = UserObject.getUserName(currentUser);
+        }
+        // messages that arrived while the chat was open are unread too, so the count is only a lower bound
+        UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, unreadSummaryStartId, 0);
     }
 
     /** [DICTATION] listening started / stopped: the page-down button and the emoji suggestions wait for it. */
@@ -49516,7 +49592,9 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void onSideControlButtonOnClick(int buttonId, View v) {
-        if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN) {
+        if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY) {
+            openUnreadSummary();
+        } else if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN) {
             onPageDownClicked(false);
         } else if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_MENTION) {
             loadLastUnreadMention();
@@ -49621,6 +49699,10 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean onSideControlButtonOnLongClick(int buttonId, View view) {
+        if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY) {
+            presentFragment(new NekoAiSettingsActivity());
+            return true;
+        }
         if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN) {
             onPageDownClicked(true);
             return true;

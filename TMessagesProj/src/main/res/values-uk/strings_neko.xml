@@ -347,4 +347,30 @@
     <string name="HideNewsForYou">Приховати Для вас</string>
     <!-- Accessibility -->
     <string name="AccessibilitySettings">Налаштування спеціальних можливостей</string>
+
+    <!-- AI summary -->
+    <string name="AiSettings">AI</string>
+    <string name="AiProvider">Провайдер</string>
+    <string name="AiProviderOpenAiCompatible">OpenAI-сумісний</string>
+    <string name="AiBaseUrl">Базова URL-адреса</string>
+    <string name="AiApiKey">API-ключ</string>
+    <string name="AiApiKeyNotSet">Не задано</string>
+    <string name="AiModel">Модель</string>
+    <string name="AiProviderAbout">Запити надсилаються напряму з вашого пристрою до обраного провайдера з вашим API-ключем. «OpenAI-сумісний» підходить також для OpenRouter, Ollama, LM Studio та подібних сервісів: вкажіть їхню базову URL-адресу.</string>
+    <string name="AiSummary">AI-підсумок</string>
+    <string name="AiSummaryUnread">Підсумувати непрочитане</string>
+    <string name="AiSummaryMaxMessages">Повідомлень на підсумок</string>
+    <string name="AiSummaryInstructions">Додаткові інструкції</string>
+    <string name="AiSummaryInstructionsHint">Наприклад: не більше 5 пунктів</string>
+    <string name="AiSummarySkipMuted">Пропускати чати без звуку в підсумках папок</string>
+    <string name="AiSummaryButton">Показувати кнопку в чатах</string>
+    <string name="AiSummaryAbout">Непрочитані повідомлення чату або папки надсилаються AI-провайдеру як текст. Чати не позначаються прочитаними. Секретні чати ніколи не надсилаються.</string>
+    <string name="AiSummaryNotConfigured">Оберіть AI-провайдера та введіть API-ключ, щоб підсумовувати непрочитані повідомлення.</string>
+    <string name="AiSummaryNoUnread">Немає непрочитаних повідомлень для підсумку.</string>
+    <string name="AiSummaryLoadingMessages">Завантаження повідомлень…</string>
+    <string name="AiSummarySummarizing">Підсумовую повідомлення (%1$d)…</string>
+    <string name="AiSummaryChatInfo">%1$s · непрочитаних повідомлень: %2$d</string>
+    <string name="AiSummaryRecentInfo">%1$s · непрочитаних немає, останні повідомлення: %2$d</string>
+    <string name="AiSummaryDigestInfo">%1$s · чатів: %2$d, повідомлень: %3$d</string>
+    <string name="AiSummaryTruncated">Враховано лише найновіші повідомлення: непрочитаних було більше, ніж дозволяють ліміти.</string>
 </resources>

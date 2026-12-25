@@ -13,15 +13,18 @@ import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.function.Consumer;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.summary.AiProtocol;
 
 public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
@@ -97,19 +100,45 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.update(true);
             });
         } else if (id == baseUrlRow) {
-            showInput(LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl, NekoConfig.AI_OPENAI_DEFAULT_BASE_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false, value -> {
+            showInput(LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl, NekoConfig.AI_OPENAI_DEFAULT_BASE_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false, null, value -> {
+                String oldHost = null, newHost;
+                try {
+                    oldHost = hostOf(NekoConfig.aiOpenAiBaseUrl);
+                } catch (IOException ignore) {
+                }
+                try {
+                    newHost = hostOf(value.isEmpty() ? NekoConfig.AI_OPENAI_DEFAULT_BASE_URL : value);
+                } catch (IOException e) {
+                    // an address that cannot be used is not saved
+                    BulletinFactory.of(this).createErrorBulletin(e.getMessage()).show();
+                    return;
+                }
                 NekoConfig.setAiOpenAiBaseUrl(value);
-                item.textValue = NekoConfig.aiOpenAiBaseUrl;
-                listView.adapter.notifyItemChanged(position, PARTIAL);
+                if (!newHost.equals(oldHost) && !TextUtils.isEmpty(NekoConfig.aiOpenAiKey)) {
+                    // the key was issued by another server and is not sent to this one
+                    NekoConfig.setAiApiKey("");
+                }
+                listView.adapter.update(true);
             });
         } else if (id == apiKeyRow) {
-            showInput(LocaleController.getString(R.string.AiApiKey), NekoConfig.getAiApiKey(), null, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, false, value -> {
-                NekoConfig.setAiApiKey(value);
+            // the saved key is not put back into the field: it is replaced, kept or deleted
+            boolean hasKey = !TextUtils.isEmpty(NekoConfig.getAiApiKey());
+            Runnable save = () -> {
                 item.textValue = getApiKeyValue();
                 listView.adapter.notifyItemChanged(position, PARTIAL);
+            };
+            showInput(LocaleController.getString(R.string.AiApiKey), "", hasKey ? getApiKeyValue().toString() : null, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, false, !hasKey ? null : () -> {
+                NekoConfig.setAiApiKey("");
+                save.run();
+            }, value -> {
+                value = AiProtocol.cleanKey(value);
+                if (!value.isEmpty()) {
+                    NekoConfig.setAiApiKey(value);
+                    save.run();
+                }
             });
         } else if (id == modelRow) {
-            showInput(LocaleController.getString(R.string.AiModel), NekoConfig.getAiModel(), NekoConfig.getAiDefaultModel(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false, value -> {
+            showInput(LocaleController.getString(R.string.AiModel), NekoConfig.getAiModel(), NekoConfig.getAiDefaultModel(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false, null, value -> {
                 NekoConfig.setAiModel(value);
                 item.textValue = NekoConfig.getAiModel();
                 listView.adapter.notifyItemChanged(position, PARTIAL);
@@ -128,25 +157,32 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
         } else if (id == instructionsRow) {
-            showInput(LocaleController.getString(R.string.AiSummaryInstructions), NekoConfig.aiSummaryInstructions, LocaleController.getString(R.string.AiSummaryInstructionsHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE, true, value -> {
+            showInput(LocaleController.getString(R.string.AiSummaryInstructions), NekoConfig.aiSummaryInstructions, LocaleController.getString(R.string.AiSummaryInstructionsHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE, true, null, value -> {
                 NekoConfig.setAiSummaryInstructions(value);
                 item.textValue = getInstructionsValue();
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
         } else if (id == skipMutedRow) {
             NekoConfig.toggleAiSummarySkipMuted();
+            // the row is bound from the item again when it scrolls back into view
+            item.checked = NekoConfig.aiSummarySkipMuted;
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipMuted);
             }
         } else if (id == showButtonRow) {
             NekoConfig.toggleAiSummaryButton();
+            item.checked = NekoConfig.aiSummaryButton;
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummaryButton);
             }
         }
     }
 
-    private void showInput(String title, String value, String hint, int inputType, boolean multiline, Consumer<String> onSave) {
+    private static String hostOf(String baseUrl) throws IOException {
+        return AiProtocol.openAiUrl(baseUrl).host();
+    }
+
+    private void showInput(String title, String value, String hint, int inputType, boolean multiline, Runnable onDelete, Consumer<String> onSave) {
         var context = getParentActivity();
         if (context == null) {
             return;
@@ -179,7 +215,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         container.setOrientation(LinearLayout.VERTICAL);
         container.addView(editText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
 
-        var dialog = new AlertDialog.Builder(context, resourcesProvider)
+        var builder = new AlertDialog.Builder(context, resourcesProvider)
                 .setTitle(title)
                 .setCustomViewOffset(0)
                 .setView(container)
@@ -187,9 +223,11 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 .setPositiveButton(LocaleController.getString(R.string.OK), (d, which) -> {
                     var text = editText.getText();
                     onSave.accept(text == null ? "" : text.toString().trim());
-                })
-                .create();
-        showDialog(dialog);
+                });
+        if (onDelete != null) {
+            builder.setNeutralButton(LocaleController.getString(R.string.Delete), (d, which) -> onDelete.run());
+        }
+        showDialog(builder.create());
         editText.requestFocus();
         AndroidUtilities.showKeyboard(editText);
     }

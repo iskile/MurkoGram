@@ -284,6 +284,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
 import tw.nekomimi.nekogram.folder.FolderIconHelper;
+import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.forward.ForwardContext;
 import tw.nekomimi.nekogram.NekoConfig;
@@ -3032,7 +3033,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public boolean dismissDialogOnPause(Dialog dialog) {
-        return !(dialog instanceof BotWebViewSheet) && super.dismissDialogOnPause(dialog);
+        // a summary is still being received, or read, when the app comes back from the background
+        return !(dialog instanceof BotWebViewSheet) && !(dialog instanceof SummaryBottomSheet && !LaunchActivity.isResumed) && super.dismissDialogOnPause(dialog);
     }
 
     @Override

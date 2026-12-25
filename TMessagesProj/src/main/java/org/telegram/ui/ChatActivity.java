@@ -364,6 +364,7 @@ import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.EmojiHelper;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
 import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
+import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.tlv.TlViewer;
 import tw.nekomimi.nekogram.translator.Translator;
@@ -11010,6 +11011,7 @@ public class ChatActivity extends BaseFragment implements
                 isTopic = false;
                 isComments = false;
             }
+            resetUnreadSummaryStart();
 
             if (chatAdapter != null) {
                 if (chatAdapter.botForumStartThreadRow >= 0 && !chatAdapter.needBotForumInfoRow()) {
@@ -11133,6 +11135,7 @@ public class ChatActivity extends BaseFragment implements
                 isTopic = false;
                 isComments = false;
             }
+            resetUnreadSummaryStart();
 
             firstLoadMessages();
 
@@ -15269,7 +15272,8 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean dismissDialogOnPause(Dialog dialog) {
-        return dialog != chatAttachAlert && dialog != chatThemeBottomSheet && !(dialog instanceof BotWebViewSheet) && super.dismissDialogOnPause(dialog);
+        // a summary is still being received, or read, when the app comes back from the background
+        return dialog != chatAttachAlert && dialog != chatThemeBottomSheet && !(dialog instanceof BotWebViewSheet) && !(dialog instanceof SummaryBottomSheet && !LaunchActivity.isResumed) && super.dismissDialogOnPause(dialog);
     }
 
     int waitingForWebpageId;
@@ -18713,12 +18717,16 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean unreadSummaryStartCaptured;
+    // id of the last read incoming message when the chat was opened, 0 if unknown
     private int unreadSummaryStartId;
     private int unreadSummaryInitialCount;
+    // a forum shown as one chat: every topic has its own unread messages
+    private ArrayList<UnreadSummaryHelper.TopicStart> unreadSummaryTopics;
 
     private boolean isUnreadSummaryAvailable() {
+        // the chats of a monoforum are loaded with another request
         return chatMode == MODE_DEFAULT && currentEncryptedChat == null && !isInsideContainer
-                && (threadMessageId == 0 || isTopic) && !UserObject.isUserSelf(currentUser)
+                && (threadMessageId == 0 || isTopic && !ChatObject.isMonoForum(currentChat)) && !UserObject.isUserSelf(currentUser)
                 && UnreadSummaryHelper.canSummarize(dialog_id);
     }
 
@@ -18728,6 +18736,9 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         unreadSummaryStartCaptured = true;
+        unreadSummaryStartId = 0;
+        unreadSummaryInitialCount = 0;
+        unreadSummaryTopics = null;
         if (isTopic) {
             unreadSummaryStartId = threadMaxInboxReadId;
             if (forumTopic != null) {
@@ -18737,16 +18748,34 @@ public class ChatActivity extends BaseFragment implements
                     unreadSummaryStartId = Math.max(unreadSummaryStartId, forumTopic.top_message);
                 }
             }
-        } else {
-            TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
-            if (dialog != null) {
-                unreadSummaryInitialCount = dialog.unread_count;
-                unreadSummaryStartId = unreadSummaryInitialCount > 0 ? dialog.read_inbox_max_id : Math.max(dialog.read_inbox_max_id, dialog.top_message);
-            } else {
-                Integer maxId = getMessagesController().dialogs_read_inbox_max.get(dialog_id);
-                unreadSummaryStartId = maxId != null ? maxId : 0;
-            }
+            return;
         }
+        unreadSummaryTopics = UnreadSummaryHelper.getUnreadTopics(getMessagesController(), dialog_id);
+        if (unreadSummaryTopics != null) {
+            for (int i = 0; i < unreadSummaryTopics.size(); i++) {
+                unreadSummaryInitialCount += unreadSummaryTopics.get(i).unreadCount;
+            }
+            return;
+        }
+        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
+        if (dialog != null) {
+            unreadSummaryStartId = UnreadSummaryHelper.getReadInboxMaxId(getMessagesController(), dialog);
+            unreadSummaryInitialCount = dialog.unread_count;
+            if (unreadSummaryInitialCount <= 0) {
+                unreadSummaryStartId = Math.max(unreadSummaryStartId, dialog.top_message);
+            }
+        } else {
+            // not in the chat list: the first loaded page tells where the unread messages start
+            Integer maxId = getMessagesController().dialogs_read_inbox_max.get(dialog_id);
+            unreadSummaryStartId = maxId != null ? maxId : 0;
+        }
+    }
+
+    /** Another topic is shown in the same fragment. */
+    private void resetUnreadSummaryStart() {
+        unreadSummaryStartCaptured = false;
+        captureUnreadSummaryStart();
+        updateUnreadSummaryButton(false);
     }
 
     private void updateUnreadSummaryButton(boolean animated) {
@@ -18772,8 +18801,11 @@ public class ChatActivity extends BaseFragment implements
         } else {
             title = UserObject.getUserName(currentUser);
         }
-        // messages that arrived while the chat was open are unread too, so the count is only a lower bound
-        UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, unreadSummaryStartId, 0);
+        if (unreadSummaryTopics != null && UnreadSummaryHelper.summarizeTopics(this, dialog_id, title, unreadSummaryTopics)) {
+            return;
+        }
+        // messages that arrived while the chat was open are unread too
+        UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, unreadSummaryStartId, Math.max(unreadSummaryInitialCount, newUnreadMessageCount));
     }
 
     /** [DICTATION] listening started / stopped: the page-down button and the emoji suggestions wait for it. */
@@ -18794,6 +18826,7 @@ public class ChatActivity extends BaseFragment implements
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SEARCH_DOWN, show, animated);
         if (show) {
             sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, false, animated);
+            updateUnreadSummaryButton(animated);
         }
 
         if (!show) {
@@ -22709,6 +22742,10 @@ public class ChatActivity extends BaseFragment implements
             unread_to_load = threadUnreadMessagesCount;
             threadUnreadMessagesCount = 0;
         }
+        if (fnid > 1 && !isTopic && did == dialog_id && unreadSummaryStartCaptured && unreadSummaryStartId == 0 && unreadSummaryTopics == null) {
+            unreadSummaryStartId = fnid - 1;
+            unreadSummaryInitialCount = Math.max(unreadSummaryInitialCount, unread_to_load);
+        }
         int newRowsCount = 0;
 
         if (load_type != 0 && (isThreadChat() && !isTopic && first_unread_id != 0 || startLoadFromMessageId != 0 || last_message_id != 0)) {
@@ -23417,6 +23454,7 @@ public class ChatActivity extends BaseFragment implements
                                     if (prevSetUnreadCount != newUnreadMessageCount) {
                                         sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN,  newUnreadMessageCount = unread_to_load, openAnimationEnded);
                                         prevSetUnreadCount = newUnreadMessageCount;
+                                        updateUnreadSummaryButton(openAnimationEnded);
                                     }
                                 }
                             }
@@ -24088,6 +24126,7 @@ public class ChatActivity extends BaseFragment implements
                     if (prevSetUnreadCount != newUnreadMessageCount) {
                         prevSetUnreadCount = newUnreadMessageCount;
                         sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN,  newUnreadMessageCount, true);
+                        updateUnreadSummaryButton(true);
                     }
                 }
             }
@@ -27607,6 +27646,7 @@ public class ChatActivity extends BaseFragment implements
                 if (prevSetUnreadCount != newUnreadMessageCount) {
                     prevSetUnreadCount = newUnreadMessageCount;
                     sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN,  newUnreadMessageCount, true);
+                    updateUnreadSummaryButton(true);
                 }
             }
             if (newMentionsCount != 0 && sideControlsButtonsLayout != null) {

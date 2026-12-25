@@ -150,7 +150,7 @@ public class NekoConfig {
     public static final int AI_PROVIDER_GEMINI = 2;
 
     public static final String AI_OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
-    public static final String AI_OPENAI_DEFAULT_MODEL = "gpt-5-mini";
+    public static final String AI_OPENAI_DEFAULT_MODEL = "gpt-6.1-terra";
     public static final String AI_ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-6";
     public static final String AI_GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 
@@ -559,6 +559,19 @@ public class NekoConfig {
         preferences.unregisterOnSharedPreferenceChangeListener(listener);
         var editor = preferences.edit();
         editor.clear();
+        // the AI settings hold API keys: they are not in a backup and are not reset by one
+        for (var entry : preferences.getAll().entrySet()) {
+            if (!entry.getKey().startsWith("ai")) {
+                continue;
+            }
+            if (entry.getValue() instanceof String value) {
+                editor.putString(entry.getKey(), value);
+            } else if (entry.getValue() instanceof Integer value) {
+                editor.putInt(entry.getKey(), value);
+            } else if (entry.getValue() instanceof Boolean value) {
+                editor.putBoolean(entry.getKey(), value);
+            }
+        }
         if (object.has("cameraInVideoMessages")) {
             editor.putInt("cameraInVideoMessages", object.get("cameraInVideoMessages").getAsInt());
         }
@@ -1247,19 +1260,25 @@ public class NekoConfig {
         if (value == null || value.isEmpty()) {
             value = getAiDefaultModel();
         }
-        switch (aiProvider) {
+        var key = switch (aiProvider) {
             case AI_PROVIDER_ANTHROPIC -> {
                 aiAnthropicModel = value;
-                preferences.edit().putString("aiAnthropicModel", value).apply();
+                yield "aiAnthropicModel";
             }
             case AI_PROVIDER_GEMINI -> {
                 aiGeminiModel = value;
-                preferences.edit().putString("aiGeminiModel", value).apply();
+                yield "aiGeminiModel";
             }
             default -> {
                 aiOpenAiModel = value;
-                preferences.edit().putString("aiOpenAiModel", value).apply();
+                yield "aiOpenAiModel";
             }
+        };
+        if (value.equals(getAiDefaultModel())) {
+            // not stored: a provider retires models, and an update of the app then brings the new default
+            preferences.edit().remove(key).apply();
+        } else {
+            preferences.edit().putString(key, value).apply();
         }
     }
 

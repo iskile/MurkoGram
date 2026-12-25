@@ -363,7 +363,7 @@
     <string name="AiApiKey">API key</string>
     <string name="AiApiKeyNotSet">Not set</string>
     <string name="AiModel">Model</string>
-    <string name="AiProviderAbout">Requests go straight from your device to the selected provider with your own API key. OpenAI-compatible also covers OpenRouter, Ollama, LM Studio and similar services: set their base URL.</string>
+    <string name="AiProviderAbout">Requests go straight from your device to the selected provider with your own API key. OpenAI-compatible also covers OpenRouter, Ollama, LM Studio and similar services: set their base URL (http:// only for servers in your local network).</string>
     <string name="AiSummary">AI summary</string>
     <string name="AiSummaryUnread">Summarize unread</string>
     <string name="AiSummaryMaxMessages">Messages per summary</string>
@@ -371,7 +371,7 @@
     <string name="AiSummaryInstructionsHint">For example: keep it under 5 points</string>
     <string name="AiSummarySkipMuted">Skip muted chats in folder summaries</string>
     <string name="AiSummaryButton">Show the button in chats</string>
-    <string name="AiSummaryAbout">Unread messages of a chat or a folder are sent to the AI provider as text. Chats are not marked as read. Secret chats are never sent.</string>
+    <string name="AiSummaryAbout">The text of unread messages is sent to the AI provider together with chat titles, sender names and your name; when nothing is unread, the latest messages are sent. Chats are not marked as read. Secret chats are never sent.</string>
     <string name="AiSummaryNotConfigured">Choose an AI provider and enter your API key to summarize unread messages.</string>
     <string name="AiSummaryNoUnread">There are no unread messages to summarize.</string>
     <string name="AiSummaryLoadingMessages">Loading messages…</string>
@@ -380,4 +380,9 @@
     <string name="AiSummaryRecentInfo">%1$s · nothing unread, latest %2$d messages</string>
     <string name="AiSummaryDigestInfo">%1$s · %2$d chats, %3$d messages</string>
     <string name="AiSummaryTruncated">Only the latest messages are included: there were more unread messages than the limits allow.</string>
+    <string name="AiSummaryPartial">Some chats could not be loaded and are not included.</string>
+    <string name="AiSummaryOnlyMuted">All chats with unread messages here are muted. Muted chats are skipped: this can be changed in the AI settings.</string>
+    <string name="AiSummaryConfirm">Chats with unread messages: %1$d. Their text, chat titles and sender names will be sent to %2$s.</string>
+    <string name="AiSummarySend">Summarize</string>
+    <string name="AiSummaryTopicsInfo">%1$s · %2$d topics, %3$d messages</string>
 </resources>

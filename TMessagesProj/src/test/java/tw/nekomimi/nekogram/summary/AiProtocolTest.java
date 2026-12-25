@@ -1,0 +1,270 @@
+package tw.nekomimi.nekogram.summary;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import org.json.JSONObject;
+import org.junit.Test;
+
+import java.io.IOException;
+
+import okhttp3.Request;
+import okio.Buffer;
+import tw.nekomimi.nekogram.summary.AiProtocol.Config;
+import tw.nekomimi.nekogram.summary.AiProtocol.Provider;
+
+public class AiProtocolTest {
+
+    private static JSONObject body(Request request) throws Exception {
+        var buffer = new Buffer();
+        request.body().writeTo(buffer);
+        return new JSONObject(buffer.readUtf8());
+    }
+
+    private static String error(Provider provider, int code, String body) {
+        try {
+            AiProtocol.parseResponse(provider, code, body);
+        } catch (IOException e) {
+            return e.getMessage();
+        }
+        fail("expected an error");
+        return null;
+    }
+
+    // --- requests ---
+
+    @Test
+    public void keyIsReducedToPrintableAscii() throws Exception {
+        // a line break in the middle and a zero width space at the end, as left by copying from a web page
+        assertEquals("sk-ant-abcdef", AiProtocol.cleanKey("  sk-ant-abc\ndef\u200b "));
+        assertEquals("", AiProtocol.cleanKey(" \n\t"));
+        // OkHttp refuses such a header value with a message that contains the value
+        var request = AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "sk-ant-\u043a\u043b\u044e\u0447-1", "claude-opus-5-6"), "s", "u");
+        assertEquals("sk-ant--1", request.header("x-api-key"));
+        request = AiProtocol.buildRequest(new Config(Provider.GEMINI, "", "AIza\u00a0Sy", "gemini-flash-latest"), "s", "u");
+        assertEquals("AIzaSy", request.header("x-goog-api-key"));
+        request = AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", "sk-\u2028x", "m"), "s", "u");
+        assertEquals("Bearer sk-x", request.header("Authorization"));
+    }
+
+    @Test
+    public void plainHttpIsForLocalServersOnly() throws Exception {
+        for (var url : new String[]{"http://localhost:11434", "http://127.0.0.1:1234/v1", "http://192.168.1.20:8080", "http://10.0.2.2:11434",
+                "http://172.16.5.4/v1", "http://100.100.1.1:11434", "http://[::1]:8080", "http://[fd12:3456::1]/v1", "http://nas:11434",
+                "http://ollama.local", "http://box.lan/v1", "http://llm.home.arpa/v1"}) {
+            assertEquals(url, "http", AiProtocol.openAiUrl(url).scheme());
+        }
+        for (var url : new String[]{"http://api.openai.com/v1", "http://example.com", "http://8.8.8.8/v1", "http://172.32.0.1/v1",
+                "http://100.128.0.1/v1", "http://192.169.1.1", "http://[2001:db8::1]/v1", "http://local.example.org"}) {
+            try {
+                AiProtocol.openAiUrl(url);
+                fail(url);
+            } catch (IOException e) {
+                assertTrue(e.getMessage(), e.getMessage().startsWith("http:// is accepted for servers in the local network only"));
+            }
+        }
+        assertEquals("https://example.com/v1/chat/completions", AiProtocol.openAiUrl("https://example.com").toString());
+    }
+
+    @Test
+    public void destinationIsTheHostOfTheRequest() {
+        assertEquals("api.anthropic.com", AiProtocol.destination(new Config(Provider.ANTHROPIC, "ignored", "", "")));
+        assertEquals("generativelanguage.googleapis.com", AiProtocol.destination(new Config(Provider.GEMINI, "", "", "")));
+        assertEquals("openrouter.ai", AiProtocol.destination(new Config(Provider.OPENAI, " https://openrouter.ai/api/v1/ ", "", "")));
+        assertEquals("192.168.1.20", AiProtocol.destination(new Config(Provider.OPENAI, "http://192.168.1.20:11434", "", "")));
+        assertEquals("not a url", AiProtocol.destination(new Config(Provider.OPENAI, "not a url", "", "")));
+    }
+
+    @Test
+    public void openAiRequest() throws Exception {
+        var request = AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", " sk-test ", " gpt-5-mini "), "sys", "usr");
+        assertEquals("POST", request.method());
+        assertEquals("https://api.openai.com/v1/chat/completions", request.url().toString());
+        assertEquals("Bearer sk-test", request.header("Authorization"));
+        var body = body(request);
+        assertEquals("gpt-5-mini", body.getString("model"));
+        var messages = body.getJSONArray("messages");
+        assertEquals(2, messages.length());
+        assertEquals("system", messages.getJSONObject(0).getString("role"));
+        assertEquals("sys", messages.getJSONObject(0).getString("content"));
+        assertEquals("user", messages.getJSONObject(1).getString("role"));
+        assertEquals("usr", messages.getJSONObject(1).getString("content"));
+    }
+
+    @Test
+    public void openAiRequestWithoutKeyHasNoAuthorization() throws Exception {
+        var request = AiProtocol.buildRequest(new Config(Provider.OPENAI, "http://localhost:11434/v1", "  ", "llama3"), "s", "u");
+        assertNull(request.header("Authorization"));
+        assertEquals("http://localhost:11434/v1/chat/completions", request.url().toString());
+    }
+
+    @Test
+    public void openAiUrlForms() throws Exception {
+        assertEquals("https://api.openai.com/v1/chat/completions", AiProtocol.openAiUrl("https://api.openai.com/v1/").toString());
+        assertEquals("https://api.openai.com/v1/chat/completions", AiProtocol.openAiUrl(" https://api.openai.com ").toString());
+        assertEquals("https://api.openai.com/v1/chat/completions", AiProtocol.openAiUrl("https://api.openai.com/v1/chat/completions").toString());
+        assertEquals("https://openrouter.ai/api/v1/chat/completions", AiProtocol.openAiUrl("https://openrouter.ai/api/v1").toString());
+        assertEquals("http://192.168.1.5:1234/v1/chat/completions", AiProtocol.openAiUrl("http://192.168.1.5:1234").toString());
+    }
+
+    @Test
+    public void openAiUrlRejectsGarbage() {
+        for (var url : new String[]{"", "api.openai.com/v1", "ftp://example.com", "https://"}) {
+            try {
+                AiProtocol.openAiUrl(url);
+                fail("accepted " + url);
+            } catch (IOException e) {
+                assertTrue(e.getMessage().startsWith("Invalid base URL"));
+            }
+        }
+    }
+
+    @Test
+    public void emptyModelIsRejected() {
+        try {
+            AiProtocol.buildRequest(new Config(Provider.GEMINI, "", "key", "  "), "s", "u");
+            fail();
+        } catch (IOException e) {
+            assertEquals("The model is not set", e.getMessage());
+        }
+    }
+
+    @Test
+    public void anthropicRequest() throws Exception {
+        var request = AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "ignored", " sk-ant ", "claude-opus-5-6"), "sys", "usr");
+        assertEquals("https://api.anthropic.com/v1/messages", request.url().toString());
+        assertEquals("sk-ant", request.header("x-api-key"));
+        assertEquals("2026-10-21", request.header("anthropic-version"));
+        assertEquals("server-side-fallback-2026-07-01", request.header("anthropic-beta"));
+        assertNull(request.header("Authorization"));
+        var body = body(request);
+        assertEquals("claude-opus-5-6", body.getString("model"));
+        assertEquals("sys", body.getString("system"));
+        assertEquals("default", body.getString("fallbacks"));
+        assertTrue(body.getInt("max_tokens") > 0);
+        var messages = body.getJSONArray("messages");
+        assertEquals(1, messages.length());
+        assertEquals("user", messages.getJSONObject(0).getString("role"));
+        assertEquals("usr", messages.getJSONObject(0).getString("content"));
+        // parameters these models reject
+        assertFalse(body.has("temperature"));
+        assertFalse(body.has("thinking"));
+    }
+
+    @Test
+    public void anthropicFallbacksOnlyForModelsThatSupportThem() throws Exception {
+        for (var model : new String[]{"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-sonnet-5-6", "claude-sonnet-5-5"}) {
+            assertTrue(model, AiProtocol.supportsAnthropicFallbacks(model));
+        }
+        for (var model : new String[]{"claude-haiku-5-5", "claude-sonnet-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5"}) {
+            assertFalse(model, AiProtocol.supportsAnthropicFallbacks(model));
+            var request = AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", model), "s", "u");
+            assertNull(model, request.header("anthropic-beta"));
+            assertFalse(model, body(request).has("fallbacks"));
+        }
+    }
+
+    @Test
+    public void geminiRequest() throws Exception {
+        var request = AiProtocol.buildRequest(new Config(Provider.GEMINI, "ignored", "g-key", "models/gemini-flash-latest"), "sys", "usr");
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent", request.url().toString());
+        assertEquals("g-key", request.header("x-goog-api-key"));
+        // the key must not travel in the URL, where proxies and logs see it
+        assertNull(request.url().queryParameter("key"));
+        var body = body(request);
+        assertEquals("sys", body.getJSONObject("system_instruction").getJSONArray("parts").getJSONObject(0).getString("text"));
+        var content = body.getJSONArray("contents").getJSONObject(0);
+        assertEquals("user", content.getString("role"));
+        assertEquals("usr", content.getJSONArray("parts").getJSONObject(0).getString("text"));
+    }
+
+    @Test
+    public void geminiModelCannotEscapeThePath() throws Exception {
+        var request = AiProtocol.buildRequest(new Config(Provider.GEMINI, "", "k", "x/../../v1/evil?a=b#c"), "s", "u");
+        assertEquals("generativelanguage.googleapis.com", request.url().host());
+        assertEquals(3, request.url().pathSegments().size());
+        assertNull(request.url().query());
+        assertNull(request.url().fragment());
+    }
+
+    // --- responses ---
+
+    @Test
+    public void openAiResponse() throws Exception {
+        var body = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"  • one\\n• two \",\"refusal\":null},\"finish_reason\":\"stop\"}]}";
+        assertEquals("• one\n• two", AiProtocol.parseResponse(Provider.OPENAI, 200, body));
+    }
+
+    @Test
+    public void openAiContentParts() throws Exception {
+        var body = "{\"choices\":[{\"message\":{\"content\":[{\"type\":\"reasoning\",\"text\":\"hidden\"},{\"type\":\"text\",\"text\":\"a\"},{\"text\":\"\\n\\n\"},{\"type\":\"text\",\"text\":\"b\"}]}}]}";
+        assertEquals("a\n\nb", AiProtocol.parseResponse(Provider.OPENAI, 200, body));
+    }
+
+    @Test
+    public void openAiThinkBlockIsRemoved() throws Exception {
+        var body = "{\"choices\":[{\"message\":{\"content\":\"<think>\\nlet me see\\n</think>\\n\\n• answer with <think> inside\"}}]}";
+        assertEquals("• answer with <think> inside", AiProtocol.parseResponse(Provider.OPENAI, 200, body));
+    }
+
+    @Test
+    public void openAiEmptyContentWithNullRefusal() {
+        // "refusal": null must not surface as the text "null"
+        assertEquals("Empty response", error(Provider.OPENAI, 200, "{\"choices\":[{\"message\":{\"content\":null,\"refusal\":null}}]}"));
+        assertEquals("Empty response", error(Provider.OPENAI, 200, "{\"choices\":[]}"));
+        assertEquals("I can't help with that", error(Provider.OPENAI, 200, "{\"choices\":[{\"message\":{\"content\":\"\",\"refusal\":\"I can't help with that\"}}]}"));
+    }
+
+    @Test
+    public void errorsOfAllShapes() {
+        assertEquals("HTTP 401: Incorrect API key provided", error(Provider.OPENAI, 401, "{\"error\":{\"message\":\"Incorrect API key provided\",\"type\":\"invalid_request_error\",\"code\":null}}"));
+        assertEquals("HTTP 400: model: field required", error(Provider.ANTHROPIC, 400, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"model: field required\"}}"));
+        assertEquals("HTTP 429: Quota exceeded", error(Provider.GEMINI, 429, "{\"error\":{\"code\":429,\"message\":\"Quota exceeded\",\"status\":\"RESOURCE_EXHAUSTED\"}}"));
+        assertEquals("HTTP 500: model not loaded", error(Provider.OPENAI, 500, "{\"error\":\"model not loaded\"}"));
+        assertEquals("HTTP 404: Not Found", error(Provider.OPENAI, 404, "{\"detail\":\"Not Found\"}"));
+        assertEquals("HTTP 502: <html>Bad Gateway</html>", error(Provider.OPENAI, 502, " <html>Bad Gateway</html> "));
+        assertEquals("HTTP 503", error(Provider.OPENAI, 503, ""));
+        // an error object without a message is shown as it is, a null message is not the text "null"
+        var raw = error(Provider.OPENAI, 400, "{\"error\":{\"message\":null,\"code\":7}}");
+        assertTrue(raw, raw.startsWith("HTTP 400: {") && raw.contains("\"code\":7"));
+        assertEquals("model not loaded", error(Provider.OPENAI, 200, "{\"error\":{\"message\":\"model not loaded\"}}"));
+        assertEquals("Unexpected response: <html>login</html>", error(Provider.GEMINI, 200, "<html>login</html>"));
+    }
+
+    @Test
+    public void longErrorsAreCut() {
+        var message = error(Provider.OPENAI, 500, "x".repeat(100000));
+        assertTrue(message.length() < 500);
+    }
+
+    @Test
+    public void anthropicResponse() throws Exception {
+        var body = "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"abc\"},{\"type\":\"text\",\"text\":\"• first\"},{\"type\":\"text\",\"text\":\"\\n• second\"}],\"stop_reason\":\"end_turn\",\"stop_details\":null}";
+        assertEquals("• first\n• second", AiProtocol.parseResponse(Provider.ANTHROPIC, 200, body));
+    }
+
+    @Test
+    public void anthropicRefusalAndEmpty() {
+        assertEquals("policy", error(Provider.ANTHROPIC, 200, "{\"content\":[],\"stop_reason\":\"refusal\",\"stop_details\":{\"type\":\"refusal\",\"category\":\"cyber\",\"explanation\":\"policy\"}}"));
+        assertEquals("The model declined this request", error(Provider.ANTHROPIC, 200, "{\"content\":[{\"type\":\"text\",\"text\":\"partial\"}],\"stop_reason\":\"refusal\",\"stop_details\":{\"explanation\":null}}"));
+        assertEquals("The model declined this request", error(Provider.ANTHROPIC, 200, "{\"content\":[],\"stop_reason\":\"refusal\",\"stop_details\":null}"));
+        assertEquals("Empty response (stop reason: max_tokens)", error(Provider.ANTHROPIC, 200, "{\"content\":[{\"type\":\"thinking\",\"thinking\":\"\"}],\"stop_reason\":\"max_tokens\"}"));
+        assertEquals("Empty response", error(Provider.ANTHROPIC, 200, "{\"content\":[],\"stop_reason\":null}"));
+    }
+
+    @Test
+    public void geminiResponse() throws Exception {
+        var body = "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"thoughts\",\"thought\":true},{\"text\":\"• a\"},{\"text\":\"\\n• b\\n\"}]},\"finishReason\":\"STOP\"}]}";
+        assertEquals("• a\n• b", AiProtocol.parseResponse(Provider.GEMINI, 200, body));
+    }
+
+    @Test
+    public void geminiBlockedAndEmpty() {
+        assertEquals("Empty response (SAFETY)", error(Provider.GEMINI, 200, "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}"));
+        assertEquals("Empty response (MAX_TOKENS)", error(Provider.GEMINI, 200, "{\"candidates\":[{\"content\":{\"role\":\"model\"},\"finishReason\":\"MAX_TOKENS\"}]}"));
+        assertEquals("Empty response", error(Provider.GEMINI, 200, "{}"));
+    }
+}

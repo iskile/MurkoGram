@@ -3,10 +3,14 @@ package tw.nekomimi.nekogram.summary;
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.content.Context;
+import android.text.SpannableString;
 import android.text.TextUtils;
+import android.text.style.URLSpan;
 import android.text.util.Linkify;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -18,7 +22,10 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
@@ -34,6 +41,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private final ButtonWithCounterView button;
 
     private Runnable buttonAction;
+    private boolean noforwards;
 
     public SummaryBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence title) {
         super(context, false, resourcesProvider);
@@ -74,10 +82,14 @@ public class SummaryBottomSheet extends BottomSheet {
             }
         };
         scrollView.setVisibility(View.GONE);
-        textView = TextHelper.makeTextView(context, 16, Theme.key_dialogTextBlack, false, resourcesProvider);
+        // a selectable TextView opens the link under the cursor instead of the one under the finger; this one hit-tests
+        var linksTextView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
+        linksTextView.setDisablePaddingsOffsetY(true);
+        textView = linksTextView;
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
         textView.setLineSpacing(dp(3), 1.0f);
         textView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider));
-        textView.setAutoLinkMask(Linkify.WEB_URLS);
         textView.setTextIsSelectable(true);
         textView.setPadding(dp(22), dp(4), dp(22), dp(8));
         scrollView.addView(textView, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -113,12 +125,34 @@ public class SummaryBottomSheet extends BottomSheet {
         button.setVisibility(View.GONE);
     }
 
+    /** The summarized chats do not allow saving their content: no copying and no screenshots, as in the chat itself. */
+    public void setNoforwards(boolean noforwards) {
+        if (this.noforwards == noforwards) {
+            return;
+        }
+        this.noforwards = noforwards;
+        textView.setTextIsSelectable(!noforwards);
+        if (noforwards) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        AndroidUtilities.logFlagSecure();
+    }
+
     public void showResult(CharSequence text, CharSequence note) {
-        showText(text, note);
+        showText(text, note, true);
+        if (noforwards) {
+            button.setVisibility(View.GONE);
+            buttonAction = null;
+            return;
+        }
         button.setText(LocaleController.getString(R.string.Copy), false);
         button.setVisibility(View.VISIBLE);
         buttonAction = () -> {
             if (AndroidUtilities.addToClipboard(text)) {
+                // the bulletin container still has the position of the smaller sheet with the progress
+                containerView.setTranslationY(containerView.getTranslationY());
                 getBulletinFactory().createCopyBulletin(LocaleController.getString(R.string.TextCopied)).show();
             }
         };
@@ -126,20 +160,45 @@ public class SummaryBottomSheet extends BottomSheet {
 
     /** Plain message without an action, e.g. "nothing to summarize". */
     public void showMessage(CharSequence text) {
-        showText(text, null);
+        showText(text, null, false);
         button.setVisibility(View.GONE);
         buttonAction = null;
     }
 
     public void showError(CharSequence message, Runnable retry) {
-        showText(message, null);
+        showText(message, null, false);
         button.setText(LocaleController.getString(R.string.Retry), false);
         button.setVisibility(View.VISIBLE);
         buttonAction = retry;
     }
 
-    private void showText(CharSequence text, CharSequence note) {
+    @Override
+    protected boolean canDismissWithSwipe() {
+        // a drag down scrolls the text back first; called from the super constructor too
+        return scrollView == null || scrollView.getVisibility() != View.VISIBLE || !scrollView.canScrollVertically(-1);
+    }
+
+    private void showText(CharSequence text, CharSequence note, boolean links) {
         progressLayout.setVisibility(View.GONE);
+        // the text of an error comes from the server as is and gets no links
+        if (links && text != null) {
+            var spannable = new SpannableString(text);
+            Linkify.addLinks(spannable, Linkify.WEB_URLS);
+            // the model writes what the messages tell it to, so a link is shown in full before it opens
+            for (var span : spannable.getSpans(0, spannable.length(), URLSpan.class)) {
+                int start = spannable.getSpanStart(span);
+                int end = spannable.getSpanEnd(span);
+                int flags = spannable.getSpanFlags(span);
+                spannable.removeSpan(span);
+                spannable.setSpan(new URLSpan(span.getURL()) {
+                    @Override
+                    public void onClick(View widget) {
+                        AlertsCreator.showOpenUrlAlert(getContext(), getURL(), true, false, true, false, 0, null, resourcesProvider);
+                    }
+                }, start, end, flags);
+            }
+            text = spannable;
+        }
         textView.setText(text);
         scrollView.scrollTo(0, 0);
         scrollView.setVisibility(View.VISIBLE);

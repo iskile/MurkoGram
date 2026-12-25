@@ -1,0 +1,294 @@
+package tw.nekomimi.nekogram.summary
+
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+
+/**
+ * Wire formats of the supported AI providers: builds the HTTP request and reads the answer.
+ * Has no Android or app dependencies, so it is unit-tested on the JVM (AiProtocolTest).
+ */
+object AiProtocol {
+
+    enum class Provider { OPENAI, ANTHROPIC, GEMINI }
+
+    /** [baseUrl] is used by [Provider.OPENAI] only. */
+    class Config(
+        @JvmField val provider: Provider,
+        @JvmField val baseUrl: String,
+        @JvmField val apiKey: String,
+        @JvmField val model: String,
+    )
+
+    private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+    private const val ANTHROPIC_VERSION = "2026-10-21"
+    private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+    private const val ANTHROPIC_MAX_TOKENS = 16000
+    private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    private const val MAX_ERROR_CHARS = 400
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    // reasoning models served by local OpenAI-compatible servers put their thoughts into the answer
+    private val thinkBlock = Regex("^\\s*<think>.*?</think>\\s*", RegexOption.DOT_MATCHES_ALL)
+
+    @JvmStatic
+    @Throws(IOException::class)
+    fun buildRequest(config: Config, system: String, user: String): Request {
+        val model = config.model.trim()
+        if (model.isEmpty()) {
+            throw IOException("The model is not set")
+        }
+        val key = cleanKey(config.apiKey)
+        return when (config.provider) {
+            Provider.OPENAI -> {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put(
+                        "messages", JSONArray()
+                            .put(JSONObject().put("role", "system").put("content", system))
+                            .put(JSONObject().put("role", "user").put("content", user))
+                    )
+                val builder = Request.Builder().url(openAiUrl(config.baseUrl))
+                if (key.isNotEmpty()) {
+                    builder.header("Authorization", "Bearer $key")
+                }
+                builder.post(body)
+            }
+
+            Provider.ANTHROPIC -> {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put("max_tokens", ANTHROPIC_MAX_TOKENS)
+                    .put("system", system)
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
+                val builder = Request.Builder()
+                    .url(ANTHROPIC_URL)
+                    .header("x-api-key", key)
+                    .header("anthropic-version", ANTHROPIC_VERSION)
+                if (supportsAnthropicFallbacks(model)) {
+                    // a request declined by the safety classifiers is re-run on a fallback model in the same call
+                    builder.header("anthropic-beta", ANTHROPIC_FALLBACK_BETA)
+                    body.put("fallbacks", "default")
+                }
+                builder.post(body)
+            }
+
+            Provider.GEMINI -> {
+                val body = JSONObject()
+                    .put(
+                        "system_instruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system)))
+                    )
+                    .put(
+                        "contents", JSONArray().put(
+                            JSONObject()
+                                .put("role", "user")
+                                .put("parts", JSONArray().put(JSONObject().put("text", user)))
+                        )
+                    )
+                val url = GEMINI_URL.toHttpUrlOrNull()!!.newBuilder()
+                    .addPathSegment(model.removePrefix("models/") + ":generateContent")
+                    .build()
+                Request.Builder()
+                    .url(url)
+                    .header("x-goog-api-key", key)
+                    .post(body)
+            }
+        }
+    }
+
+    private fun Request.Builder.post(body: JSONObject): Request {
+        return post(body.toString().toRequestBody(jsonMediaType)).build()
+    }
+
+    /**
+     * A key is printable ASCII. Line breaks and invisible characters come from pasting, and with them
+     * the HTTP client would refuse the header with an error that quotes the whole key.
+     */
+    @JvmStatic
+    fun cleanKey(key: String): String {
+        return key.filter { it in '\u0021'..'\u007e' }
+    }
+
+    /**
+     * Accepts what people paste as a "base URL": with or without a trailing slash, the bare host
+     * (the API then lives under /v1, as on every known server) or the full endpoint.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun openAiUrl(baseUrl: String): HttpUrl {
+        var url = baseUrl.trim().trimEnd('/')
+        val parsed = url.toHttpUrlOrNull() ?: throw IOException("Invalid base URL: ${baseUrl.trim().take(MAX_ERROR_CHARS)}")
+        if (!parsed.isHttps && !isLocalHost(parsed.host)) {
+            // the chats and the key would cross the internet unencrypted
+            throw IOException("http:// is accepted for servers in the local network only, use https:// for ${parsed.host}")
+        }
+        if (parsed.encodedPath == "/") {
+            url += "/v1"
+        }
+        if (!url.endsWith("/chat/completions")) {
+            url += "/chat/completions"
+        }
+        return url.toHttpUrlOrNull() ?: throw IOException("Invalid base URL: ${baseUrl.trim().take(MAX_ERROR_CHARS)}")
+    }
+
+    /** Loopback, private and link-local addresses and the names that only a local network resolves. */
+    @JvmStatic
+    fun isLocalHost(host: String): Boolean {
+        val name = host.lowercase().trim('[', ']').trimEnd('.')
+        if (':' in name) {
+            return name == "::1" || name.startsWith("fc") || name.startsWith("fd") ||
+                    name.startsWith("fe8") || name.startsWith("fe9") || name.startsWith("fea") || name.startsWith("feb")
+        }
+        val parts = name.split('.')
+        if (parts.size == 4 && parts.all { part -> part.length in 1..3 && part.all { it in '0'..'9' } }) {
+            val a = parts[0].toInt()
+            val b = parts[1].toInt()
+            // 100.64/10 is the range of carrier NAT and of VPN meshes such as Tailscale
+            return a == 127 || a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+                    (a == 169 && b == 254) || (a == 100 && b in 64..127)
+        }
+        return parts.size == 1 || name.endsWith(".localhost") || name.endsWith(".local") || name.endsWith(".lan") ||
+                name.endsWith(".internal") || name.endsWith(".home.arpa")
+    }
+
+    /** The host the request goes to, to show it to the user. */
+    @JvmStatic
+    fun destination(config: Config): String {
+        return when (config.provider) {
+            Provider.OPENAI -> config.baseUrl.trim().toHttpUrlOrNull()?.host ?: config.baseUrl.trim().take(100)
+            Provider.ANTHROPIC -> ANTHROPIC_URL.toHttpUrlOrNull()!!.host
+            Provider.GEMINI -> GEMINI_URL.toHttpUrlOrNull()!!.host
+        }
+    }
+
+    @JvmStatic
+    fun supportsAnthropicFallbacks(model: String): Boolean {
+        return model.startsWith("claude-opus-5") ||
+                model.startsWith("claude-fable-5-") ||
+                model.startsWith("claude-sonnet-5-5") ||
+                model.startsWith("claude-sonnet-5-6")
+    }
+
+    /** Returns the text of the answer, or throws an [IOException] whose message can be shown to the user. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun parseResponse(provider: Provider, code: Int, body: String): String {
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        if (code !in 200..299) {
+            val details = extractError(json) ?: body.trim().ifEmpty { null }
+            throw IOException(if (details == null) "HTTP $code" else "HTTP $code: ${details.take(MAX_ERROR_CHARS)}")
+        }
+        if (json == null) {
+            throw IOException("Unexpected response: ${body.trim().take(MAX_ERROR_CHARS)}")
+        }
+        val text = when (provider) {
+            Provider.OPENAI -> parseOpenAi(json)
+            Provider.ANTHROPIC -> parseAnthropic(json)
+            Provider.GEMINI -> parseGemini(json)
+        }
+        return text.trim()
+    }
+
+    private fun extractError(json: JSONObject?): String? {
+        // all three providers answer {"error": {"message": "..."}}; some compatible servers send a plain string
+        // or {"detail": "..."} / {"message": "..."}
+        if (json == null) {
+            return null
+        }
+        val error = json.opt("error")
+        if (error is JSONObject) {
+            return error.text("message") ?: error.toString()
+        }
+        if (error is String && error.isNotBlank()) {
+            return error
+        }
+        return json.text("detail") ?: json.text("message")
+    }
+
+    private fun parseOpenAi(json: JSONObject): String {
+        val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+        if (message == null) {
+            // some servers report errors with the status 200
+            throw IOException(extractError(json)?.take(MAX_ERROR_CHARS) ?: "Empty response")
+        }
+        val content = message.opt("content")
+        val text = when (content) {
+            is String -> content
+            // some compatible servers return a list of content parts
+            is JSONArray -> buildString {
+                for (i in 0 until content.length()) {
+                    val part = content.optJSONObject(i) ?: continue
+                    val type = part.text("type")
+                    if (type == null || type == "text" || type == "output_text") {
+                        append(part.raw("text"))
+                    }
+                }
+            }
+
+            else -> ""
+        }.replaceFirst(thinkBlock, "")
+        if (text.isBlank()) {
+            throw IOException(message.text("refusal") ?: "Empty response")
+        }
+        return text
+    }
+
+    private fun parseAnthropic(json: JSONObject): String {
+        val stopReason = json.text("stop_reason")
+        if (stopReason == "refusal") {
+            throw IOException(json.optJSONObject("stop_details")?.text("explanation") ?: "The model declined this request")
+        }
+        val content = json.optJSONArray("content")
+        val text = buildString {
+            if (content != null) {
+                for (i in 0 until content.length()) {
+                    val block = content.optJSONObject(i) ?: continue
+                    if (block.text("type") == "text") {
+                        append(block.raw("text"))
+                    }
+                }
+            }
+        }
+        if (text.isBlank()) {
+            throw IOException(if (stopReason == null) "Empty response" else "Empty response (stop reason: $stopReason)")
+        }
+        return text
+    }
+
+    private fun parseGemini(json: JSONObject): String {
+        val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
+        val parts = candidate?.optJSONObject("content")?.optJSONArray("parts")
+        val text = buildString {
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val part = parts.optJSONObject(i) ?: continue
+                    if (!part.optBoolean("thought")) {
+                        append(part.raw("text"))
+                    }
+                }
+            }
+        }
+        if (text.isBlank()) {
+            val reason = json.optJSONObject("promptFeedback")?.text("blockReason") ?: candidate?.text("finishReason")
+            throw IOException(if (reason == null) "Empty response" else "Empty response ($reason)")
+        }
+        return text
+    }
+
+    /** optString() turns a JSON null into the string "null". */
+    private fun JSONObject.raw(name: String): String {
+        return if (isNull(name)) "" else optString(name)
+    }
+
+    private fun JSONObject.text(name: String): String? {
+        return raw(name).takeIf { it.isNotBlank() }
+    }
+}

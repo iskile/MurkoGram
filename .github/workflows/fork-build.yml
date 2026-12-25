@@ -1,7 +1,9 @@
 name: Fork build
 
-# Builds a debug APK of this fork on a free GitHub-hosted runner.
-# The debug build has the package tw.nekomimi.nekogram.beta, so it installs next to the official app.
+# Builds an installable APK of this fork on a free GitHub-hosted runner.
+# It is the "debug" build type, which the fork makes non-debuggable: the package is tw.nekomimi.nekogram.beta,
+# so it installs next to the official app. The APK is under Artifacts on the page of the run, for 3 days.
+# The repository is public, so any signed-in GitHub user can download it: it holds API_ID and API_HASH.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   API_ID, API_HASH      required, from https://my.telegram.org
@@ -32,13 +34,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: fork-build-${{ github.ref }}
+  group: fork-build-${{ github.ref }}-${{ inputs.abi || 'arm64-v8a' }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 150
     env:
       ABI: ${{ inputs.abi || 'arm64-v8a' }}
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
@@ -57,8 +59,14 @@ jobs:
           fi
 
       - uses: actions/checkout@v7
-        with:
-          submodules: 'recursive'
+
+      - name: Check out the submodules the build reads
+        run: |
+          # tinyasr (1.3 GB), wallet-engine, mtproto-engine, sqlite and the widget sources only produce
+          # the prebuilt libraries in TMessagesProj/jni/prebuild, which are in the repository.
+          paths=$(git config -f .gitmodules --get-regexp '\.path$' | awk '{ print $2 }' \
+            | grep -v -E '/(tinyasr|wallet-engine|mtproto-engine|third_party/sqlite|twidget/[^/]+)$')
+          git submodule update --init --depth=1 --jobs=4 -- $paths
 
       - name: Set up JDK 25
         uses: actions/setup-java@v6
@@ -160,12 +168,17 @@ jobs:
           EOF
           fi
 
+      # buildAbi: one architecture. Not android.injected.build.abi: that marks the APK test-only, and a phone
+      #   refuses to install it.
+      # nativeLto=thin: the full-LTO link of the native library does not fit into the 16 GB of the runner.
+      # nativeBuildType: the debug variant would compile the call and video code without optimisation.
       - name: Build with Gradle
-        run: ./gradlew :TMessagesProj_App:assembleDebug -Pandroid.injected.build.abi="$ABI"
+        run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: nekogram-fork-${{ env.ABI }}-debug
-          path: TMessagesProj_App/build/outputs/apk/debug/*.apk
+          path: TMessagesProj_App/build/outputs/apk/debug/*-${{ env.ABI }}.apk
+          archive: false
+          retention-days: 3
           if-no-files-found: error

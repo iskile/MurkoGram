@@ -50,6 +50,9 @@ configurations.configureEach {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    // android.jar has org.json as stubs only. This is the platform's implementation: unlike org.json:json it turns
+    // JSON null into the text "null", which AiProtocolTest checks for.
+    testImplementation 'com.vaadin.external.google:android-json:0.0.20131108.vaadin1'
     implementation 'androidx.activity:activity:1.13.0'
     // Used directly (MutableIntList etc.). Since AGP 9 the compile classpath is no longer aligned
     // with the runtime one, so the version that ships in the APK has to be declared here.
@@ -165,6 +168,18 @@ android {
                 version '3.22.1'
                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
                 targets 'tmessages.49', 'twidget'
+                if (project.hasProperty("nativeLto")) {
+                    // "thin" or "off": see TG_LTO in jni/CMakeLists.txt
+                    arguments += "-DTG_LTO=${project.property("nativeLto")}"
+                }
+                if (project.hasProperty("nativeBuildType")) {
+                    // the debug variant builds the native code without optimisation; RelWithDebInfo is what release uses
+                    arguments += "-DCMAKE_BUILD_TYPE=${project.property("nativeBuildType")}"
+                }
+                if (project.hasProperty("buildAbi")) {
+                    // one architecture, as in TMessagesProj_App
+                    abiFilters project.property("buildAbi")
+                }
                 System.getenv("PATH").split(File.pathSeparator).any { path ->
                     var file = Paths.get("${path}${File.separator}ccache${if (OperatingSystem.current().windows) ".exe" else ""}").toFile()
                     if (file.exists()) {
@@ -184,6 +199,9 @@ android {
 
     buildTypes {
         debug {
+            // fork: as in TMessagesProj_App. With BuildConfig.DEBUG the app shows developer-only items
+            // and "Delete account" does nothing.
+            debuggable project.hasProperty("debuggable")
             buildConfigField("long", "VERSION_CODE", "${APP_VERSION_CODE}")
             buildConfigField("String","VERSION_NAME","\"${APP_VERSION_NAME}\"")
             buildConfigField("long", "BUILD_VERSION", "${TG_APP_VERSION_CODE}")

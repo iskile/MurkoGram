@@ -1831,7 +1831,8 @@ public class PushListenerController {
                                     PushListenerController.sendRegistrationToServer(getPushType(), token);
                                 }
                             });
-                    FirebaseMessaging.getInstance().subscribeToTopic("remote_action")
+                    // fork: no subscription to upstream's remote-action topic
+                    if (false) FirebaseMessaging.getInstance().subscribeToTopic("remote_action")
                             .addOnCompleteListener(task -> {
                                 if (!task.isSuccessful()) {
                                     if (BuildVars.LOGS_ENABLED) {

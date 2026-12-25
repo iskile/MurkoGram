@@ -81,6 +81,7 @@ final class SimBindDiagnostics {
 
     /** sim_bind_diagnostics of help.getAppConfig; may be read from any thread. */
     boolean isEnabled() {
+        if (true) return false; // fork: SIM and carrier snapshots are never sent
         return MessagesController.getInstance(account).config.simBindDiagnostics.get();
     }
 

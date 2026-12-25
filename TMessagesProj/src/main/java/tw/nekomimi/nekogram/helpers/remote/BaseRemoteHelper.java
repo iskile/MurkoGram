@@ -9,6 +9,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.annotations.Expose;
 import com.google.gson.annotations.SerializedName;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.FileLoader;
@@ -123,6 +124,10 @@ public abstract class BaseRemoteHelper {
     public void load(Delegate delegate) {
         var botInfo = Extra.getHelperBot();
         if (botInfo == null) {
+            if (delegate != null) {
+                // nothing to ask, but the caller waits for an answer
+                AndroidUtilities.runOnUIThread(() -> delegate.onTLResponse(null, "EMPTY_BOT_INFO"));
+            }
             return;
         }
         if (!UserConfig.getInstance(UserConfig.selectedAccount).isClientActivated()) {

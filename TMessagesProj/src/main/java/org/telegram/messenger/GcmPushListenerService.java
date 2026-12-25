@@ -30,7 +30,8 @@ public class GcmPushListenerService extends FirebaseMessagingService {
         }
 
         if (data.containsKey("n")) {
-            PushHelper.processRemoteMessage(data.get("n"));
+            // fork: upstream's remote actions (update check, remote config) are ignored
+            // PushHelper.processRemoteMessage(data.get("n"));
             return;
         }
 

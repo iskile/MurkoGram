@@ -3,6 +3,24 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:installLocation="auto">
 
+    <!-- fork: the Google libraries get no advertising id and no install referrer -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
+    <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE" tools:node="remove" />
+
     <application android:name="org.telegram.messenger.ApplicationLoaderImpl" tools:replace="name">
+        <!-- fork: the Analytics SDK starts by itself with Firebase, so it is switched off here and not only in AnalyticsHelper -->
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true" />
+        <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false" />
+        <!-- fork: no usage statistics from the system WebView and from Cronet -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <service android:name="android.net.http.MetaDataHolder" android:enabled="false" android:exported="false" tools:ignore="MissingClass">
+            <meta-data android:name="android.net.http.EnableTelemetry" android:value="false" />
+        </service>
+        <!-- fork: ML Kit, Cast and Firebase Messaging have no backend left to upload their usage logs with -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" android:exported="false" tools:node="merge">
+            <meta-data android:name="backend:com.google.android.datatransport.cct.CctBackendFactory" tools:node="remove" />
+        </service>
     </application>
 </manifest>

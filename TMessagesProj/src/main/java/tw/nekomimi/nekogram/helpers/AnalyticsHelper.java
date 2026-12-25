@@ -27,14 +27,15 @@ public class AnalyticsHelper {
 
     private static FirebaseAnalytics firebaseAnalytics;
 
-    public static boolean sendBugReport = true;
-    public static boolean analyticsDisabled = false;
+    public static boolean sendBugReport = false;
+    public static boolean analyticsDisabled = true;
     public static String userId = null;
 
     public static void start(Application application) {
         preferences = application.getSharedPreferences("nekoanalytics", Application.MODE_PRIVATE);
-        analyticsDisabled = !Extra.FORCE_ANALYTICS && preferences.getBoolean("analyticsDisabled", false);
-        sendBugReport = Extra.FORCE_ANALYTICS || preferences.getBoolean("sendBugReport", true);
+        // fork: no Firebase Analytics and no Sentry, whatever the build was configured with
+        analyticsDisabled = true;
+        sendBugReport = false;
         if (analyticsDisabled) {
             FileLog.d("Analytics: userId = disabled");
             return;
@@ -103,7 +104,7 @@ public class AnalyticsHelper {
     }
 
     public static boolean isSettingsAvailable() {
-        return !Extra.FORCE_ANALYTICS;
+        return !Extra.FORCE_ANALYTICS && !analyticsDisabled;
     }
 
     public static void setAnalyticsDisabled() {

@@ -224,7 +224,14 @@ public class UserHelper extends BaseController {
         });
     }
 
+    // fork: an id the app does not know is not sent to @tgdb_search_bot and @usinfobot
+    private static final boolean THIRD_PARTY_ID_LOOKUP = false;
+
     private void searchPeer(UserInfoBot botInfo, long id, String query, Consumer<ParsedPeer> callback) {
+        if (!THIRD_PARTY_ID_LOOKUP) {
+            AndroidUtilities.runOnUIThread(() -> callback.accept(null));
+            return;
+        }
         getInlineBotHelper().query(botInfo, query, (results, error) -> {
             if (results == null || results.isEmpty()) {
                 callback.accept(null);

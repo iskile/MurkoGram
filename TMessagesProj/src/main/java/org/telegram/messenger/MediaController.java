@@ -7305,7 +7305,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             final TLRPC.TL_messages_reportMusicListen req = new TLRPC.TL_messages_reportMusicListen();
             req.id = audio;
             req.listened_duration = (int) Math.round(getTotalListened() / 1000.0);
-            ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
+            // fork: listening is not reported: ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
 
             rangeStart = C.TIME_UNSET;
             ranges.clear();

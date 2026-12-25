@@ -25,7 +25,9 @@ public class Extra {
     };
 
     public static UserHelper.BotInfo getHelperBot() {
-        if (BuildConfig.HELPER_BOT_USERNAME == null) {
+        // a build without the bot has the id 0, which Telegram reads as the current user, and the username "" or "null"
+        var username = BuildConfig.HELPER_BOT_USERNAME;
+        if (BuildConfig.HELPER_BOT_ID == 0 || username == null || username.isEmpty() || "null".equals(username)) {
             return null;
         }
         return HELPER_BOT;
@@ -36,6 +38,6 @@ public class Extra {
     }
 
     public static boolean isTrustedBot(long id) {
-        return id == BuildConfig.HELPER_BOT_ID;
+        return id != 0 && id == BuildConfig.HELPER_BOT_ID;
     }
 }

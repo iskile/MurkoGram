@@ -135,6 +135,7 @@ public final class FeedReports {
         }
 
         @Override public void add(FeedTelemetry.Metric metric) {
+            if (true) return; // fork: reading time of messages is not reported
             metric.eventTime = now(account);
             if (pending.isEmpty()) AndroidUtilities.runOnUIThread(flush, 1000);
             pending.add(metric);
@@ -217,7 +218,7 @@ public final class FeedReports {
     }
 
     private static void enqueue(String owner, FeedTelemetry.Event event) {
-        if (owner != null) queue.postRunnable(() -> outbox(owner).enqueue(event));
+        if (owner != null && event.isCall()) queue.postRunnable(() -> outbox(owner).enqueue(event)); // fork: a like or dislike the user gave, no view and tap events
     }
 
     /** open_media's kind; null for a sticker. */
@@ -248,7 +249,7 @@ public final class FeedReports {
         ivUrl = url;
         String owner = owner(account);
         FeedTelemetry.Event copy = FeedTelemetry.Event.decode(event.encode());
-        if (owner != null) queue.postRunnable(() -> outbox(owner).hold(copy));
+        // fork: taps on links are not reported: if (owner != null) queue.postRunnable(() -> outbox(owner).hold(copy));
     }
 
     /** Browser.openUrl's Instant View answer for `url`: if it fell back to the browser, the open_iv of that link is an external link. */

@@ -51,6 +51,7 @@ public class VoIPDebugToSend {
 
     public void done(long callId, boolean need_debug) {
         final Data data = pending.remove(callId);
+        if (true) return; // fork: call logs are not uploaded when the server asks for them
         if (data == null || !need_debug) return;
 
         TL_phone.saveCallDebug req = new TL_phone.saveCallDebug();

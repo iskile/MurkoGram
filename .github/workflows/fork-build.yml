@@ -3,10 +3,13 @@ name: Fork build
 # Builds an installable APK of this fork on a free GitHub-hosted runner.
 # It is the "debug" build type, which the fork makes non-debuggable: the package is tw.nekomimi.nekogram.beta,
 # so it installs next to the official app. The APK is under Artifacts on the page of the run, for 3 days.
-# The repository is public, so any signed-in GitHub user can download it: it holds API_ID and API_HASH.
+# The repository is public, so any signed-in GitHub user can download the artifact, and the APK holds API_ID and
+# API_HASH: it is uploaded only as a 7z archive encrypted with APK_PASSWORD (AES-256, file names included).
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   API_ID, API_HASH      required, from https://my.telegram.org
+#   APK_PASSWORD          required, the password of the archive: at least 20 random letters and digits, because
+#                         anyone can download the archive and guess offline
 #   KEYSTORE_JKS          optional, base64 of a .jks keystore; with KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD.
 #                         Without it every build is signed with a new throwaway key and cannot update the previous one.
 #   GOOGLE_SERVICES_JSON  optional, base64 of google-services.json from your own Firebase project.
@@ -52,7 +55,12 @@ jobs:
         env:
           API_ID: ${{ secrets.API_ID }}
           API_HASH: ${{ secrets.API_HASH }}
+          APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
         run: |
+          if ! [[ "$APK_PASSWORD" =~ ^[A-Za-z0-9]{20,}$ ]]; then
+            echo "::error::Add the APK_PASSWORD repository secret: at least 20 random letters and digits. The APK is encrypted with it."
+            exit 1
+          fi
           if [ -z "$API_ID" ] || [ -z "$API_HASH" ]; then
             echo "::error::Add the API_ID and API_HASH repository secrets (from https://my.telegram.org), then re-run this job."
             exit 1
@@ -175,10 +183,22 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo
 
-      - name: Upload APK
+      - name: Encrypt APK
+        env:
+          APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
+        run: |
+          apk=$(ls TMessagesProj_App/build/outputs/apk/debug/*-"$ABI".apk)
+          archive="$RUNNER_TEMP/$(basename "$apk" .apk).7z"
+          command -v 7z > /dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
+          # -mhe=on encrypts the file names too; an APK is compressed already
+          7z a -t7z -mx=1 -mhe=on -p"$APK_PASSWORD" "$archive" "./$apk" > /dev/null
+          7z t -p"$APK_PASSWORD" "$archive" > /dev/null
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+
+      - name: Upload encrypted APK
         uses: actions/upload-artifact@v7
         with:
-          path: TMessagesProj_App/build/outputs/apk/debug/*-${{ env.ABI }}.apk
+          path: ${{ env.ARCHIVE }}
           archive: false
           retention-days: 3
           if-no-files-found: error

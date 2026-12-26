@@ -8,7 +8,7 @@ name: Fork build
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   API_ID, API_HASH      required, from https://my.telegram.org
-#   APK_PASSWORD          required, the password of the archive: at least 20 random letters and digits, because
+#   APK_PASSWORD          required, the password of the archive: at least 20 random characters, because
 #                         anyone can download the archive and guess offline
 #   KEYSTORE_JKS          optional, base64 of a .jks keystore; with KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD.
 #                         Without it every build is signed with a new throwaway key and cannot update the previous one.
@@ -57,8 +57,16 @@ jobs:
           API_HASH: ${{ secrets.API_HASH }}
           APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
         run: |
-          if ! [[ "$APK_PASSWORD" =~ ^[A-Za-z0-9]{20,}$ ]]; then
-            echo "::error::Add the APK_PASSWORD repository secret: at least 20 random letters and digits. The APK is encrypted with it."
+          if [ -z "$APK_PASSWORD" ]; then
+            echo "::error::Add the APK_PASSWORD repository secret, at least 20 characters. The APK is encrypted with it."
+            exit 1
+          fi
+          if [ "${#APK_PASSWORD}" -lt 20 ]; then
+            echo "::error::APK_PASSWORD is too short: at least 20 characters, because anyone can download the archive."
+            exit 1
+          fi
+          if printf '%s' "$APK_PASSWORD" | LC_ALL=C grep -q '[^!-~]' || [[ "$APK_PASSWORD" == *$'\n'* ]]; then
+            echo "::error::APK_PASSWORD may hold only Latin letters, digits and punctuation: no spaces, line breaks or other alphabets."
             exit 1
           fi
           if [ -z "$API_ID" ] || [ -z "$API_HASH" ]; then

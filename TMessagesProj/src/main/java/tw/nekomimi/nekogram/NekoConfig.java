@@ -189,6 +189,8 @@ public class NekoConfig {
     public static int aiOpenAiContext = 0;
     public static boolean aiSummaryButton = true;
     public static boolean aiSummarySkipMuted = true;
+    // the posts of the channel in its discussion group
+    public static boolean aiSummarySkipPosts = true;
     public static String externalTranslationProvider;
     public static String translationProvider = Translator.PROVIDER_GOOGLE;
     public static String translationTarget = "app";
@@ -316,6 +318,7 @@ public class NekoConfig {
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
+            aiSummarySkipPosts = preferences.getBoolean("aiSummarySkipPosts", true);
             externalTranslationProvider = preferences.getString("externalTranslationProvider", null);
             translationProvider = preferences.getString("translationProvider2", Translator.PROVIDER_GOOGLE);
             translationTarget = preferences.getString("translationTarget", "app");
@@ -1381,6 +1384,11 @@ public class NekoConfig {
     public static void toggleAiSummaryButton() {
         aiSummaryButton = !aiSummaryButton;
         preferences.edit().putBoolean("aiSummaryButton", aiSummaryButton).apply();
+    }
+
+    public static void toggleAiSummarySkipPosts() {
+        aiSummarySkipPosts = !aiSummarySkipPosts;
+        preferences.edit().putBoolean("aiSummarySkipPosts", aiSummarySkipPosts).apply();
     }
 
     public static void toggleAiSummarySkipMuted() {

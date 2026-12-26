@@ -370,6 +370,7 @@
     <string name="AiSummaryInstructions">Extra instructions</string>
     <string name="AiSummaryInstructionsHint">For example: keep it under 5 points</string>
     <string name="AiSummarySkipMuted">Skip muted chats in folder summaries</string>
+    <string name="AiSummarySkipPosts">Only comments in the discussions of channels</string>
     <string name="AiSummaryButton">Show the button in chats</string>
     <string name="AiSummaryAbout">The text of unread messages goes to the chosen model together with chat titles, sender names and your name; when nothing is unread, the latest messages are used. Chats are not marked as read. Secret chats are never included.</string>
     <string name="AiSummaryNotConfigured">Enter your API key for %1$s in the AI settings, or choose another provider.</string>
@@ -454,6 +455,11 @@
     <string name="AiSummaryMoreAll">Summarize %1$d older ones</string>
     <string name="AiSummaryMoreOf">≈%1$d more of %2$d older ones</string>
     <string name="AiSummaryMoreFailed">The older messages could not be summarized: %1$s</string>
+    <string name="AiSummaryHide">Hide</string>
+    <string name="AiSummaryContinue">Continue reading</string>
+    <string name="AiSummaryAgain">Summarize again</string>
+    <string name="AiSummaryNewer">There are new messages: summarize them</string>
+    <string name="AiSummaryMade">Summary made %1$s</string>
     <string name="AiSummaryNoOlder">There are no older unread messages.</string>
     <string name="AiSummaryTooLong">The text was too long for %1$s and was made shorter. Take less from now on?</string>
     <string name="AiSummaryTooLongSave">Take less</string>

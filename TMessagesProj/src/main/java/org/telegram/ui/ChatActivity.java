@@ -406,6 +406,7 @@ import me.vkryl.core.reference.ReferenceList;
 @SuppressWarnings("unchecked")
 public class ChatActivity extends BaseFragment implements
         NotificationCenter.NotificationCenterDelegate,
+        UnreadSummaryHelper.ReturnHost,
         DialogsActivity.DialogsActivityDelegate,
         LocationActivity.LocationActivityDelegate,
         ChatAttachAlertDocumentLayout.DocumentSelectActivityDelegate,
@@ -4657,7 +4658,7 @@ public class ChatActivity extends BaseFragment implements
                 headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
             }
             if (isUnreadSummaryAvailable()) {
-                headerItem.lazilyAddSubItem(ai_summary, R.drawable.input_ai, LocaleController.getString(R.string.AiSummaryUnread));
+                headerItem.lazilyAddSubItem(ai_summary, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread));
             }
             boolean allowShowPinned;
             if (currentChat != null) {
@@ -18716,6 +18717,13 @@ public class ChatActivity extends BaseFragment implements
         updateUnreadSummaryButton(animated);
     }
 
+    private Runnable onSummaryReturn;
+
+    @Override
+    public void setOnReturn(Runnable onReturn) {
+        onSummaryReturn = onReturn;
+    }
+
     private boolean unreadSummaryStartCaptured;
     // id of the last read incoming message when the chat was opened, 0 if unknown
     private int unreadSummaryStartId;
@@ -18778,17 +18786,28 @@ public class ChatActivity extends BaseFragment implements
         updateUnreadSummaryButton(false);
     }
 
-    private void updateUnreadSummaryButton(boolean animated) {
+    public void updateUnreadSummaryButton(boolean animated) {
         if (sideControlsButtonsLayout == null) {
             return;
         }
-        final boolean show = NekoConfig.aiSummaryButton && isUnreadSummaryAvailable()
-                && Math.max(unreadSummaryInitialCount, newUnreadMessageCount) >= 5
-                && sideControlsButtonsLayout.isButtonVisible(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN);
+        boolean show = NekoConfig.aiSummaryButton && isUnreadSummaryAvailable();
+        if (show && !sideControlsButtonsLayout.isButtonVisible(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN)) {
+            // the way back to a summary stays at the last messages too
+            show = UnreadSummaryHelper.hasSummary(currentAccount, dialog_id, isTopic ? getTopicId() : 0) && !searching && !hasTextSelection()
+                    && (chatActivityEnterView == null || !chatActivityEnterView.isRecordingAudioVideo() && !chatActivityEnterView.isDictationListening());
+        } else if (show && Math.max(unreadSummaryInitialCount, newUnreadMessageCount) < 5) {
+            show = UnreadSummaryHelper.hasSummary(currentAccount, dialog_id, isTopic ? getTopicId() : 0);
+        }
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY, show, animated);
     }
 
     private void openUnreadSummary() {
+        if (isUnreadSummaryAvailable()) {
+            UnreadSummaryHelper.openChat(this, dialog_id, isTopic ? getTopicId() : 0, this::startUnreadSummary);
+        }
+    }
+
+    private void startUnreadSummary(int afterId, boolean again) {
         if (!isUnreadSummaryAvailable()) {
             return;
         }
@@ -18801,6 +18820,12 @@ public class ChatActivity extends BaseFragment implements
         } else {
             title = UserObject.getUserName(currentUser);
         }
+        if (afterId > 0) {
+            // what the user has read since the summary is left out, unless there is nothing else
+            final int minId = unreadSummaryInitialCount > 0 ? Math.max(afterId, unreadSummaryStartId) : afterId;
+            UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, minId, 0, this::startUnreadSummary, again);
+            return;
+        }
         if (!isTopic && unreadSummaryTopics == null) {
             // the topics of a forum were not loaded yet when the chat was opened
             unreadSummaryTopics = UnreadSummaryHelper.getUnreadTopics(getMessagesController(), dialog_id);
@@ -18810,11 +18835,11 @@ public class ChatActivity extends BaseFragment implements
                 unreadSummaryInitialCount = 0;
             }
         }
-        if (unreadSummaryTopics != null && UnreadSummaryHelper.summarizeTopics(this, dialog_id, title, unreadSummaryTopics)) {
+        if (unreadSummaryTopics != null && UnreadSummaryHelper.summarizeTopics(this, dialog_id, title, unreadSummaryTopics, this::startUnreadSummary, again)) {
             return;
         }
         // messages that arrived while the chat was open are unread too
-        UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, unreadSummaryStartId, Math.max(unreadSummaryInitialCount, newUnreadMessageCount));
+        UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, unreadSummaryStartId, Math.max(unreadSummaryInitialCount, newUnreadMessageCount), this::startUnreadSummary, again);
     }
 
     /** [DICTATION] listening started / stopped: the page-down button and the emoji suggestions wait for it. */
@@ -18835,8 +18860,8 @@ public class ChatActivity extends BaseFragment implements
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SEARCH_DOWN, show, animated);
         if (show) {
             sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN, false, animated);
-            updateUnreadSummaryButton(animated);
         }
+        updateUnreadSummaryButton(animated);
 
         if (!show) {
             returnToMessageIdStack.clear();
@@ -31968,6 +31993,11 @@ public class ChatActivity extends BaseFragment implements
         super.onResume();
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
+        updateUnreadSummaryButton(false);
+        if (onSummaryReturn != null) {
+            onSummaryReturn.run();
+            onSummaryReturn = null;
+        }
         if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT) {
             // the chat was kept open (back stack, app in background): the bot's description is not pushed by the server
             getMessagesController().reloadFullUserIfOutdated(currentUser, classGuid, 5000);

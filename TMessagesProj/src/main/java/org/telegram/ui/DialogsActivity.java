@@ -298,7 +298,7 @@ import tw.nekomimi.nekogram.helpers.remote.ConfigHelper;
 import me.vkryl.android.util.ClickHelper;
 import me.vkryl.core.BitwiseUtils;
 
-public class DialogsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, FloatingDebugProvider, FactorAnimator.Target, MainTabsActivity.TabFragmentDelegate {
+public class DialogsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, FloatingDebugProvider, FactorAnimator.Target, MainTabsActivity.TabFragmentDelegate, UnreadSummaryHelper.ReturnHost {
     private final int ADDITIONAL_LIST_HEIGHT_DP = Build.VERSION.SDK_INT >= 31 ? 48 : 0;
 
     private static final boolean TMP_DISABLE_TOPICS_TWO_COLUMNS = false;
@@ -3031,6 +3031,22 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         SuggestClearDatabaseBottomSheet.dismissDialog();
     }
 
+    private Runnable onReturn;
+
+    @Override
+    public void setOnReturn(Runnable onReturn) {
+        this.onReturn = onReturn;
+    }
+
+    private void openUnreadSummary(String list, ArrayList<TLRPC.Dialog> dialogs, CharSequence title) {
+        UnreadSummaryHelper.openDialogs(this, list, new UnreadSummaryHelper.Starter() {
+            @Override
+            public void start(int afterId, boolean again) {
+                UnreadSummaryHelper.summarizeDialogs(DialogsActivity.this, list, dialogs, title, this, again);
+            }
+        });
+    }
+
     @Override
     public boolean dismissDialogOnPause(Dialog dialog) {
         // a summary is still being received, or read, when the app comes back from the background
@@ -3775,8 +3791,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                             .addIf(hasUnread, R.drawable.msg_markread, LocaleController.getString(R.string.MarkAllAsRead), () -> {
                                 markDialogsAsRead(dialogs);
                             })
-                            .addIf(hasUnread, R.drawable.input_ai, LocaleController.getString(R.string.AiSummaryUnread), () -> {
-                                UnreadSummaryHelper.summarizeDialogs(DialogsActivity.this, dialogs, dialogFilter == null || TextUtils.isEmpty(dialogFilter.name) ? LocaleController.getString(R.string.FilterAllChats) : dialogFilter.name);
+                            .addIf(hasUnread, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread), () -> {
+                                openUnreadSummary(dialogFilter == null ? "folder" + folderId : "filter" + dialogFilter.id, dialogs, dialogFilter == null || TextUtils.isEmpty(dialogFilter.name) ? LocaleController.getString(R.string.FilterAllChats) : dialogFilter.name);
                             })
                             .addIf(unreadOnlyFilter != null, unreadOnly ? R.drawable.msg_discussion : R.drawable.msg_markunread, LocaleController.getString(unreadOnly ? R.string.FilterShowAllChats : R.string.FilterShowUnread), () -> {
                                 getMessagesController().setFilterUnreadOnly(unreadOnlyFilter, !unreadOnly);
@@ -7108,6 +7124,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     public void onResume() {
         super.onResume();
         listViewTick();
+        if (onReturn != null) {
+            onReturn.run();
+            onReturn = null;
+        }
         if (dialogStoriesCell != null) {
             dialogStoriesCell.onResume();
         }
@@ -13734,8 +13754,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new DialogsActivity(args));
             });
         }
-        io.add(R.drawable.input_ai, getString(R.string.AiSummaryUnread), () -> {
-            UnreadSummaryHelper.summarizeDialogs(this, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats));
+        io.add(R.drawable.ai_summary, getString(R.string.AiSummaryUnread), () -> {
+            openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats));
         });
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));

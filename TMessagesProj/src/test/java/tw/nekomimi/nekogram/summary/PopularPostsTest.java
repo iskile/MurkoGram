@@ -1,13 +1,12 @@
 package tw.nekomimi.nekogram.summary;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 
 import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 import tw.nekomimi.nekogram.summary.SummaryPrompt.Entry;
 
@@ -36,9 +35,8 @@ public class PopularPostsTest {
     private static List<Integer> marked(List<Entry> entries) {
         var ids = new ArrayList<Integer>();
         for (var entry : entries) {
-            if (entry.label > 0) {
+            if (entry.popular) {
                 ids.add(entry.id);
-                assertEquals(ids.size(), entry.label);
             }
         }
         return ids;
@@ -90,11 +88,10 @@ public class PopularPostsTest {
             posts.get(i).forwards *= 5 + i;
         }
         assertEquals(5, PopularPosts.mark(posts, "channel"));
-        // the most popular ones, numbered from the oldest
         assertEquals(List.of(76, 81, 86, 91, 96), marked(posts));
         // again on fewer messages: the old marks are gone
         assertEquals(0, PopularPosts.mark(posts.subList(0, 4), "channel"));
-        assertEquals(0, posts.get(0).label);
+        assertFalse(posts.get(0).popular);
     }
 
     @Test
@@ -114,37 +111,5 @@ public class PopularPostsTest {
         assertEquals(0, PopularPosts.mark(messages, "bot"));
         assertEquals(List.of(), marked(messages));
         assertEquals(0, PopularPosts.mark(messages.subList(0, 15), "group"));
-    }
-
-    @Test
-    public void markedLinesGoFirst() {
-        var answer = PopularPosts.arrange("• Перше\n• {P2} Міст відкрито.\n• {P1} Нова станція\n\n• Друге", Set.of(1, 2), "Головне", "Інше");
-        assertEquals(2, answer.top.size());
-        assertEquals("• Міст відкрито.", answer.top.get(0).text);
-        assertEquals(2, answer.top.get(0).label);
-        assertEquals("• Нова станція", answer.top.get(1).text);
-        assertEquals("• Перше\n\n• Друге", answer.rest);
-    }
-
-    @Test
-    public void marksOfSmallModels() {
-        var answer = PopularPosts.arrange("Головне:\n- [P1]: one {P1}.\n* {п2} two\nІнше\n• {P3} {P4} both\n• {P1} again\n• {P9} unknown\n• {P5}", Set.of(1, 2, 3, 4, 5), "Головне", "Інше");
-        assertEquals(3, answer.top.size());
-        assertEquals("• one.", answer.top.get(0).text);
-        assertEquals("• two", answer.top.get(1).text);
-        // figures of one post would be wrong for a line about two
-        assertEquals("• both", answer.top.get(2).text);
-        assertEquals(0, answer.top.get(2).label);
-        assertEquals(3, answer.top.get(2).firstLabel);
-        assertEquals("• again\n• unknown", answer.rest);
-    }
-
-    @Test
-    public void answerWithoutMarksStaysAsItIs() {
-        var text = "Інше:\n• one [P1] (P2)\n\n• two";
-        var answer = PopularPosts.arrange(text, Set.of(), "Головне", "Інше");
-        assertTrue(answer.top.isEmpty());
-        assertEquals(text, answer.rest);
-        assertEquals("• one two", PopularPosts.plain("• {P1} one {P2} two"));
     }
 }

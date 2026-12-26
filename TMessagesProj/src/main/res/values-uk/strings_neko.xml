@@ -363,6 +363,7 @@
     <string name="AiSummaryInstructions">Додаткові інструкції</string>
     <string name="AiSummaryInstructionsHint">Наприклад: не більше 5 пунктів</string>
     <string name="AiSummarySkipMuted">Пропускати чати без звуку в підсумках папок</string>
+    <string name="AiSummarySkipPosts">Лише коментарі в обговореннях каналів</string>
     <string name="AiSummaryButton">Показувати кнопку в чатах</string>
     <string name="AiSummaryAbout">Текст непрочитаних повідомлень отримує обрана модель разом із назвами чатів, іменами відправників і вашим іменем; якщо непрочитаних немає — беруться останні повідомлення. Чати не позначаються прочитаними. Секретні чати ніколи не враховуються.</string>
     <string name="AiSummaryNotConfigured">Введіть у налаштуваннях AI API-ключ для %1$s або оберіть іншого провайдера.</string>
@@ -447,6 +448,11 @@
     <string name="AiSummaryMoreAll">Підсумувати ще %1$d старіших</string>
     <string name="AiSummaryMoreOf">Ще ≈%1$d із %2$d старіших</string>
     <string name="AiSummaryMoreFailed">Не вдалося підсумувати старіші повідомлення: %1$s</string>
+    <string name="AiSummaryHide">Згорнути</string>
+    <string name="AiSummaryContinue">Читати далі</string>
+    <string name="AiSummaryAgain">Підсумувати заново</string>
+    <string name="AiSummaryNewer">Є новіші повідомлення: підсумувати їх</string>
+    <string name="AiSummaryMade">Підсумок зроблено %1$s</string>
     <string name="AiSummaryNoOlder">Старіших непрочитаних немає.</string>
     <string name="AiSummaryTooLong">Текст не вмістився в %1$s, тому його скорочено. Надалі брати менше?</string>
     <string name="AiSummaryTooLongSave">Зменшити</string>

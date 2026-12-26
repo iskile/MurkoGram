@@ -3,6 +3,8 @@ package tw.nekomimi.nekogram.summary;
 import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.content.Context;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.text.SpannableString;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -14,6 +16,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -35,6 +38,10 @@ import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 public class SummaryBottomSheet extends BottomSheet {
 
     private final TextView subtitleView;
+    private final ImageView copyButton;
+    private final ImageView againButton;
+    // for the messages that came after the summary
+    private final TextView newerView;
     private final LinearLayout progressLayout;
     private final TextView statusView;
     private final NestedScrollView scrollView;
@@ -46,7 +53,11 @@ public class SummaryBottomSheet extends BottomSheet {
 
     private Runnable buttonAction;
     private Runnable moreAction;
+    private Runnable againAction;
+    private Runnable newerAction;
+    private Runnable continueAction;
     private boolean noforwards;
+    private boolean linkOpened;
 
     /** A part of the text that does something. */
     public static class ActionSpan extends ClickableSpan {
@@ -81,13 +92,31 @@ public class SummaryBottomSheet extends BottomSheet {
 
         var titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true, resourcesProvider);
         titleView.setText(LocaleController.getString(R.string.AiSummary));
-        linearLayout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 8, 22, 0));
+        var headerLayout = new LinearLayout(context);
+        headerLayout.setOrientation(LinearLayout.HORIZONTAL);
+        headerLayout.setGravity(Gravity.CENTER_VERTICAL);
+        headerLayout.addView(titleView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 22, 0, 8, 0));
+        copyButton = createHeaderButton(R.drawable.msg_copy, LocaleController.getString(R.string.Copy));
+        copyButton.setOnClickListener(v -> copy());
+        headerLayout.addView(copyButton, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL));
+        againButton = createHeaderButton(R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain));
+        againButton.setOnClickListener(v -> run(againAction));
+        headerLayout.addView(againButton, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL, 4, 0, 12, 0));
+        linearLayout.addView(headerLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
 
         subtitleView = TextHelper.makeTextView(context, 14, Theme.key_dialogTextGray2, false, resourcesProvider);
         subtitleView.setSingleLine(true);
         subtitleView.setEllipsize(TextUtils.TruncateAt.END);
         subtitleView.setText(title);
-        linearLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 4, 22, 0));
+        linearLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 0, 22, 0));
+
+        newerView = TextHelper.makeTextView(context, 15, Theme.key_dialogTextLink, true, resourcesProvider);
+        newerView.setText(LocaleController.getString(R.string.AiSummaryNewer));
+        newerView.setPadding(dp(22), dp(10), dp(22), dp(6));
+        newerView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_ALL));
+        newerView.setVisibility(View.GONE);
+        newerView.setOnClickListener(v -> run(newerAction));
+        linearLayout.addView(newerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 0));
 
         var contentLayout = new FrameLayout(context);
 
@@ -137,22 +166,90 @@ public class SummaryBottomSheet extends BottomSheet {
         moreButton = new ButtonWithCounterView(context, true, resourcesProvider).setRound();
         moreButton.setVisibility(View.GONE);
         moreButton.setOnClickListener(v -> {
-            if (moreAction != null && !moreButton.isLoading()) {
-                moreAction.run();
+            if (!moreButton.isLoading()) {
+                run(moreAction);
             }
         });
         linearLayout.addView(moreButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 14, 12, 14, 0));
 
         button = new ButtonWithCounterView(context, true, resourcesProvider).setRound();
-        button.setVisibility(View.GONE);
-        button.setOnClickListener(v -> {
-            if (buttonAction != null) {
-                buttonAction.run();
-            }
-        });
+        button.setOnClickListener(v -> run(buttonAction));
         linearLayout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 14, 12, 14, 12));
 
         setCustomView(linearLayout);
+    }
+
+    private ImageView createHeaderButton(int icon, CharSequence description) {
+        var view = new ImageView(getContext());
+        view.setScaleType(ImageView.ScaleType.CENTER);
+        view.setImageResource(icon);
+        view.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogTextGray2, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        view.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider)));
+        view.setContentDescription(description);
+        view.setVisibility(View.GONE);
+        return view;
+    }
+
+    private static void run(Runnable action) {
+        if (action != null) {
+            action.run();
+        }
+    }
+
+    private void copy() {
+        if (AndroidUtilities.addToClipboard(textView.getText().toString())) {
+            // the bulletin container still has the position of the smaller sheet with the progress
+            containerView.setTranslationY(containerView.getTranslationY());
+            getBulletinFactory().createCopyBulletin(LocaleController.getString(R.string.TextCopied)).show();
+        }
+    }
+
+    private void closeByUser() {
+        linkOpened = false;
+        dismiss();
+    }
+
+    /** The user has tapped a link in the text: a screen that opens closes the sheet. */
+    public boolean isLinkOpened() {
+        return linkOpened;
+    }
+
+    private void setButton(boolean filled, int text, Runnable action) {
+        button.setFilled(filled);
+        button.setText(LocaleController.getString(text), false);
+        buttonAction = action;
+    }
+
+    /** @param action summarizes everything from the beginning */
+    public void setOnAgain(Runnable action) {
+        againAction = action;
+    }
+
+    /** @param action summarizes the messages that came after this summary, null if there are none */
+    public void setOnNewer(Runnable action) {
+        newerAction = action;
+    }
+
+    /** @param action goes on reading the chat where the summary ends, null if it is about several chats */
+    public void setOnContinue(Runnable action) {
+        continueAction = action;
+    }
+
+    public int getTextScroll() {
+        return scrollView.getScrollY();
+    }
+
+    /** For a sheet that is not shown yet: the text has no height before the first layout. */
+    public void setTextScroll(int scroll) {
+        scrollView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View view, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if (textView.getHeight() > 0) {
+                    view.removeOnLayoutChangeListener(this);
+                    view.post(() -> view.scrollTo(0, scroll));
+                }
+            }
+        });
     }
 
     public void setSubtitle(CharSequence subtitle) {
@@ -164,8 +261,18 @@ public class SummaryBottomSheet extends BottomSheet {
         progressLayout.setVisibility(View.VISIBLE);
         scrollView.setVisibility(View.GONE);
         noteView.setVisibility(View.GONE);
-        moreButton.setVisibility(View.GONE);
-        button.setVisibility(View.GONE);
+        showActions(false);
+        // closing the sheet stops the request too, the button says so
+        setButton(false, R.string.Cancel, this::closeByUser);
+    }
+
+    private void showActions(boolean result) {
+        copyButton.setVisibility(result && !noforwards ? View.VISIBLE : View.GONE);
+        againButton.setVisibility(result && againAction != null ? View.VISIBLE : View.GONE);
+        newerView.setVisibility(result && newerAction != null ? View.VISIBLE : View.GONE);
+        if (!result) {
+            moreButton.setVisibility(View.GONE);
+        }
     }
 
     /** The next older messages are being summarized: the text stays, the button shows it. */
@@ -181,6 +288,9 @@ public class SummaryBottomSheet extends BottomSheet {
             return;
         }
         this.noforwards = noforwards;
+        if (noforwards) {
+            copyButton.setVisibility(View.GONE);
+        }
         textView.setTextIsSelectable(!noforwards);
         if (noforwards) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -202,39 +312,22 @@ public class SummaryBottomSheet extends BottomSheet {
         if (more != null) {
             moreButton.setText(more, false);
         }
-        if (noforwards) {
-            button.setVisibility(View.GONE);
-            buttonAction = null;
-            return;
-        }
+        showActions(true);
         // one main button at a time
-        button.setFilled(more == null);
-        button.setText(LocaleController.getString(R.string.Copy), false);
-        button.setVisibility(View.VISIBLE);
-        buttonAction = () -> {
-            if (AndroidUtilities.addToClipboard(text.toString())) {
-                // the bulletin container still has the position of the smaller sheet with the progress
-                containerView.setTranslationY(containerView.getTranslationY());
-                getBulletinFactory().createCopyBulletin(LocaleController.getString(R.string.TextCopied)).show();
-            }
-        };
+        setButton(more == null, continueAction != null ? R.string.AiSummaryContinue : R.string.AiSummaryHide, continueAction != null ? continueAction : this::closeByUser);
     }
 
     /** Plain message without an action, e.g. "nothing to summarize". */
     public void showMessage(CharSequence text) {
         showText(text, null, false, 0);
-        moreButton.setVisibility(View.GONE);
-        button.setVisibility(View.GONE);
-        buttonAction = null;
+        showActions(false);
+        setButton(true, R.string.Close, this::closeByUser);
     }
 
     public void showError(CharSequence message, Runnable retry) {
         showText(message, null, false, 0);
-        moreButton.setVisibility(View.GONE);
-        button.setFilled(true);
-        button.setText(LocaleController.getString(R.string.Retry), false);
-        button.setVisibility(View.VISIBLE);
-        buttonAction = retry;
+        showActions(false);
+        setButton(true, R.string.Retry, retry);
     }
 
     @Override
@@ -258,6 +351,7 @@ public class SummaryBottomSheet extends BottomSheet {
                 spannable.setSpan(new URLSpan(span.getURL()) {
                     @Override
                     public void onClick(View widget) {
+                        linkOpened = true;
                         AlertsCreator.showOpenUrlAlert(getContext(), getURL(), true, false, true, false, 0, null, resourcesProvider);
                     }
                 }, start, end, flags);

@@ -361,6 +361,7 @@
     <string name="AiSummaryInstructions">Дополнительные инструкции</string>
     <string name="AiSummaryInstructionsHint">Например: не больше 5 пунктов</string>
     <string name="AiSummarySkipMuted">Пропускать чаты без звука в сводках папок</string>
+    <string name="AiSummarySkipPosts">Только комментарии в обсуждениях каналов</string>
     <string name="AiSummaryButton">Показывать кнопку в чатах</string>
     <string name="AiSummaryAbout">Текст непрочитанных сообщений получает выбранная модель вместе с названиями чатов, именами отправителей и вашим именем; если непрочитанных нет — берутся последние сообщения. Чаты не отмечаются прочитанными. Секретные чаты никогда не учитываются.</string>
     <string name="AiSummaryNotConfigured">Введите в настройках AI API-ключ для %1$s или выберите другого провайдера.</string>
@@ -445,6 +446,11 @@
     <string name="AiSummaryMoreAll">Обобщить ещё %1$d старых</string>
     <string name="AiSummaryMoreOf">Ещё ≈%1$d из %2$d старых</string>
     <string name="AiSummaryMoreFailed">Не удалось обобщить более старые сообщения: %1$s</string>
+    <string name="AiSummaryHide">Свернуть</string>
+    <string name="AiSummaryContinue">Читать дальше</string>
+    <string name="AiSummaryAgain">Обобщить заново</string>
+    <string name="AiSummaryNewer">Есть более новые сообщения: обобщить их</string>
+    <string name="AiSummaryMade">Сводка сделана %1$s</string>
     <string name="AiSummaryNoOlder">Более старых непрочитанных нет.</string>
     <string name="AiSummaryTooLong">Текст не поместился в %1$s, поэтому он сокращён. Дальше брать меньше?</string>
     <string name="AiSummaryTooLongSave">Уменьшить</string>

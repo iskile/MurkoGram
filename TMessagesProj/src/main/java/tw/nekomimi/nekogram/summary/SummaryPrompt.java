@@ -26,6 +26,8 @@ public class SummaryPrompt {
     public static final int[] VOLUME_MESSAGES = {500, 1500, 3000};
     public static final int MIN_CHAT_CHARS = 2000;
 
+    /** Of a post that is there only to understand the comments. */
+    private static final int CONTEXT_CHARS = 400;
     private static final int MAX_NAME_CHARS = 64;
     private static final int MAX_TITLE_CHARS = 100;
     private static final int MAX_INSTRUCTIONS_CHARS = 2000;
@@ -61,8 +63,15 @@ public class SummaryPrompt {
         public int forwards;
         public int reactions;
         public int replies;
-        /** The number of a post that stands out, see {@link PopularPosts}. */
-        public int label;
+        /** The chat it is in; not a part of the prompt. */
+        public long dialogId;
+        public long topicId;
+        /** A post of the channel in its discussion group: tells what the comments are about and is not summarized itself. */
+        public boolean context;
+        /** Its number in the prompts, see {@link MessageMarks}; 0 for a service message and for the context. */
+        public int number;
+        /** Stands out, see {@link PopularPosts}. */
+        public boolean popular;
 
         public int getFirstId() {
             return albumFirstId == 0 ? id : Math.min(id, albumFirstId);
@@ -222,6 +231,7 @@ public class SummaryPrompt {
      * its own is continued in others, up to maxParts of them, and then loses its oldest messages.
      */
     public static List<Result> buildAll(List<Chat> chats, TimeZone timeZone, Limits limits) {
+        setNumbers(chats);
         if (limits.maxTokens <= 0) {
             return new ArrayList<>(Collections.singletonList(build(chats, timeZone, limits.maxChars)));
         }
@@ -238,6 +248,21 @@ public class SummaryPrompt {
             return results;
         }
         return fill(chats, timeZone, limits);
+    }
+
+    /** Every message has a number of its own, whatever prompt it gets into. */
+    private static void setNumbers(List<Chat> chats) {
+        int number = 0;
+        for (var chat : chats) {
+            if (chat == null || chat.entries == null) {
+                continue;
+            }
+            var entries = new ArrayList<>(chat.entries);
+            Collections.sort(entries, (a, b) -> Integer.compare(a.id, b.id));
+            for (var entry : entries) {
+                entry.number = entry.service || entry.context ? 0 : ++number;
+            }
+        }
     }
 
     /** Adds the chat to pieces as parts that fit into a prompt each, oldest first. True if there are messages left. */
@@ -398,10 +423,10 @@ public class SummaryPrompt {
                 var sender = getSender(entry, names);
                 var line = new StringBuilder();
                 line.append('[').append(timeFormat.format(new Date(entry.date * 1000L))).append("] ");
-                if (entry.label > 0) {
-                    line.append(PopularPosts.mark(entry.label));
+                if (entry.number > 0) {
+                    line.append(MessageMarks.mark(entry.number, entry.popular));
                 }
-                var body = PopularPosts.withoutMarks(singleLine(entry.body, maxMessageChars));
+                var body = MessageMarks.withoutMarks(singleLine(entry.body, entry.context ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars));
                 if (entry.service) {
                     line.append("* ").append(body);
                 } else {
@@ -412,6 +437,9 @@ public class SummaryPrompt {
                     var repliedTo = entry.replyToId != 0 ? senders.get(entry.replyToId) : null;
                     if (repliedTo != null) {
                         line.append(named ? " " : "").append("(reply to ").append(repliedTo).append(')');
+                    }
+                    if (entry.context) {
+                        line.append(" (channel post)");
                     }
                     if (entry.toUser && !entry.own) {
                         line.append(" [to the user]");
@@ -494,7 +522,7 @@ public class SummaryPrompt {
         if (entry.own) {
             return USER;
         }
-        var name = PopularPosts.withoutMarks(singleLine(entry.sender, MAX_NAME_CHARS)).trim();
+        var name = MessageMarks.withoutMarks(singleLine(entry.sender, MAX_NAME_CHARS)).trim();
         if (name.isEmpty()) {
             name = "Unknown";
         }
@@ -534,11 +562,12 @@ public class SummaryPrompt {
      * @param language          English name of the language to answer in
      * @param selfName          the user's own display name, may be empty
      * @param personal          false if there are only channels: nobody addresses the user there
-     * @param marked            some of the messages have a mark of {@link PopularPosts}
+     * @param marked            some of the messages are popular, see {@link PopularPosts}
+     * @param posts             there are messages with {@link Entry#context}
      * @param continued         the prompt begins with {@link #told}
      * @param extraInstructions the user's own wishes from the settings, may be empty
      */
-    public static String system(String language, String selfName, boolean digest, boolean personal, boolean marked, boolean continued, String extraInstructions) {
+    public static String system(String language, String selfName, boolean digest, boolean personal, boolean marked, boolean posts, boolean continued, String extraInstructions) {
         var prompt = new StringBuilder();
         prompt.append("You summarize unread Telegram messages so that the user can catch up without reading them all. ");
         language = singleLine(language, MAX_NAME_CHARS);
@@ -549,9 +578,12 @@ public class SummaryPrompt {
         prompt.append("Write only about what is there: never report that something is missing").append(personal ? ", such as mentions of the user. " : ". ");
         prompt.append("If there is little of substance, say so in one or two lines.\n");
         prompt.append("Format: plain text only, no Markdown. Use short lines that start with \"• \".\n");
-        prompt.append("Input format: every message is one line \"[time] sender (reply to someone): text\", ");
+        prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
         prompt.append("the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
         prompt.append("lines \"[time] * ...\" are events such as someone joining.\n");
+        prompt.append("Put messages about the same thing into one point instead of retelling them one by one. ");
+        prompt.append("End every point with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: ");
+        prompt.append("three at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
         if (personal) {
             describeUser(prompt, selfName);
         }
@@ -562,10 +594,15 @@ public class SummaryPrompt {
             prompt.append(personal ? "If something needs the user's reply or action, end with a short list of those items.\n" : "\n");
         }
         if (marked) {
-            prompt.append("Messages with a mark like {P1} got far more reactions or reposts than is usual in this chat. ");
-            prompt.append("Begin the summary with them: one line for each, which starts with \"• {P1} \", with the mark of that message, and says what it is about. ");
-            prompt.append("After them write the other points, without marks, and do not repeat the marked messages there. ");
-            prompt.append("Popular does not mean important: keep what matters among the messages without a mark. Do not mention the marks, reactions or popularity, and add no headings.\n");
+            prompt.append("Messages with the letter P before the number, like {P7}, got far more reactions or reposts than is usual in this chat. ");
+            prompt.append("Begin the summary with them: one line for each, which says what it is about and ends with its number. ");
+            prompt.append("After them write the other points, and do not repeat these messages there. ");
+            prompt.append("Popular does not mean important: keep what matters among the other messages. Do not mention reactions or popularity, and add no headings.\n");
+        }
+        if (posts) {
+            prompt.append("The group discusses the posts of a channel. A message with \"(channel post)\" after the sender is such a post, it has no number. ");
+            prompt.append("The user has read the posts, so never retell what a post says. ");
+            prompt.append("Every point is about the comments: what people think, ask, argue about or add on their own, with a few words on which post it is about.\n");
         }
         if (continued) {
             prompt.append("The user goes back in time: the input begins with what they were already told about newer messages. ");

@@ -5,14 +5,12 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
-import java.util.regex.Pattern;
 
 import tw.nekomimi.nekogram.summary.SummaryPrompt.Entry;
 
 /**
- * Finds the posts that got much more attention than is usual in their chat. They are marked in the prompt, and the
- * marks in the answer tell which post a line is about: the figures and the links come from here, never from the model.
+ * Finds the posts that got much more attention than is usual in their chat. They are marked in the prompt, see
+ * {@link MessageMarks}.
  * Plain Java without Android dependencies, so it is unit-tested on the JVM (PopularPostsTest).
  */
 public class PopularPosts {
@@ -27,46 +25,8 @@ public class PopularPosts {
     /** Views are compared with the posts around: they grow with time. */
     private static final int NEIGHBOURS = 5;
 
-    // small models change the brackets and write the letter in the language of the chat
-    private static final Pattern MARK = Pattern.compile("[{\\[]\\s*[PpРрПп]\\s*(\\d{1,2})\\s*[}\\]]:?\\s*");
-
-    /** A line of the answer about marked posts. */
-    public static class Line {
-        /** With the bullet, without the marks. */
-        public final String text;
-        /** 0 if the line is about several posts. */
-        public final int label;
-        /** The first one of the posts. */
-        public final int firstLabel;
-
-        Line(String text, int label, int firstLabel) {
-            this.text = text;
-            this.label = label;
-            this.firstLabel = firstLabel;
-        }
-    }
-
-    public static class Answer {
-        public final List<Line> top = new ArrayList<>();
-        public String rest = "";
-    }
-
-    static String mark(int label) {
-        return "{P" + label + "} ";
-    }
-
-    /** A message cannot pretend to be a marked one. */
-    static String withoutMarks(String text) {
-        return text.indexOf('{') < 0 && text.indexOf('[') < 0 ? text : MARK.matcher(text).replaceAll("($1) ");
-    }
-
-    /** An answer without the marks. */
-    public static String plain(String answer) {
-        return MARK.matcher(answer).replaceAll("");
-    }
-
     /**
-     * Sets {@link Entry#label} of the messages that stand out, 1 for the oldest one, and 0 for the others.
+     * Sets {@link Entry#popular} of the messages that stand out.
      *
      * @param type see {@link SummaryPrompt.Chat#type}; there are no such messages in private chats
      * @return how many there are
@@ -74,8 +34,8 @@ public class PopularPosts {
     public static int mark(List<Entry> entries, String type) {
         var posts = new ArrayList<Entry>();
         for (var entry : entries) {
-            entry.label = 0;
-            if (!entry.service) {
+            entry.popular = false;
+            if (!entry.service && !entry.context) {
                 posts.add(entry);
             }
         }
@@ -93,10 +53,9 @@ public class PopularPosts {
         }
         Collections.sort(order, (a, b) -> Double.compare(scores[b], scores[a]));
         int max = channel ? Math.min(MAX_MARKS, posts.size() / MIN_POSTS) : MAX_GROUP_MARKS;
-        var chosen = new ArrayList<>(order.subList(0, Math.min(max, order.size())));
-        Collections.sort(chosen);
-        for (int i = 0; i < chosen.size(); i++) {
-            posts.get(chosen.get(i)).label = i + 1;
+        var chosen = order.subList(0, Math.min(max, order.size()));
+        for (int position : chosen) {
+            posts.get(position).popular = true;
         }
         return chosen.size();
     }
@@ -166,58 +125,5 @@ public class PopularPosts {
         Arrays.sort(sorted);
         int middle = sorted.length / 2;
         return sorted.length % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-    }
-
-    /**
-     * Takes the lines about the marked posts out of an answer.
-     *
-     * @param labels   the marks that were in the prompt, any other one is only removed
-     * @param headings the titles these lines get later: a model adds the same ones on its own
-     */
-    public static Answer arrange(String text, Set<Integer> labels, String... headings) {
-        var answer = new Answer();
-        var used = new ArrayList<Integer>();
-        var rest = new StringBuilder();
-        for (var line : text.split("\n", -1)) {
-            var matcher = MARK.matcher(line);
-            var found = new ArrayList<Integer>();
-            boolean known = false;
-            while (matcher.find()) {
-                int label = Integer.parseInt(matcher.group(1));
-                if (labels.contains(label)) {
-                    known = true;
-                    if (!used.contains(label)) {
-                        used.add(label);
-                        found.add(label);
-                    }
-                }
-            }
-            // no message has them in curly brackets, see withoutMarks
-            line = known ? line : line.replaceAll("\\{P\\d{1,2}\\}\\s*", "");
-            if (known) {
-                line = matcher.replaceAll("").replaceAll("\\s+([.,;:])", "$1").trim();
-            }
-            var words = line.replaceFirst("^[•\\-*–—\\s]+", "").trim();
-            if (known && words.isEmpty() || !labels.isEmpty() && isHeading(words, headings)) {
-                continue;
-            }
-            if (found.isEmpty()) {
-                rest.append(line).append('\n');
-            } else {
-                answer.top.add(new Line("• " + words, found.size() == 1 ? found.get(0) : 0, found.get(0)));
-            }
-        }
-        answer.rest = rest.toString().replaceAll("\n{3,}", "\n\n").trim();
-        return answer;
-    }
-
-    private static boolean isHeading(String line, String[] headings) {
-        var name = line.endsWith(":") ? line.substring(0, line.length() - 1).trim() : line;
-        for (var heading : headings) {
-            if (name.equalsIgnoreCase(heading)) {
-                return true;
-            }
-        }
-        return false;
     }
 }

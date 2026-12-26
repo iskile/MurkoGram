@@ -63,6 +63,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int volumeRow = rowId++;
     private final int instructionsRow = rowId++;
     private final int skipMutedRow = rowId++;
+    private final int skipPostsRow = rowId++;
     private final int showButtonRow = rowId++;
 
     private final Runnable downloadListener = () -> {
@@ -261,6 +262,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
         items.add(TextSettingsCellFactory.of(instructionsRow, LocaleController.getString(R.string.AiSummaryInstructions), getInstructionsValue()).slug("aiSummaryInstructions"));
         items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
+        items.add(UItem.asCheck(skipPostsRow, LocaleController.getString(R.string.AiSummarySkipPosts)).slug("aiSummarySkipPosts").setChecked(NekoConfig.aiSummarySkipPosts));
         items.add(UItem.asCheck(showButtonRow, LocaleController.getString(R.string.AiSummaryButton)).slug("aiSummaryButton").setChecked(NekoConfig.aiSummaryButton));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiSummaryAbout)));
     }
@@ -511,6 +513,12 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             item.checked = NekoConfig.aiSummarySkipMuted;
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipMuted);
+            }
+        } else if (id == skipPostsRow) {
+            NekoConfig.toggleAiSummarySkipPosts();
+            item.checked = NekoConfig.aiSummarySkipPosts;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipPosts);
             }
         } else if (id == showButtonRow) {
             NekoConfig.toggleAiSummaryButton();

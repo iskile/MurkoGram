@@ -49,7 +49,7 @@ public class ChatActivitySideControlsButtonsLayout extends FrameLayout implement
         R.drawable.menu_poll_notify,
         R.drawable.pagedown,
         R.drawable.pagedown,
-        R.drawable.input_ai
+        R.drawable.ai_summary
     };
 
     private final String[] buttonDescriptions = new String[] {

@@ -640,6 +640,9 @@ public class UnreadSummaryHelper {
                         continue;
                     }
                     body = described.toString();
+                } else if (message.rich_message != null) {
+                    // the usual text field of such a post is empty
+                    body = RichMessageText.of(message.rich_message);
                 } else if (hasMedia) {
                     if (text.isEmpty() && message.grouped_id != 0) {
                         // one line for an album
@@ -654,7 +657,11 @@ public class UnreadSummaryHelper {
                     body = text;
                 }
                 if (body.isEmpty()) {
-                    continue;
+                    // a kind of message this code does not know: at least what the list of chats shows for it
+                    body = described == null ? "" : described.toString().trim();
+                    if (body.isEmpty()) {
+                        continue;
+                    }
                 }
                 if (message.fwd_from != null) {
                     body = "[forwarded] " + body;

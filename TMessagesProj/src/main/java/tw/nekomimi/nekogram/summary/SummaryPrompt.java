@@ -16,7 +16,10 @@ import java.util.TimeZone;
  */
 public class SummaryPrompt {
 
+    /** A longer message is cut when there is no room for all of them, see {@link #LONG_MESSAGE_CHARS}. */
     public static final int MAX_MESSAGE_CHARS = 1500;
+    /** The usual limit: a post can hold several news items. */
+    public static final int LONG_MESSAGE_CHARS = 4000;
     public static final int MAX_PROMPT_CHARS = 150000;
     public static final int MIN_CHAT_CHARS = 2000;
 
@@ -143,6 +146,13 @@ public class SummaryPrompt {
             int maxChars = result.text.length();
             result.text = basicPlane(result.text);
             int tokens = estimateTokens(result.text);
+            if (tokens > maxTokens) {
+                // rather shorter messages than fewer of them
+                result = build(one, timeZone, MAX_PROMPT_CHARS, MIN_CHAT_CHARS, MAX_MESSAGE_CHARS);
+                maxChars = result.text.length();
+                result.text = basicPlane(result.text);
+                tokens = estimateTokens(result.text);
+            }
             while (tokens > maxTokens && maxChars > 1) {
                 maxChars = Math.max(1, (int) Math.min(maxChars * 0.95, (double) maxChars * maxTokens / tokens));
                 boolean truncated = result.truncated;
@@ -204,15 +214,17 @@ public class SummaryPrompt {
         return builder.toString();
     }
 
-    public static String messageBody(String text) {
-        return singleLine(text, MAX_MESSAGE_CHARS);
-    }
-
     public static Result build(List<Chat> chats, TimeZone timeZone) {
-        return build(chats, timeZone, MAX_PROMPT_CHARS, MIN_CHAT_CHARS);
+        var result = build(chats, timeZone, MAX_PROMPT_CHARS, MIN_CHAT_CHARS, LONG_MESSAGE_CHARS);
+        // rather shorter messages than fewer of them
+        return result.truncated ? build(chats, timeZone, MAX_PROMPT_CHARS, MIN_CHAT_CHARS, MAX_MESSAGE_CHARS) : result;
     }
 
     static Result build(List<Chat> chats, TimeZone timeZone, int maxPromptChars, int minChatChars) {
+        return build(chats, timeZone, maxPromptChars, minChatChars, MAX_MESSAGE_CHARS);
+    }
+
+    private static Result build(List<Chat> chats, TimeZone timeZone, int maxPromptChars, int minChatChars, int maxMessageChars) {
         var dayFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
         var timeFormat = new SimpleDateFormat("HH:mm", Locale.US);
         dayFormat.setTimeZone(timeZone);
@@ -236,7 +248,7 @@ public class SummaryPrompt {
                 var line = new StringBuilder();
                 line.append('[').append(timeFormat.format(new Date(entry.date * 1000L))).append("] ");
                 if (entry.service) {
-                    line.append("* ").append(messageBody(entry.body));
+                    line.append("* ").append(singleLine(entry.body, maxMessageChars));
                 } else {
                     senders.put(entry.id, sender);
                     line.append(sender);
@@ -244,7 +256,7 @@ public class SummaryPrompt {
                     if (repliedTo != null) {
                         line.append(" (reply to ").append(repliedTo).append(')');
                     }
-                    line.append(": ").append(messageBody(entry.body));
+                    line.append(": ").append(singleLine(entry.body, maxMessageChars));
                 }
                 section.lines.add(line.toString());
                 section.days.add(dayFormat.format(new Date(entry.date * 1000L)));

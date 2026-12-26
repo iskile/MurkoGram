@@ -135,10 +135,32 @@ public class SummaryPromptTest {
     @Test
     public void longMessagesAreCut() {
         var result = SummaryPrompt.build(List.of(new Chat("C", "group", List.of(entry(1, T0, "A", "x".repeat(5000))))), UTC);
-        assertTrue(result.text.length() < SummaryPrompt.MAX_MESSAGE_CHARS + 200);
+        assertTrue(result.text.length() > SummaryPrompt.LONG_MESSAGE_CHARS);
+        assertTrue(result.text.length() < SummaryPrompt.LONG_MESSAGE_CHARS + 200);
         assertTrue(result.text.endsWith("…\n"));
         // a single over-long message is still included
         assertEquals(1, result.messages);
+    }
+
+    @Test
+    public void longMessagesGetShorterBeforeOldOnesAreLeftOut() {
+        // 80 x 4000 characters do not fit into a prompt, 80 x 1500 do
+        var chats = List.of(new Chat("C", "channel", many(80, "x".repeat(5000))));
+        var result = SummaryPrompt.build(chats, UTC);
+        assertEquals(80, result.messages);
+        assertFalse(result.truncated);
+        assertTrue(result.text.length() < 80 * (SummaryPrompt.MAX_MESSAGE_CHARS + 50));
+
+        // the same with the small context of a model on the device
+        var few = List.of(new Chat("C", "channel", many(4, "слово ".repeat(800))));
+        int tokens = SummaryPrompt.estimateTokens(SummaryPrompt.build(few, UTC).text);
+        var whole = SummaryPrompt.buildAll(few, UTC, tokens, 8);
+        assertEquals(tokens, SummaryPrompt.estimateTokens(whole.get(0).text));
+        var shorter = SummaryPrompt.buildAll(few, UTC, tokens / 2, 8);
+        assertEquals(1, shorter.size());
+        assertEquals(4, shorter.get(0).messages);
+        assertFalse(shorter.get(0).truncated);
+        assertTrue(SummaryPrompt.estimateTokens(shorter.get(0).text) <= tokens / 2);
     }
 
     @Test

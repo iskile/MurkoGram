@@ -220,6 +220,8 @@ public class TranslateController extends BaseController {
     }
 
     private boolean isChatAutoTranslated(long dialogId) {
+        // fork: posts go to a third-party translator only after a tap on Translate
+        if (!Translator.PROVIDER_TELEGRAM.equals(NekoConfig.translationProvider)) return false;
         if (!isDialogTranslatable(dialogId)) {
             return false;
         }
@@ -288,6 +290,7 @@ public class TranslateController extends BaseController {
         }
         android.util.Log.d("NEWSTR", "premium=" + getUserConfig().isPremium() + " chatTr=" + isChatTranslateEnabled() + " avail=" + isFeatureAvailable(dialogId) + " hasSetting=" + translatingDialogs.indexOfKey(dialogId) + " hidden=" + isTranslateDialogHidden(dialogId) + " restricted=" + isLanguageRestricted(from) + " chatTo=" + getDialogTranslateTo(dialogId));
         if (!getUserConfig().isPremium() || !isChatTranslateEnabled() || !isFeatureAvailable(dialogId)) return;
+        if (!Translator.PROVIDER_TELEGRAM.equals(NekoConfig.translationProvider)) return; // fork: as in isChatAutoTranslated
         if (translatingDialogs.indexOfKey(dialogId) >= 0 || isTranslateDialogHidden(dialogId) || isLanguageRestricted(from)) return;
         synchronized (this) {
             translatableDialogs.add(dialogId);

@@ -11852,7 +11852,8 @@ public class MessageObject {
     }
 
     public static String getArtworkUrl(TLRPC.Document document, boolean small) {
-        if (document == null) {
+        // fork: the performer and title of every shown track are not sent to itunes.apple.com
+        if (document == null || true) {
             return null;
         }
 

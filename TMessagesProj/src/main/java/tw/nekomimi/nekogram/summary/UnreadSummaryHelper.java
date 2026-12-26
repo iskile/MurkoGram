@@ -752,7 +752,6 @@ public class UnreadSummaryHelper {
             }
             var locale = LocaleController.getInstance().getCurrentLocale();
             String language = locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
-            String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, NekoConfig.aiSummaryInstructions);
 
             parts.clear();
             int chats = 0;
@@ -760,6 +759,11 @@ public class UnreadSummaryHelper {
             var models = new StringBuilder();
             for (var group : groups.entrySet()) {
                 var target = targets.get(group.getKey());
+                boolean personal = false;
+                for (var chat : group.getValue()) {
+                    personal |= !"channel".equals(chat.type);
+                }
+                String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, personal, NekoConfig.aiSummaryInstructions);
                 int maxTokens = target.getMaxPromptTokens();
                 List<SummaryPrompt.Result> prompts = maxTokens == 0
                         ? List.of(SummaryPrompt.build(group.getValue(), TimeZone.getDefault()))

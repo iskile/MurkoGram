@@ -372,13 +372,9 @@ public class UnreadSummaryHelper {
         if (target.isReady()) {
             return true;
         }
-        String message = !target.isDevice
-                ? LocaleController.formatString(R.string.AiSummaryNotConfigured, target.getDestination())
-                : AiModelStore.isSupported() ? LocaleController.formatString(R.string.AiDeviceNotDownloaded, target.getDestination())
-                : LocaleController.getString(R.string.AiDeviceUnsupported);
         fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
                 .setTitle(LocaleController.getString(R.string.AiSummary))
-                .setMessage(message)
+                .setMessage(target.getNotReadyText())
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> fragment.presentFragment(new NekoAiSettingsActivity()))
                 .create());
@@ -448,7 +444,10 @@ public class UnreadSummaryHelper {
 
         // the last prompts: a failed AI request is repeated without loading the messages again
         private final ArrayList<Part> parts = new ArrayList<>();
+        private String selfName = "";
         private String partError;
+        // models that take no more questions for now
+        private final HashSet<String> refused = new HashSet<>();
         private String note;
 
         Job(BaseFragment fragment, ArrayList<Source> sources, CharSequence title, int kind, boolean skippedChats) {
@@ -670,7 +669,11 @@ public class UnreadSummaryHelper {
                 entry.id = message.id;
                 entry.date = message.date;
                 entry.replyToId = getReplyToId(message);
-                entry.sender = getSenderName(controller, dialogId, message, users, chats);
+                entry.senderId = getSenderId(dialogId, message);
+                entry.sender = getSenderName(controller, entry.senderId, users, chats);
+                entry.own = message.out || entry.senderId == UserConfig.getInstance(account).getClientUserId();
+                // set by the server for mentions of the user and for replies to them
+                entry.toUser = message.mentioned;
                 entry.body = body;
                 entry.service = service;
                 page.entries.add(entry);
@@ -691,11 +694,15 @@ public class UnreadSummaryHelper {
             return reply.reply_to_msg_id;
         }
 
-        private String getSenderName(MessagesController controller, long dialogId, TLRPC.Message message, HashMap<Long, TLRPC.User> users, HashMap<Long, TLRPC.Chat> chats) {
+        private long getSenderId(long dialogId, TLRPC.Message message) {
             long fromId = MessageObject.getFromChatId(message);
             if (fromId == 0) {
                 fromId = message.out ? UserConfig.getInstance(account).getClientUserId() : dialogId;
             }
+            return fromId;
+        }
+
+        private String getSenderName(MessagesController controller, long fromId, HashMap<Long, TLRPC.User> users, HashMap<Long, TLRPC.Chat> chats) {
             String name = null;
             if (fromId > 0) {
                 var user = users.get(fromId);
@@ -723,6 +730,8 @@ public class UnreadSummaryHelper {
             var targets = new HashMap<String, AiClient.Target>();
             boolean truncated = skippedChats;
             boolean recent = false;
+            var self = UserConfig.getInstance(account).getCurrentUser();
+            selfName = self == null ? "" : UserObject.getUserName(self);
             for (var source : sources) {
                 if (source.entries.isEmpty()) {
                     continue;
@@ -731,7 +740,7 @@ public class UnreadSummaryHelper {
                 // more unread messages than the limits allow
                 truncated |= !source.recentFallback && (source.cut || source.total > source.limit);
                 targets.put(source.target.key, source.target);
-                groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(new SummaryPrompt.Chat(source.title, source.type, source.entries));
+                groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(new SummaryPrompt.Chat(source.title, source.type, source.entries, selfName));
             }
             if (groups.isEmpty()) {
                 if (failedSources > 0) {
@@ -743,8 +752,7 @@ public class UnreadSummaryHelper {
             }
             var locale = LocaleController.getInstance().getCurrentLocale();
             String language = locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
-            var self = UserConfig.getInstance(account).getCurrentUser();
-            String system = SummaryPrompt.system(language, self == null ? "" : UserObject.getUserName(self), kind != KIND_CHAT, NekoConfig.aiSummaryInstructions);
+            String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, NekoConfig.aiSummaryInstructions);
 
             parts.clear();
             int chats = 0;
@@ -755,7 +763,7 @@ public class UnreadSummaryHelper {
                 int maxTokens = target.getMaxPromptTokens();
                 List<SummaryPrompt.Result> prompts = maxTokens == 0
                         ? List.of(SummaryPrompt.build(group.getValue(), TimeZone.getDefault()))
-                        : SummaryPrompt.buildAll(group.getValue(), TimeZone.getDefault(), maxTokens - SummaryPrompt.estimateTokens(system) - PROMPT_TEMPLATE_TOKENS, DEVICE_CHATS_PER_PROMPT);
+                        : SummaryPrompt.buildAll(group.getValue(), TimeZone.getDefault(), maxTokens - SummaryPrompt.estimateTokens(system) - PROMPT_TEMPLATE_TOKENS, DEVICE_CHATS_PER_PROMPT, kind == KIND_CHAT ? target.maxParts : 1);
                 int groupChats = 0;
                 for (var prompt : prompts) {
                     parts.add(new Part(target, system, prompt));
@@ -796,12 +804,13 @@ public class UnreadSummaryHelper {
         private void requestSummary() {
             cancel();
             partError = null;
+            refused.clear();
             requestPart(0);
         }
 
         private void requestPart(int index) {
             // answers from the last minutes
-            while (index < parts.size() && (parts.get(index).answer != null || fromCache(parts.get(index)))) {
+            while (index < parts.size() && (parts.get(index).answer != null || fromCache(parts.get(index)) || refused.contains(parts.get(index).target.key))) {
                 index++;
             }
             if (index >= parts.size()) {
@@ -824,12 +833,15 @@ public class UnreadSummaryHelper {
                     return;
                 }
                 aiTask = null;
+                if (error instanceof AiCoreClient.RefusedException) {
+                    refused.add(part.target.key);
+                }
                 if (error != null || answer == null) {
                     // the other models can still answer
                     String message = error == null ? null : error.getLocalizedMessage();
                     partError = TextUtils.isEmpty(message) ? LocaleController.getString(R.string.ErrorOccurred) : message;
                 } else {
-                    part.answer = answer.getText();
+                    part.answer = SummaryPrompt.nameUser(answer.getText(), selfName);
                     part.cut = answer.getCut();
                     if (!part.cut) {
                         // a cut answer is not cached: asking again can give the whole one
@@ -871,7 +883,7 @@ public class UnreadSummaryHelper {
                 addNote(LocaleController.getString(R.string.AiSummaryCut));
             }
             if (partError != null) {
-                addNote(LocaleController.formatString(R.string.AiSummaryPartFailed, partError));
+                addNote(LocaleController.formatString(kind == KIND_CHAT ? R.string.AiSummaryPartFailedChat : R.string.AiSummaryPartFailed, partError));
             }
             sheet.showResult(text.toString(), note.isEmpty() ? null : note);
             note = base;

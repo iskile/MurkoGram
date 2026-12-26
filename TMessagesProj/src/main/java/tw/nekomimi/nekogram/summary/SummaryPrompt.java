@@ -27,12 +27,23 @@ public class SummaryPrompt {
     private static final int MAX_TITLE_CHARS = 100;
     private static final int MAX_INSTRUCTIONS_CHARS = 2000;
 
+    /** The sender of the user's own messages. */
+    private static final String USER = "THE USER";
+    /** Stands for the user in the lists of people with one name. */
+    private static final long USER_ID = Long.MIN_VALUE;
+
     public static class Entry {
         public int id;
         /** Unix time in seconds. */
         public int date;
         public int replyToId;
+        /** Tells apart people with the same name, 0 if unknown. */
+        public long senderId;
         public String sender;
+        /** Written by the user. Names do not tell it: another member can have the same one. */
+        public boolean own;
+        /** Mentions the user or replies to them. */
+        public boolean toUser;
         public String body;
         /** A service message ("X joined the group"): the body already names who did what. */
         public boolean service;
@@ -40,15 +51,22 @@ public class SummaryPrompt {
 
     public static class Chat {
         public final String title;
-        /** "group", "channel", "private chat" or "bot". */
+        /** "group", "forum topic", "channel", "private chat" or "bot". */
         public final String type;
         /** In any order. */
         public final List<Entry> entries;
+        /** The user's own name, to tell apart the other people who have it. */
+        public final String selfName;
 
         public Chat(String title, String type, List<Entry> entries) {
+            this(title, type, entries, "");
+        }
+
+        public Chat(String title, String type, List<Entry> entries, String selfName) {
             this.title = title;
             this.type = type;
             this.entries = entries;
+            this.selfName = selfName == null ? "" : selfName;
         }
     }
 
@@ -131,9 +149,44 @@ public class SummaryPrompt {
 
     /**
      * The prompts for a model with a small context: every one holds as many of the chats as fit into maxTokens,
-     * but at most maxChats. A chat that is too long for a prompt of its own loses its oldest messages.
+     * but at most maxChats. A chat that is too long for a prompt of its own is continued in others, up to maxParts
+     * of them, and then loses its oldest messages.
      */
-    public static List<Result> buildAll(List<Chat> chats, TimeZone timeZone, int maxTokens, int maxChats) {
+    public static List<Result> buildAll(List<Chat> chats, TimeZone timeZone, int maxTokens, int maxChats, int maxParts) {
+        if (maxParts > 1) {
+            var pieces = new ArrayList<Chat>();
+            boolean cut = false;
+            for (var chat : chats) {
+                cut |= split(chat, timeZone, maxTokens, maxParts, pieces);
+            }
+            var results = buildAll(pieces, timeZone, maxTokens, maxChats);
+            if (cut) {
+                results.get(0).truncated = true;
+            }
+            return results;
+        }
+        return buildAll(chats, timeZone, maxTokens, maxChats);
+    }
+
+    /** Adds the chat to pieces as parts that fit into a prompt each, oldest first. True if there are messages left. */
+    private static boolean split(Chat chat, TimeZone timeZone, int maxTokens, int maxParts, List<Chat> pieces) {
+        if (chat == null || chat.entries == null || chat.entries.isEmpty()) {
+            return false;
+        }
+        var rest = new ArrayList<>(chat.entries);
+        Collections.sort(rest, (a, b) -> Integer.compare(a.id, b.id));
+        int position = pieces.size();
+        for (int part = 0; part < maxParts && !rest.isEmpty(); part++) {
+            var results = buildAll(Collections.singletonList(new Chat(chat.title, chat.type, rest, chat.selfName)), timeZone, maxTokens, 1);
+            // the newest ones that fit
+            int first = rest.size() - results.get(0).messages;
+            pieces.add(position, new Chat(chat.title, chat.type, new ArrayList<>(rest.subList(first, rest.size())), chat.selfName));
+            rest.subList(first, rest.size()).clear();
+        }
+        return !rest.isEmpty();
+    }
+
+    static List<Result> buildAll(List<Chat> chats, TimeZone timeZone, int maxTokens, int maxChats) {
         var results = new ArrayList<Result>();
         Result last = null;
         int lastTokens = 0;
@@ -239,12 +292,14 @@ public class SummaryPrompt {
             var entries = new ArrayList<>(chat.entries);
             Collections.sort(entries, (a, b) -> Integer.compare(a.id, b.id));
             var senders = new HashMap<Integer, String>();
+            var names = new HashMap<String, ArrayList<Long>>();
+            var selfName = singleLine(chat.selfName, MAX_NAME_CHARS).toLowerCase(Locale.ROOT);
+            if (!selfName.isEmpty()) {
+                names.put(selfName, new ArrayList<>(Collections.singletonList(USER_ID)));
+            }
             var section = new Section(chat);
             for (var entry : entries) {
-                var sender = singleLine(entry.sender, MAX_NAME_CHARS);
-                if (sender.isEmpty()) {
-                    sender = "Unknown";
-                }
+                var sender = getSender(entry, names);
                 var line = new StringBuilder();
                 line.append('[').append(timeFormat.format(new Date(entry.date * 1000L))).append("] ");
                 if (entry.service) {
@@ -256,9 +311,13 @@ public class SummaryPrompt {
                     if (repliedTo != null) {
                         line.append(" (reply to ").append(repliedTo).append(')');
                     }
+                    if (entry.toUser && !entry.own) {
+                        line.append(" [to the user]");
+                    }
                     line.append(": ").append(singleLine(entry.body, maxMessageChars));
                 }
                 section.lines.add(line.toString());
+                section.own.add(entry.own && !entry.service);
                 section.days.add(dayFormat.format(new Date(entry.date * 1000L)));
                 section.need += line.length() + 1;
             }
@@ -310,15 +369,51 @@ public class SummaryPrompt {
                 }
                 prompt.append(section.lines.get(i)).append('\n');
             }
+            if (!"channel".equals(section.chat.type)) {
+                // counted here: a small model takes a question of anybody for one of the user without it
+                int own = Collections.frequency(section.own.subList(first, section.own.size()), true);
+                prompt.append("(The user has written ").append(own == 0 ? "none" : String.valueOf(own)).append(" of these messages.)\n");
+            }
         }
         result.text = prompt.toString();
         return result;
+    }
+
+    /**
+     * The name the model gets for a sender. The user is not called by name: a model mixes up people with one name,
+     * whatever is explained about them. The others with an equal name have a number.
+     */
+    private static String getSender(Entry entry, HashMap<String, ArrayList<Long>> names) {
+        if (entry.own) {
+            return USER;
+        }
+        var name = singleLine(entry.sender, MAX_NAME_CHARS);
+        if (name.isEmpty()) {
+            name = "Unknown";
+        }
+        if (name.toUpperCase(Locale.ROOT).contains(USER)) {
+            // only this class says who the user is
+            name = "[" + name.toLowerCase(Locale.ROOT) + "]";
+        }
+        var ids = names.computeIfAbsent(name.toLowerCase(Locale.ROOT), key -> new ArrayList<>());
+        if (!ids.contains(entry.senderId)) {
+            ids.add(entry.senderId);
+        }
+        int number = ids.indexOf(entry.senderId) + 1;
+        return number > 1 ? name + " #" + number : name;
+    }
+
+    /** The answer with the name of the user where the model has left {@link #USER} as it is. */
+    public static String nameUser(String answer, String selfName) {
+        var name = singleLine(selfName, MAX_NAME_CHARS);
+        return name.isEmpty() ? answer : answer.replace(USER, name);
     }
 
     private static class Section {
         final Chat chat;
         final ArrayList<String> lines = new ArrayList<>();
         final ArrayList<String> days = new ArrayList<>();
+        final ArrayList<Boolean> own = new ArrayList<>();
         int need;
         int budget;
 
@@ -335,10 +430,6 @@ public class SummaryPrompt {
     public static String system(String language, String selfName, boolean digest, String extraInstructions) {
         var prompt = new StringBuilder();
         prompt.append("You summarize unread Telegram messages so that the user can catch up without reading them all. ");
-        selfName = singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');
-        if (!selfName.isEmpty()) {
-            prompt.append("The user's name in the chats is \"").append(selfName).append("\". ");
-        }
         language = singleLine(language, MAX_NAME_CHARS);
         prompt.append("Write the summary in ").append(language.isEmpty() ? "English" : language).append(".\n");
         prompt.append("Be concise and concrete: cover the main topics, decisions and conclusions, open questions, ");
@@ -349,6 +440,13 @@ public class SummaryPrompt {
         prompt.append("Input format: every message is one line \"[time] sender (reply to someone): text\", ");
         prompt.append("lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
         prompt.append("lines \"[time] * ...\" are events such as someone joining.\n");
+        prompt.append("Messages of the user have the sender \"").append(USER).append("\": in the summary call the user \"you\", in its language. ");
+        prompt.append("Every other sender is somebody else. ");
+        selfName = singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');
+        if (!selfName.isEmpty()) {
+            prompt.append("The user is called \"").append(selfName).append("\"; another person with the same name has a number, like \"").append(selfName).append(" #2\". ");
+        }
+        prompt.append("\"[to the user]\" marks a message that mentions the user or replies to them.\n");
         if (digest) {
             prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". ");
             prompt.append("Summarize every chat separately: a line with the chat name, then its points. ");

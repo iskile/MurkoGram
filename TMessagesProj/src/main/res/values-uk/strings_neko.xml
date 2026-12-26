@@ -408,6 +408,21 @@
     <string name="AiDeviceDied">%1$s зупинилася, не встигнувши відповісти. Можливо, телефону бракує вільної пам’яті: закрийте інші застосунки або оберіть меншу модель.</string>
     <string name="AiDeviceTimeout">%1$s надто довго не відповідає. Виберіть меншу модель або підсумовуйте менше повідомлень.</string>
     <string name="AiDeviceEmpty">%1$s дала порожню відповідь. Спробуйте ще раз.</string>
+    <string name="AiCoreAbout">Gemini Nano належить системному застосунку Android AICore: одна копія моделі працює для всіх застосунків, а текст ваших чатів не залишає телефон. За раз вона читає близько 4000 токенів, тому довгий чат підсумовується частинами. AICore працює лише поки застосунок відкрито й обмежує витрату батареї, тож багато підсумків поспіль може бути відхилено. Моделі Preview працюють після приєднання до попереднього перегляду в застосунку AICore.</string>
+    <string name="AiCoreMissing">На цьому телефоні немає Android AICore. Він є на деяких новіших телефонах з Android 8 або новішим. Виберіть іншого провайдера в налаштуваннях AI.</string>
+    <string name="AiCoreChecking">Перевірка…</string>
+    <string name="AiCoreNotOnPhone">Недоступна</string>
+    <string name="AiCoreDownload">Не завантажено</string>
+    <string name="AiCoreDownloading">Завантаження…</string>
+    <string name="AiCoreReady">Готова</string>
+    <string name="AiCoreDownloadConfirm">Android AICore завантажить модель від Google, спільну для всіх застосунків. Вона може займати кілька гігабайтів. Жодні дані про ваші чати не надсилаються.</string>
+    <string name="AiCoreUnavailable">%1$s недоступна на цьому телефоні. Оновіть Android AICore у Google Play і перезавантажте телефон або виберіть іншу модель у налаштуваннях AI.</string>
+    <string name="AiCoreBusy">%1$s зараз зайнята. Спробуйте за кілька хвилин.</string>
+    <string name="AiCoreQuota">Android призупинив %1$s для цього застосунку, щоб заощадити батарею. Спробуйте пізніше або виберіть іншу модель.</string>
+    <string name="AiCoreBackground">%1$s працює, лише поки застосунок відкрито на екрані. Спробуйте ще раз і не виходьте з нього.</string>
+    <string name="AiCoreRefused">%1$s відмовилася підсумовувати ці повідомлення: їх не пропустив її фільтр вмісту. Виберіть іншу модель для цього типу чатів.</string>
+    <string name="AiCoreTooLong">Повідомлення задовгі для %1$s. Підсумуйте менше повідомлень або виберіть іншу модель.</string>
+    <string name="AiCoreNoSpace">Недостатньо вільного місця для %1$s.</string>
     <string name="AiSummaryConfirmDevice">Чатів, які підсумує модель на пристрої: %1$d. Їхній текст нікуди не надсилається.</string>
     <string name="AiSummaryPart">Частина %1$d з %2$d</string>
     <string name="AiSummaryDeviceWait">%1$s працює на вашому телефоні, це може тривати кілька хвилин.</string>
@@ -415,4 +430,5 @@
     <string name="AiSummaryByDeviceChats">На пристрої, %1$s — чатів: %2$d</string>
     <string name="AiSummaryByChats">%1$s — чатів: %2$d</string>
     <string name="AiSummaryPartFailed">Частини чатів немає, бо модель не відповіла: %1$s</string>
+    <string name="AiSummaryPartFailedChat">Частину повідомлень пропущено, модель не відповіла: %1$s</string>
 </resources>

@@ -19,6 +19,7 @@ import java.util.Set;
 import tw.nekomimi.nekogram.helpers.AnalyticsHelper;
 import tw.nekomimi.nekogram.helpers.CloudSettingsHelper;
 import tw.nekomimi.nekogram.helpers.LensHelper;
+import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
@@ -151,6 +152,8 @@ public class NekoConfig {
     public static final int AI_PROVIDER_GEMINI = 2;
     /** A model that runs on this device, see AiModelStore. */
     public static final int AI_PROVIDER_DEVICE = 3;
+    /** Gemini Nano of Android AICore, also on the device. */
+    public static final int AI_PROVIDER_AICORE = 4;
     /** A type of chats without a choice of its own uses {@link #aiProvider}. */
     public static final int AI_PROVIDER_SAME = -1;
 
@@ -173,6 +176,7 @@ public class NekoConfig {
     public static String aiGeminiKey = "";
     public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
     public static String aiDeviceModel = AiDeviceModel.DEFAULT.id;
+    public static String aiCoreModel = AiCoreModel.DEFAULT.id;
     public static boolean aiDeviceGpu = true;
     // by type of chats: AI_CHATS_*
     public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
@@ -297,6 +301,7 @@ public class NekoConfig {
             aiGeminiKey = preferences.getString("aiGeminiKey", "");
             aiGeminiModel = preferences.getString("aiGeminiModel", AI_GEMINI_DEFAULT_MODEL);
             aiDeviceModel = preferences.getString("aiDeviceModel", AiDeviceModel.DEFAULT.id);
+            aiCoreModel = preferences.getString("aiCoreModel", AiCoreModel.DEFAULT.id);
             aiDeviceGpu = preferences.getBoolean("aiDeviceGpu", true);
             for (int i = 0; i < AI_CHATS_KEYS.length; i++) {
                 aiChatsProvider[i] = preferences.getInt("aiProvider" + AI_CHATS_KEYS[i], AI_PROVIDER_SAME);
@@ -1258,7 +1263,7 @@ public class NekoConfig {
         return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicKey;
             case AI_PROVIDER_GEMINI -> aiGeminiKey;
-            case AI_PROVIDER_DEVICE -> "";
+            case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE -> "";
             default -> aiOpenAiKey;
         };
     }
@@ -1273,7 +1278,7 @@ public class NekoConfig {
                 aiGeminiKey = value;
                 preferences.edit().putString("aiGeminiKey", value).apply();
             }
-            case AI_PROVIDER_DEVICE -> {
+            case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE -> {
             }
             default -> {
                 aiOpenAiKey = value;
@@ -1287,6 +1292,7 @@ public class NekoConfig {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicModel;
             case AI_PROVIDER_GEMINI -> aiGeminiModel;
             case AI_PROVIDER_DEVICE -> aiDeviceModel;
+            case AI_PROVIDER_AICORE -> aiCoreModel;
             default -> aiOpenAiModel;
         };
     }
@@ -1296,6 +1302,7 @@ public class NekoConfig {
             case AI_PROVIDER_ANTHROPIC -> AI_ANTHROPIC_DEFAULT_MODEL;
             case AI_PROVIDER_GEMINI -> AI_GEMINI_DEFAULT_MODEL;
             case AI_PROVIDER_DEVICE -> AiDeviceModel.DEFAULT.id;
+            case AI_PROVIDER_AICORE -> AiCoreModel.DEFAULT.id;
             default -> AI_OPENAI_DEFAULT_MODEL;
         };
     }
@@ -1316,6 +1323,10 @@ public class NekoConfig {
             case AI_PROVIDER_DEVICE -> {
                 aiDeviceModel = value;
                 yield "aiDeviceModel";
+            }
+            case AI_PROVIDER_AICORE -> {
+                aiCoreModel = value;
+                yield "aiCoreModel";
             }
             default -> {
                 aiOpenAiModel = value;

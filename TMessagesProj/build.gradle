@@ -145,6 +145,8 @@ dependencies {
 
     // Gemma on the device (AiEngineService). It asks for minSdk 24, see tools:overrideLibrary in the manifest and AiModelStore.isSupported.
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
+    // Gemini Nano of Android AICore (AiCoreClient). It asks for minSdk 26, checked in AiCoreClient.isInstalled.
+    implementation 'com.google.mlkit:genai-prompt:1.0.0'
 
     implementation 'com.google.firebase:firebase-analytics:23.2.0'
     implementation 'io.sentry:sentry-android:8.67.0'

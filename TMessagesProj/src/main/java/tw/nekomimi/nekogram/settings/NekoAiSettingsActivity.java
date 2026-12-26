@@ -29,6 +29,8 @@ import java.util.function.IntConsumer;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.summary.AiClient;
+import tw.nekomimi.nekogram.summary.AiCoreClient;
+import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.summary.AiModelStore;
 import tw.nekomimi.nekogram.summary.AiProtocol;
@@ -37,7 +39,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
     private static final int[] MAX_MESSAGES = {100, 300, 500, 1000};
 
-    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_DEVICE};
+    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS};
 
     private final int providerRow = rowId++;
@@ -51,6 +53,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int chatsModelRows = nextRows(CHATS.length);
     // by on-device model
     private final int fileRows = nextRows(AiDeviceModel.values().length);
+    // by variant of the AICore model
+    private final int coreRows = nextRows(AiCoreModel.values().length);
 
     private final int maxMessagesRow = rowId++;
     private final int instructionsRow = rowId++;
@@ -76,12 +80,27 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     @Override
     public boolean onFragmentCreate() {
         AiModelStore.addListener(downloadListener);
+        AiCoreClient.addListener(downloadListener);
         return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        // the model could be downloaded or removed in the meantime, also by another app
+        refreshCoreModels();
+    }
+
+    private static void refreshCoreModels() {
+        for (var model : getUsedCoreModels()) {
+            AiCoreClient.refresh(model);
+        }
     }
 
     @Override
     public void onFragmentDestroy() {
         AiModelStore.removeListener(downloadListener);
+        AiCoreClient.removeListener(downloadListener);
         super.onFragmentDestroy();
     }
 
@@ -94,7 +113,11 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     }
 
     private static CharSequence getModelName(int provider, String model) {
-        return provider == NekoConfig.AI_PROVIDER_DEVICE ? AiDeviceModel.byId(model).title : model;
+        return switch (provider) {
+            case NekoConfig.AI_PROVIDER_DEVICE -> AiDeviceModel.byId(model).title;
+            case NekoConfig.AI_PROVIDER_AICORE -> AiCoreModel.byId(model).title;
+            default -> model;
+        };
     }
 
     private static String getChatsModel(int chats) {
@@ -118,7 +141,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         var used = new LinkedHashSet<AiDeviceModel>();
         for (int chats : CHATS) {
             var target = AiClient.getTarget(chats);
-            if (target.isDevice) {
+            if (target.provider == NekoConfig.AI_PROVIDER_DEVICE) {
                 used.add(AiDeviceModel.byId(target.model));
             }
         }
@@ -126,6 +149,31 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             used.add(AiDeviceModel.byId(NekoConfig.aiDeviceModel));
         }
         return used;
+    }
+
+    private static LinkedHashSet<AiCoreModel> getUsedCoreModels() {
+        var used = new LinkedHashSet<AiCoreModel>();
+        for (int chats : CHATS) {
+            var target = AiClient.getTarget(chats);
+            if (target.provider == NekoConfig.AI_PROVIDER_AICORE) {
+                used.add(AiCoreModel.byId(target.model));
+            }
+        }
+        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_AICORE) {
+            used.add(AiCoreModel.byId(NekoConfig.aiCoreModel));
+        }
+        return used;
+    }
+
+    private static CharSequence getCoreValue(AiCoreModel model) {
+        var state = AiCoreClient.getState(model);
+        return switch (state.status) {
+            case CHECKING -> LocaleController.getString(R.string.AiCoreChecking);
+            case UNAVAILABLE -> LocaleController.getString(R.string.AiCoreNotOnPhone);
+            case DOWNLOADABLE -> LocaleController.getString(R.string.AiCoreDownload);
+            case DOWNLOADING -> state.percent < 0 ? LocaleController.getString(R.string.AiCoreDownloading) : LocaleController.formatString(R.string.AiDeviceDownloading, state.percent);
+            case READY -> state.name.isEmpty() ? LocaleController.getString(R.string.AiCoreReady) : LocaleController.formatString(R.string.AiDeviceReady, state.name);
+        };
     }
 
     private CharSequence getFileValue(AiDeviceModel model) {
@@ -147,6 +195,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         return switch (provider) {
             case NekoConfig.AI_PROVIDER_SAME -> LocaleController.getString(R.string.AiChatsSame);
             case NekoConfig.AI_PROVIDER_DEVICE -> LocaleController.getString(R.string.AiProviderDevice);
+            case NekoConfig.AI_PROVIDER_AICORE -> "Gemini Nano (AICore)";
             case NekoConfig.AI_PROVIDER_ANTHROPIC -> "Claude (Anthropic)";
             case NekoConfig.AI_PROVIDER_GEMINI -> "Gemini (Google)";
             default -> LocaleController.getString(R.string.AiProviderOpenAiCompatible);
@@ -189,6 +238,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 fillDeviceItems(items);
                 continue;
             }
+            if (provider == NekoConfig.AI_PROVIDER_AICORE) {
+                fillCoreItems(items);
+                continue;
+            }
             if (provider == NekoConfig.AI_PROVIDER_OPENAI) {
                 items.add(TextSettingsCellFactory.of(baseUrlRow, LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl).slug("aiBaseUrl"));
             }
@@ -224,6 +277,41 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asShadow(error == null ? about : LocaleController.formatString(R.string.AiDeviceDownloadFailed, error) + "\n\n" + about));
     }
 
+    private void fillCoreItems(ArrayList<UItem> items) {
+        if (!AiCoreClient.isInstalled()) {
+            items.add(UItem.asShadow(LocaleController.getString(R.string.AiCoreMissing)));
+            return;
+        }
+        items.add(TextSettingsCellFactory.of(modelRows + NekoConfig.AI_PROVIDER_AICORE, LocaleController.getString(R.string.AiModel), getModelName(NekoConfig.AI_PROVIDER_AICORE, NekoConfig.aiCoreModel)).slug("aiModel" + NekoConfig.AI_PROVIDER_AICORE));
+        var about = new StringBuilder();
+        for (var model : getUsedCoreModels()) {
+            items.add(TextSettingsCellFactory.of(coreRows + model.ordinal(), model.title, getCoreValue(model)).slug("aiCore" + model.ordinal()));
+            var error = AiCoreClient.getState(model).error;
+            if (error != null) {
+                about.append(error).append("\n\n");
+            }
+        }
+        items.add(UItem.asShadow(about.append(LocaleController.getString(R.string.AiCoreAbout))));
+    }
+
+    private void onCoreClick(AiCoreModel model) {
+        var status = AiCoreClient.getState(model).status;
+        if (status != AiCoreClient.Status.DOWNLOADABLE) {
+            AiCoreClient.refresh(model);
+            return;
+        }
+        var message = new StringBuilder(LocaleController.getString(R.string.AiCoreDownloadConfirm));
+        if (!ApplicationLoader.isConnectedToWiFi()) {
+            message.append("\n\n").append(LocaleController.getString(R.string.AiDeviceNoWifi));
+        }
+        showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                .setTitle(model.title)
+                .setMessage(message)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .setPositiveButton(LocaleController.getString(R.string.AiDeviceDownloadStart), (dialog, which) -> AiCoreClient.download(model))
+                .create());
+    }
+
     private void showProviders(UItem item, View view, int current, boolean same, IntConsumer listener) {
         var names = new ArrayList<CharSequence>();
         var types = new ArrayList<Integer>();
@@ -237,6 +325,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         }
         showPopup(names, types.indexOf(current), item, view, i -> {
             listener.accept(types.get(i));
+            refreshCoreModels();
             // the sections of the providers depend on the choice
             listView.adapter.update(true);
         });
@@ -245,8 +334,18 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private void showModels(UItem item, View view, int provider, String current, Consumer<String> listener) {
         Consumer<String> save = value -> {
             listener.accept(value);
+            refreshCoreModels();
             listView.adapter.update(true);
         };
+        if (provider == NekoConfig.AI_PROVIDER_AICORE) {
+            var models = AiCoreModel.values();
+            var names = new ArrayList<CharSequence>();
+            for (var model : models) {
+                names.add(model.title);
+            }
+            showPopup(names, AiCoreModel.byId(current).ordinal(), item, view, i -> save.accept(models[i].id));
+            return;
+        }
         if (provider != NekoConfig.AI_PROVIDER_DEVICE) {
             showInput(LocaleController.getString(R.string.AiModel), current, NekoConfig.getAiDefaultModel(provider), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false, null, save);
             return;
@@ -324,6 +423,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             showModels(item, view, provider, NekoConfig.getAiModel(provider), value -> NekoConfig.setAiModel(provider, value));
         } else if (isRow(id, fileRows, AiDeviceModel.values().length)) {
             onFileClick(AiDeviceModel.values()[id - fileRows], view);
+        } else if (isRow(id, coreRows, AiCoreModel.values().length)) {
+            onCoreClick(AiCoreModel.values()[id - coreRows]);
         } else if (id == gpuRow) {
             NekoConfig.setAiDeviceGpu(!NekoConfig.aiDeviceGpu);
             item.checked = NekoConfig.aiDeviceGpu;

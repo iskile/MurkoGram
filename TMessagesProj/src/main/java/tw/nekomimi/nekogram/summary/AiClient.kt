@@ -4,6 +4,8 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.FileLog
+import org.telegram.messenger.LocaleController
+import org.telegram.messenger.R
 import tw.nekomimi.nekogram.NekoConfig
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -54,10 +56,12 @@ object AiClient {
 
         /** The messages do not leave the device. */
         @JvmField
-        val isDevice = provider == NekoConfig.AI_PROVIDER_DEVICE
+        val isDevice = provider == NekoConfig.AI_PROVIDER_DEVICE || provider == NekoConfig.AI_PROVIDER_AICORE
+
+        private val isAiCore = provider == NekoConfig.AI_PROVIDER_AICORE
 
         private val config: AiProtocol.Config? = when (provider) {
-            NekoConfig.AI_PROVIDER_DEVICE -> null
+            NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE -> null
             NekoConfig.AI_PROVIDER_ANTHROPIC -> AiProtocol.Config(AiProtocol.Provider.ANTHROPIC, "", NekoConfig.aiAnthropicKey, model)
             NekoConfig.AI_PROVIDER_GEMINI -> AiProtocol.Config(AiProtocol.Provider.GEMINI, "", NekoConfig.aiGeminiKey, model)
             else -> AiProtocol.Config(AiProtocol.Provider.OPENAI, NekoConfig.aiOpenAiBaseUrl, NekoConfig.aiOpenAiKey, model)
@@ -69,15 +73,18 @@ object AiClient {
 
         /** The model on the device or the host the messages are sent to, to show it to the user. */
         val destination: String
-            get() = config?.let { AiProtocol.destination(it) } ?: AiDeviceModel.byId(model).title
+            get() = config?.let { AiProtocol.destination(it) } ?: if (isAiCore) AiCoreModel.byId(model).title else AiDeviceModel.byId(model).title
 
         /** [destination] with the model: one host can answer for two types of chats with different models. */
         val title: String
             get() = if (isDevice) destination else "$destination, ${model.trim()}"
 
-        /** There is a key, or the model is downloaded. */
+        /** There is a key, or the model is downloaded. AICore tells the state of its model only when it is asked. */
         val isReady: Boolean
             get() {
+                if (isAiCore) {
+                    return AiCoreClient.isInstalled
+                }
                 val config = config ?: return AiModelStore.isSupported && AiModelStore.isReady(AiDeviceModel.byId(model))
                 // local servers (Ollama, LM Studio, ...) accept requests without a key
                 return AiProtocol.cleanKey(config.apiKey).isNotEmpty() ||
@@ -86,11 +93,29 @@ object AiClient {
 
         /** Longest question in tokens, 0 if only [SummaryPrompt.MAX_PROMPT_CHARS] limits it. */
         val maxPromptTokens: Int
-            get() = if (isDevice) AiDeviceClient.contextTokens - AiDeviceClient.MAX_OUTPUT_TOKENS else 0
+            get() = when {
+                isAiCore -> AiCoreClient.maxPromptTokens
+                isDevice -> AiDeviceClient.contextTokens - AiDeviceClient.MAX_OUTPUT_TOKENS
+                else -> 0
+            }
+
+        /** How many questions one long chat may take: the context of AICore holds only about a hundred messages. */
+        @JvmField
+        val maxParts = if (isAiCore) 6 else 1
+
+        /** Why [isReady] is false. */
+        val notReadyText: String
+            get() = when {
+                isAiCore -> LocaleController.getString(R.string.AiCoreMissing)
+                !isDevice -> LocaleController.formatString(R.string.AiSummaryNotConfigured, destination)
+                AiModelStore.isSupported -> LocaleController.formatString(R.string.AiDeviceNotDownloaded, destination)
+                else -> LocaleController.getString(R.string.AiDeviceUnsupported)
+            }
 
         internal fun execute(handle: Task, system: String, user: String): AiProtocol.Answer {
             return config?.let { execute(handle, it, system, user) }
-                ?: AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user)
+                ?: if (isAiCore) AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user)
+                else AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user)
         }
     }
 

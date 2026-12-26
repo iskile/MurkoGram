@@ -415,6 +415,21 @@
     <string name="AiDeviceDied">%1$s stopped before it could answer. The phone may not have enough free memory: close other apps, or choose a smaller model.</string>
     <string name="AiDeviceTimeout">%1$s took too long to answer. Choose a smaller model or summarize fewer messages.</string>
     <string name="AiDeviceEmpty">%1$s gave an empty answer. Try again.</string>
+    <string name="AiCoreAbout">Gemini Nano belongs to the Android AICore system app: one copy of the model serves all apps, and the text of your chats does not leave the phone. It reads about 4,000 tokens at a time, so a long chat is summarized in parts. AICore works only while the app is open and limits battery use, so many summaries in a row can be refused. Preview models work after you join the preview in the AICore app.</string>
+    <string name="AiCoreMissing">Android AICore is not on this phone. It comes with some newer phones with Android 8 or later. Choose another provider in the AI settings.</string>
+    <string name="AiCoreChecking">Checking…</string>
+    <string name="AiCoreNotOnPhone">Not available</string>
+    <string name="AiCoreDownload">Not downloaded</string>
+    <string name="AiCoreDownloading">Downloading…</string>
+    <string name="AiCoreReady">Ready</string>
+    <string name="AiCoreDownloadConfirm">Android AICore will download the model from Google and share it between apps. It can take several gigabytes. Nothing about your chats is sent.</string>
+    <string name="AiCoreUnavailable">%1$s is not available on this phone. Update Android AICore in Google Play and restart the phone, or choose another model in the AI settings.</string>
+    <string name="AiCoreBusy">%1$s is busy now. Try again in a few minutes.</string>
+    <string name="AiCoreQuota">Android has paused %1$s for this app to save the battery. Try again later, or choose another model.</string>
+    <string name="AiCoreBackground">%1$s works only while the app is open on the screen. Try again and do not leave the app.</string>
+    <string name="AiCoreRefused">%1$s refused to summarize these messages: its content filter did not let them through. Choose another model for this type of chats.</string>
+    <string name="AiCoreTooLong">The messages are too long for %1$s. Summarize fewer messages or choose another model.</string>
+    <string name="AiCoreNoSpace">There is not enough free space for %1$s.</string>
     <string name="AiSummaryConfirmDevice">Chats summarized on this device: %1$d. Their text is not sent anywhere.</string>
     <string name="AiSummaryPart">Part %1$d of %2$d</string>
     <string name="AiSummaryDeviceWait">%1$s runs on your phone, this can take a few minutes.</string>
@@ -422,4 +437,5 @@
     <string name="AiSummaryByDeviceChats">On this device, %1$s: %2$d chats</string>
     <string name="AiSummaryByChats">%1$s: %2$d chats</string>
     <string name="AiSummaryPartFailed">Some chats are missing, a model did not answer: %1$s</string>
+    <string name="AiSummaryPartFailedChat">Some messages are missing, the model did not answer: %1$s</string>
 </resources>

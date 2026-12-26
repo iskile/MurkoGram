@@ -9,9 +9,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Sends one system + user prompt to the AI provider chosen in the settings
- * (OpenAI-compatible, Anthropic or Gemini) with the user's own API key.
- * The wire formats are in [AiProtocol].
+ * Sends one system + user prompt to a model: to an AI provider (OpenAI-compatible, Anthropic or Gemini)
+ * with the user's own API key, or to the one on this device. The wire formats are in [AiProtocol].
  */
 object AiClient {
 
@@ -50,41 +49,66 @@ object AiClient {
         }
     }
 
-    private fun config(): AiProtocol.Config {
-        return when (NekoConfig.aiProvider) {
-            NekoConfig.AI_PROVIDER_ANTHROPIC -> AiProtocol.Config(AiProtocol.Provider.ANTHROPIC, "", NekoConfig.aiAnthropicKey, NekoConfig.aiAnthropicModel)
-            NekoConfig.AI_PROVIDER_GEMINI -> AiProtocol.Config(AiProtocol.Provider.GEMINI, "", NekoConfig.aiGeminiKey, NekoConfig.aiGeminiModel)
-            else -> AiProtocol.Config(AiProtocol.Provider.OPENAI, NekoConfig.aiOpenAiBaseUrl, NekoConfig.aiOpenAiKey, NekoConfig.aiOpenAiModel)
+    /** A provider and its model, as the settings choose them for a type of chats. */
+    class Target internal constructor(@JvmField val provider: Int, @JvmField val model: String) {
+
+        /** The messages do not leave the device. */
+        @JvmField
+        val isDevice = provider == NekoConfig.AI_PROVIDER_DEVICE
+
+        private val config: AiProtocol.Config? = when (provider) {
+            NekoConfig.AI_PROVIDER_DEVICE -> null
+            NekoConfig.AI_PROVIDER_ANTHROPIC -> AiProtocol.Config(AiProtocol.Provider.ANTHROPIC, "", NekoConfig.aiAnthropicKey, model)
+            NekoConfig.AI_PROVIDER_GEMINI -> AiProtocol.Config(AiProtocol.Provider.GEMINI, "", NekoConfig.aiGeminiKey, model)
+            else -> AiProtocol.Config(AiProtocol.Provider.OPENAI, NekoConfig.aiOpenAiBaseUrl, NekoConfig.aiOpenAiKey, model)
+        }
+
+        /** Changes when another provider, server or model would answer. */
+        @JvmField
+        val key: String = "$provider|${config?.baseUrl?.trim().orEmpty()}|${model.trim()}"
+
+        /** The model on the device or the host the messages are sent to, to show it to the user. */
+        val destination: String
+            get() = config?.let { AiProtocol.destination(it) } ?: AiDeviceModel.byId(model).title
+
+        /** [destination] with the model: one host can answer for two types of chats with different models. */
+        val title: String
+            get() = if (isDevice) destination else "$destination, ${model.trim()}"
+
+        /** There is a key, or the model is downloaded. */
+        val isReady: Boolean
+            get() {
+                val config = config ?: return AiModelStore.isSupported && AiModelStore.isReady(AiDeviceModel.byId(model))
+                // local servers (Ollama, LM Studio, ...) accept requests without a key
+                return AiProtocol.cleanKey(config.apiKey).isNotEmpty() ||
+                        (config.provider == AiProtocol.Provider.OPENAI && config.baseUrl.trim().trimEnd('/') != NekoConfig.AI_OPENAI_DEFAULT_BASE_URL)
+            }
+
+        /** Longest question in tokens, 0 if only [SummaryPrompt.MAX_PROMPT_CHARS] limits it. */
+        val maxPromptTokens: Int
+            get() = if (isDevice) AiDeviceClient.contextTokens - AiDeviceClient.MAX_OUTPUT_TOKENS else 0
+
+        internal fun execute(handle: Task, system: String, user: String): AiProtocol.Answer {
+            return config?.let { execute(handle, it, system, user) }
+                ?: AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user)
         }
     }
 
+    /** [chats]: one of NekoConfig.AI_CHATS_*. A choice that cannot be used is never replaced by another one. */
     @JvmStatic
-    fun isConfigured(): Boolean {
-        val config = config()
-        // local servers (Ollama, LM Studio, ...) accept requests without a key
-        return AiProtocol.cleanKey(config.apiKey).isNotEmpty() ||
-                (config.provider == AiProtocol.Provider.OPENAI && config.baseUrl.trim().trimEnd('/') != NekoConfig.AI_OPENAI_DEFAULT_BASE_URL)
-    }
-
-    /** The host the messages are sent to, to show it to the user. */
-    @JvmStatic
-    fun getDestination(): String {
-        return AiProtocol.destination(config())
-    }
-
-    /** Changes when another provider, server or model would answer. */
-    @JvmStatic
-    fun getConfigKey(): String {
-        val config = config()
-        return "${config.provider}|${config.baseUrl.trim()}|${config.model.trim()}"
+    fun getTarget(chats: Int): Target {
+        val own = NekoConfig.aiChatsProvider[chats]
+        if (own == NekoConfig.AI_PROVIDER_SAME) {
+            return Target(NekoConfig.aiProvider, NekoConfig.getAiModel(NekoConfig.aiProvider))
+        }
+        return Target(own, NekoConfig.aiChatsModel[chats].ifEmpty { NekoConfig.getAiModel(own) })
     }
 
     @JvmStatic
-    fun complete(system: String, user: String, callback: Callback): Task {
+    fun complete(target: Target, system: String, user: String, callback: Callback): Task {
         val handle = Task()
-        val config = config()
         Thread({
-            val result = runCatching { execute(handle, config, system, user) }
+            val result = runCatching { target.execute(handle, system, user) }
             AndroidUtilities.runOnUIThread {
                 if (handle.isCanceled) {
                     return@runOnUIThread

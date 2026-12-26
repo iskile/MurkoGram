@@ -85,7 +85,7 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
-    <uses-sdk tools:overrideLibrary="com.google.mlkit.vision.segmentation.subject"/>
+    <uses-sdk tools:overrideLibrary="com.google.mlkit.vision.segmentation.subject, com.google.ai.edge.litertlm, com.google.ai.edge.litert.impl, com.google.ai.edge.litert.gpu, com.google.ai.edge.litert"/>
 
     <queries>
         <package android:name="com.google.android.apps.maps"/>
@@ -609,6 +609,19 @@
             android:useAppZygote="true"
             android:exported="false"
             tools:targetApi="29" />
+
+        <!-- The on-device AI model: gigabytes of memory and a GPU driver, so a failure there must not take the client down. -->
+        <service
+            android:name="tw.nekomimi.nekogram.summary.AiEngineService"
+            android:process=":ai"
+            android:exported="false" />
+        <service
+            android:name="tw.nekomimi.nekogram.summary.AiModelDownloadService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+        <!-- GPU drivers the on-device model loads itself; Android 12+ hides them from apps that do not ask. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
         <service
             android:name=".AuthenticatorService"

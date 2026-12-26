@@ -204,4 +204,95 @@ public class SummaryPromptTest {
         assertFalse(digest.contains("The user's name"));
         assertFalse(digest.contains("Additional instructions"));
     }
+
+    private static SummaryPrompt.Chat chatOf(String title, int messages, String body) {
+        var entries = new ArrayList<SummaryPrompt.Entry>();
+        for (int i = 1; i <= messages; i++) {
+            var entry = new SummaryPrompt.Entry();
+            entry.id = i;
+            entry.date = 1766600000 + i * 60;
+            entry.sender = "Олена";
+            entry.body = body + " №" + i;
+            entries.add(entry);
+        }
+        return new SummaryPrompt.Chat(title, "group", entries);
+    }
+
+    @Test
+    public void smallContextSplitsChatsBetweenPrompts() {
+        var chats = new ArrayList<SummaryPrompt.Chat>();
+        for (int i = 0; i < 20; i++) {
+            chats.add(chatOf("Чат " + i + ".", 10, "Зустрічаємося біля метро, не запізнюйтесь"));
+        }
+        var results = SummaryPrompt.buildAll(chats, TimeZone.getTimeZone("UTC"), 2000, 8);
+        assertTrue(results.size() > 1);
+        int total = 0, messages = 0;
+        var all = new StringBuilder();
+        for (var result : results) {
+            assertTrue(SummaryPrompt.estimateTokens(result.text) <= 2000);
+            assertTrue(result.chats <= 8);
+            assertFalse(result.truncated);
+            total += result.chats;
+            messages += result.messages;
+            all.append(result.text);
+        }
+        assertEquals(20, total);
+        assertEquals(200, messages);
+        for (int i = 0; i < 20; i++) {
+            assertTrue(all.indexOf("Чат " + i + ".") >= 0);
+        }
+    }
+
+    @Test
+    public void smallContextLimitsChatsPerPrompt() {
+        var chats = new ArrayList<SummaryPrompt.Chat>();
+        for (int i = 0; i < 9; i++) {
+            chats.add(chatOf("Chat " + i, 1, "ok"));
+        }
+        var results = SummaryPrompt.buildAll(chats, TimeZone.getTimeZone("UTC"), 100000, 8);
+        assertEquals(2, results.size());
+        assertEquals(8, results.get(0).chats);
+        assertEquals(1, results.get(1).chats);
+    }
+
+    @Test
+    public void smallContextKeepsNewestMessagesOfLongChat() {
+        var results = SummaryPrompt.buildAll(List.of(chatOf("Long", 500, "Повідомлення про поїздку 🔥🔥"), chatOf("Short", 1, "ok")), TimeZone.getTimeZone("UTC"), 3000, 8);
+        var first = results.get(0);
+        assertTrue(first.truncated);
+        assertTrue(first.text.contains("№500\n"));
+        assertFalse(first.text.contains(":fire: №1\n"));
+        int tokens = SummaryPrompt.estimateTokens(first.text);
+        assertTrue("" + tokens, tokens <= 3000 && tokens > 2000);
+    }
+
+    @Test
+    public void smallContextEndsWithOneHugeMessage() {
+        var results = SummaryPrompt.buildAll(List.of(chatOf("One", 1, "привіт ".repeat(200))), TimeZone.getTimeZone("UTC"), 50, 8);
+        assertEquals(1, results.size());
+        assertEquals(1, results.get(0).messages);
+        assertEquals(0, SummaryPrompt.buildAll(List.of(), TimeZone.getTimeZone("UTC"), 50, 8).size());
+    }
+
+    @Test
+    public void basicPlaneReplacesEmojiWithTheirNames() {
+        assertEquals("клас :fire: ок", SummaryPrompt.basicPlane("клас 🔥🔥🔥 ок"));
+        assertEquals(":fire::face_with_tears_of_joy:", SummaryPrompt.basicPlane("🔥😂"));
+        assertEquals("UA ❤ :thumbs_up_sign:", SummaryPrompt.basicPlane("🇺🇦 ❤️ 👍🏽"));
+        assertEquals(":man::woman::girl:", SummaryPrompt.basicPlane("👨‍👩‍👧"));
+        assertEquals("Hello 2026", SummaryPrompt.basicPlane("𝓗𝓮𝓵𝓵𝓸 𝟐𝟎𝟐𝟔"));
+        assertEquals("a\uFFFDb\uFFFD", SummaryPrompt.basicPlane("a\uD83Db\uDD25\u0000"));
+        assertEquals("Привіт, №5 — 我们\n", SummaryPrompt.basicPlane("Привіт, №5 — 我们\n"));
+        var once = SummaryPrompt.basicPlane("🔥 𝓗 🇺🇦");
+        assertEquals(once, SummaryPrompt.basicPlane(once));
+    }
+
+    @Test
+    public void promptsForTheDeviceHaveNoEmoji() {
+        var results = SummaryPrompt.buildAll(List.of(chatOf("🔥 Чат", 300, "😂 привіт")), TimeZone.getTimeZone("UTC"), 1000, 8);
+        for (var result : results) {
+            assertTrue(result.text.chars().noneMatch(c -> Character.isSurrogate((char) c)));
+            assertTrue(SummaryPrompt.estimateTokens(result.text) <= 1000);
+        }
+    }
 }

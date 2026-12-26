@@ -162,6 +162,16 @@ object AiProtocol {
                 name.endsWith(".internal") || name.endsWith(".home.arpa")
     }
 
+    private val chatHeader = Regex("^=+\\s*(?:Chat:\\s*)?(.*?)\\s*=*$")
+
+    /** A small model copies the layout of the prompt and some Markdown into its answer. */
+    @JvmStatic
+    fun cleanDeviceAnswer(text: String): String {
+        return text.trim().lines().joinToString("\n") { line ->
+            chatHeader.replace(line.trim(), "$1").replace("**", "")
+        }.trim()
+    }
+
     /** The host the request goes to, to show it to the user. */
     @JvmStatic
     fun destination(config: Config): String {

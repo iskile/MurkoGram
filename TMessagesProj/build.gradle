@@ -143,6 +143,9 @@ dependencies {
     implementation 'androidx.graphics:graphics-shapes:1.1.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0'
 
+    // Gemma on the device (AiEngineService). It asks for minSdk 24, see tools:overrideLibrary in the manifest and AiModelStore.isSupported.
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
+
     implementation 'com.google.firebase:firebase-analytics:23.2.0'
     implementation 'io.sentry:sentry-android:8.67.0'
 }

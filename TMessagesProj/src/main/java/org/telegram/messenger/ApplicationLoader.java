@@ -309,7 +309,8 @@ public class ApplicationLoader extends Application {
         super.onCreate();
 
         // The widget engine's isolated process has no files, network or accounts: none of the client starts there.
-        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+        // Neither does it in the process of the on-device AI model.
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess() || tw.nekomimi.nekogram.summary.AiEngineService.isEngineProcess()) {
             return;
         }
 
@@ -423,7 +424,7 @@ public class ApplicationLoader extends Application {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         // The widget engine's isolated process skips the client's start in onCreate, and so does every callback after it.
-        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess() || tw.nekomimi.nekogram.summary.AiEngineService.isEngineProcess()) {
             return;
         }
         try {

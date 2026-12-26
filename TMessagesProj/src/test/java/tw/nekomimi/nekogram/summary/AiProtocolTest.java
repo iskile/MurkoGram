@@ -282,4 +282,12 @@ public class AiProtocolTest {
         assertEquals("Empty response (MAX_TOKENS)", error(Provider.GEMINI, 200, "{\"candidates\":[{\"content\":{\"role\":\"model\"},\"finishReason\":\"MAX_TOKENS\"}]}"));
         assertEquals("Empty response", error(Provider.GEMINI, 200, "{}"));
     }
+
+    @Test
+    public void deviceAnswerLosesPromptLayoutAndMarkdown() {
+        assertEquals("Мама (private chat)\n• Мама просить **".replace(" **", "") + " передзвонити\n\n---\nДля Тараса:\n• 2+2=4",
+                AiProtocol.cleanDeviceAnswer("\n=== Chat: Мама (private chat) ==\n• Мама просить **передзвонити**\n\n---\nДля Тараса:\n• 2+2=4\n"));
+        assertEquals("Робота / Backend", AiProtocol.cleanDeviceAnswer("=== Робота / Backend ==="));
+        assertEquals("", AiProtocol.cleanDeviceAnswer(" \n"));
+    }
 }

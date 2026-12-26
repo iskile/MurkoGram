@@ -19,6 +19,7 @@ import java.util.Set;
 import tw.nekomimi.nekogram.helpers.AnalyticsHelper;
 import tw.nekomimi.nekogram.helpers.CloudSettingsHelper;
 import tw.nekomimi.nekogram.helpers.LensHelper;
+import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
 
@@ -148,6 +149,15 @@ public class NekoConfig {
     public static final int AI_PROVIDER_OPENAI = 0;
     public static final int AI_PROVIDER_ANTHROPIC = 1;
     public static final int AI_PROVIDER_GEMINI = 2;
+    /** A model that runs on this device, see AiModelStore. */
+    public static final int AI_PROVIDER_DEVICE = 3;
+    /** A type of chats without a choice of its own uses {@link #aiProvider}. */
+    public static final int AI_PROVIDER_SAME = -1;
+
+    public static final int AI_CHATS_PRIVATE = 0;
+    public static final int AI_CHATS_GROUPS = 1;
+    public static final int AI_CHATS_CHANNELS = 2;
+    private static final String[] AI_CHATS_KEYS = {"Private", "Groups", "Channels"};
 
     public static final String AI_OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
     public static final String AI_OPENAI_DEFAULT_MODEL = "gpt-6.1-terra";
@@ -162,6 +172,12 @@ public class NekoConfig {
     public static String aiAnthropicModel = AI_ANTHROPIC_DEFAULT_MODEL;
     public static String aiGeminiKey = "";
     public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
+    public static String aiDeviceModel = AiDeviceModel.DEFAULT.id;
+    public static boolean aiDeviceGpu = true;
+    // by type of chats: AI_CHATS_*
+    public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
+    // empty: the model of the provider
+    public static final String[] aiChatsModel = {"", "", ""};
     public static String aiSummaryInstructions = "";
     public static int aiSummaryMaxMessages = 300;
     public static boolean aiSummaryButton = true;
@@ -280,6 +296,12 @@ public class NekoConfig {
             aiAnthropicModel = preferences.getString("aiAnthropicModel", AI_ANTHROPIC_DEFAULT_MODEL);
             aiGeminiKey = preferences.getString("aiGeminiKey", "");
             aiGeminiModel = preferences.getString("aiGeminiModel", AI_GEMINI_DEFAULT_MODEL);
+            aiDeviceModel = preferences.getString("aiDeviceModel", AiDeviceModel.DEFAULT.id);
+            aiDeviceGpu = preferences.getBoolean("aiDeviceGpu", true);
+            for (int i = 0; i < AI_CHATS_KEYS.length; i++) {
+                aiChatsProvider[i] = preferences.getInt("aiProvider" + AI_CHATS_KEYS[i], AI_PROVIDER_SAME);
+                aiChatsModel[i] = preferences.getString("aiModel" + AI_CHATS_KEYS[i], "");
+            }
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
             aiSummaryMaxMessages = preferences.getInt("aiSummaryMaxMessages", 300);
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
@@ -1215,16 +1237,34 @@ public class NekoConfig {
         preferences.edit().putInt("aiProvider", value).apply();
     }
 
-    public static String getAiApiKey() {
-        return switch (aiProvider) {
+    public static void setAiChatsProvider(int chats, int value) {
+        aiChatsProvider[chats] = value;
+        // a model name belongs to its provider
+        aiChatsModel[chats] = "";
+        preferences.edit().putInt("aiProvider" + AI_CHATS_KEYS[chats], value).remove("aiModel" + AI_CHATS_KEYS[chats]).apply();
+    }
+
+    public static void setAiChatsModel(int chats, String value) {
+        aiChatsModel[chats] = value;
+        preferences.edit().putString("aiModel" + AI_CHATS_KEYS[chats], value).apply();
+    }
+
+    public static void setAiDeviceGpu(boolean value) {
+        aiDeviceGpu = value;
+        preferences.edit().putBoolean("aiDeviceGpu", value).apply();
+    }
+
+    public static String getAiApiKey(int provider) {
+        return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicKey;
             case AI_PROVIDER_GEMINI -> aiGeminiKey;
+            case AI_PROVIDER_DEVICE -> "";
             default -> aiOpenAiKey;
         };
     }
 
-    public static void setAiApiKey(String value) {
-        switch (aiProvider) {
+    public static void setAiApiKey(int provider, String value) {
+        switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> {
                 aiAnthropicKey = value;
                 preferences.edit().putString("aiAnthropicKey", value).apply();
@@ -1233,6 +1273,8 @@ public class NekoConfig {
                 aiGeminiKey = value;
                 preferences.edit().putString("aiGeminiKey", value).apply();
             }
+            case AI_PROVIDER_DEVICE -> {
+            }
             default -> {
                 aiOpenAiKey = value;
                 preferences.edit().putString("aiOpenAiKey", value).apply();
@@ -1240,27 +1282,29 @@ public class NekoConfig {
         }
     }
 
-    public static String getAiModel() {
-        return switch (aiProvider) {
+    public static String getAiModel(int provider) {
+        return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicModel;
             case AI_PROVIDER_GEMINI -> aiGeminiModel;
+            case AI_PROVIDER_DEVICE -> aiDeviceModel;
             default -> aiOpenAiModel;
         };
     }
 
-    public static String getAiDefaultModel() {
-        return switch (aiProvider) {
+    public static String getAiDefaultModel(int provider) {
+        return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> AI_ANTHROPIC_DEFAULT_MODEL;
             case AI_PROVIDER_GEMINI -> AI_GEMINI_DEFAULT_MODEL;
+            case AI_PROVIDER_DEVICE -> AiDeviceModel.DEFAULT.id;
             default -> AI_OPENAI_DEFAULT_MODEL;
         };
     }
 
-    public static void setAiModel(String value) {
+    public static void setAiModel(int provider, String value) {
         if (value == null || value.isEmpty()) {
-            value = getAiDefaultModel();
+            value = getAiDefaultModel(provider);
         }
-        var key = switch (aiProvider) {
+        var key = switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> {
                 aiAnthropicModel = value;
                 yield "aiAnthropicModel";
@@ -1269,12 +1313,16 @@ public class NekoConfig {
                 aiGeminiModel = value;
                 yield "aiGeminiModel";
             }
+            case AI_PROVIDER_DEVICE -> {
+                aiDeviceModel = value;
+                yield "aiDeviceModel";
+            }
             default -> {
                 aiOpenAiModel = value;
                 yield "aiOpenAiModel";
             }
         };
-        if (value.equals(getAiDefaultModel())) {
+        if (value.equals(getAiDefaultModel(provider))) {
             // not stored: a provider retires models, and an update of the app then brings the new default
             preferences.edit().remove(key).apply();
         } else {

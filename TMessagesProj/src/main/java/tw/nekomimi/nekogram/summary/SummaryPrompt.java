@@ -1,5 +1,6 @@
 package tw.nekomimi.nekogram.summary;
 
+import java.text.Normalizer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -54,6 +55,120 @@ public class SummaryPrompt {
         public int messages;
         /** Some of the loaded messages did not fit into the prompt. */
         public boolean truncated;
+    }
+
+    /**
+     * The text without what the native library of the on-device model cannot read: characters outside of the basic
+     * plane (JNI hands them over in an encoding of its own, and the library ends the process) and broken ones.
+     * An emoji becomes its name, a row of the same emoji one name, letters in fancy styles the usual letters.
+     */
+    public static String basicPlane(String text) {
+        var builder = new StringBuilder(text.length());
+        String last = null;
+        for (int i = 0; i < text.length(); ) {
+            int code = text.codePointAt(i);
+            i += Character.charCount(code);
+            if (code < 0x10000) {
+                if (code == 0x200D || code == 0xFE0F) {
+                    // parts of an emoji
+                    continue;
+                }
+                last = null;
+                if (code != 0) {
+                    builder.append(Character.isSurrogate((char) code) ? '\uFFFD' : (char) code);
+                }
+                continue;
+            }
+            String word;
+            if (code >= 0x1F1E6 && code <= 0x1F1FF) {
+                // two of them are a flag, by the code of the country
+                builder.append((char) ('A' + code - 0x1F1E6));
+                last = null;
+                continue;
+            } else if (code >= 0x1F3FB && code <= 0x1F3FF || code >= 0xE0000) {
+                // skin tones and invisible tags
+                continue;
+            } else {
+                word = Normalizer.normalize(new String(Character.toChars(code)), Normalizer.Form.NFKC);
+                if (word.codePointAt(0) >= 0x10000) {
+                    String name = Character.getName(code);
+                    word = name == null ? "\uFFFD" : ":" + name.toLowerCase(Locale.US).replace(' ', '_') + ":";
+                }
+            }
+            if (word.startsWith(":") && word.equals(last)) {
+                continue;
+            }
+            last = word;
+            builder.append(word);
+        }
+        return builder.toString();
+    }
+
+    /**
+     * How many tokens a text takes in the Gemma tokenizer, rather too many than too few (checked against the real one).
+     * Digits and signs are tokens of their own, words of non-Latin alphabets fall into shorter pieces.
+     */
+    public static int estimateTokens(String text) {
+        double tokens = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == ' ') {
+                tokens += 0.1;
+            } else if (c >= 'a' && c <= 'z') {
+                tokens += 0.35;
+            } else if (c >= 0x80 && c < 0x2000 && !Character.isUpperCase(c)) {
+                tokens += 0.55;
+            } else {
+                // capitals are often abbreviations and nicknames
+                tokens += c >= 'A' && c <= 'Z' ? 0.7 : 1;
+            }
+        }
+        return (int) Math.ceil(tokens);
+    }
+
+    /**
+     * The prompts for a model with a small context: every one holds as many of the chats as fit into maxTokens,
+     * but at most maxChats. A chat that is too long for a prompt of its own loses its oldest messages.
+     */
+    public static List<Result> buildAll(List<Chat> chats, TimeZone timeZone, int maxTokens, int maxChats) {
+        var results = new ArrayList<Result>();
+        Result last = null;
+        int lastTokens = 0;
+        for (var chat : chats) {
+            var one = Collections.singletonList(chat);
+            var result = build(one, timeZone);
+            if (result.chats == 0) {
+                continue;
+            }
+            int maxChars = result.text.length();
+            result.text = basicPlane(result.text);
+            int tokens = estimateTokens(result.text);
+            while (tokens > maxTokens && maxChars > 1) {
+                maxChars = Math.max(1, (int) Math.min(maxChars * 0.95, (double) maxChars * maxTokens / tokens));
+                boolean truncated = result.truncated;
+                int messages = result.messages;
+                result = build(one, timeZone, maxChars, 0);
+                result.truncated |= truncated;
+                result.text = basicPlane(result.text);
+                tokens = estimateTokens(result.text);
+                if (messages == 1) {
+                    // the newest message is always kept, and one message fits into any context
+                    break;
+                }
+            }
+            if (last != null && last.chats < maxChats && lastTokens + tokens + 1 <= maxTokens) {
+                last.text += "\n" + result.text;
+                last.chats += result.chats;
+                last.messages += result.messages;
+                last.truncated |= result.truncated;
+                lastTokens += tokens + 1;
+            } else {
+                results.add(result);
+                last = result;
+                lastTokens = tokens;
+            }
+        }
+        return results;
     }
 
     /** One line without control characters, so that names and titles cannot break the layout of the prompt. */

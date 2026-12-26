@@ -8,6 +8,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.LinearLayout;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
@@ -15,41 +16,145 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.summary.AiClient;
+import tw.nekomimi.nekogram.summary.AiDeviceModel;
+import tw.nekomimi.nekogram.summary.AiModelStore;
 import tw.nekomimi.nekogram.summary.AiProtocol;
 
 public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
     private static final int[] MAX_MESSAGES = {100, 300, 500, 1000};
 
+    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_DEVICE};
+    private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS};
+
     private final int providerRow = rowId++;
     private final int baseUrlRow = rowId++;
-    private final int apiKeyRow = rowId++;
-    private final int modelRow = rowId++;
+    private final int gpuRow = rowId++;
+    // by provider
+    private final int apiKeyRows = nextRows(PROVIDERS.length);
+    private final int modelRows = nextRows(PROVIDERS.length);
+    // by type of chats
+    private final int chatsProviderRows = nextRows(CHATS.length);
+    private final int chatsModelRows = nextRows(CHATS.length);
+    // by on-device model
+    private final int fileRows = nextRows(AiDeviceModel.values().length);
 
     private final int maxMessagesRow = rowId++;
     private final int instructionsRow = rowId++;
     private final int skipMutedRow = rowId++;
     private final int showButtonRow = rowId++;
 
+    private final Runnable downloadListener = () -> {
+        if (listView != null) {
+            listView.adapter.update(true);
+        }
+    };
+
+    private int nextRows(int count) {
+        int first = rowId;
+        rowId += count;
+        return first;
+    }
+
+    private static boolean isRow(int id, int first, int count) {
+        return id >= first && id < first + count;
+    }
+
+    @Override
+    public boolean onFragmentCreate() {
+        AiModelStore.addListener(downloadListener);
+        return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        AiModelStore.removeListener(downloadListener);
+        super.onFragmentDestroy();
+    }
+
+    private static CharSequence getChatsName(int chats) {
+        return LocaleController.getString(switch (chats) {
+            case NekoConfig.AI_CHATS_PRIVATE -> R.string.AiChatsPrivate;
+            case NekoConfig.AI_CHATS_GROUPS -> R.string.AiChatsGroups;
+            default -> R.string.AiChatsChannels;
+        });
+    }
+
+    private static CharSequence getModelName(int provider, String model) {
+        return provider == NekoConfig.AI_PROVIDER_DEVICE ? AiDeviceModel.byId(model).title : model;
+    }
+
+    private static String getChatsModel(int chats) {
+        var model = NekoConfig.aiChatsModel[chats];
+        return model.isEmpty() ? NekoConfig.getAiModel(NekoConfig.aiChatsProvider[chats]) : model;
+    }
+
+    /** The main provider and the ones chosen for a type of chats: only these need a key. */
+    private static LinkedHashSet<Integer> getUsedProviders() {
+        var used = new LinkedHashSet<Integer>();
+        used.add(NekoConfig.aiProvider);
+        for (int provider : NekoConfig.aiChatsProvider) {
+            if (provider != NekoConfig.AI_PROVIDER_SAME) {
+                used.add(provider);
+            }
+        }
+        return used;
+    }
+
+    private static LinkedHashSet<AiDeviceModel> getUsedDeviceModels() {
+        var used = new LinkedHashSet<AiDeviceModel>();
+        for (int chats : CHATS) {
+            var target = AiClient.getTarget(chats);
+            if (target.isDevice) {
+                used.add(AiDeviceModel.byId(target.model));
+            }
+        }
+        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_DEVICE) {
+            used.add(AiDeviceModel.byId(NekoConfig.aiDeviceModel));
+        }
+        return used;
+    }
+
+    private CharSequence getFileValue(AiDeviceModel model) {
+        var download = AiModelStore.getDownload();
+        if (download != null && download.model == model) {
+            return download.verifying ? LocaleController.getString(R.string.AiDeviceVerifying) : LocaleController.formatString(R.string.AiDeviceDownloading, download.getPercent());
+        }
+        if (AiModelStore.isReady(model)) {
+            return LocaleController.formatString(R.string.AiDeviceReady, AndroidUtilities.formatFileSize(AiModelStore.usedSpace(model)));
+        }
+        long used = AiModelStore.usedSpace(model);
+        if (used > 0) {
+            return LocaleController.formatString(R.string.AiDevicePaused, (int) (Math.min(used, model.size) * 100 / model.size));
+        }
+        return LocaleController.formatString(R.string.AiDeviceDownload, AndroidUtilities.formatFileSize(model.size));
+    }
+
     private CharSequence getProviderName(int provider) {
         return switch (provider) {
+            case NekoConfig.AI_PROVIDER_SAME -> LocaleController.getString(R.string.AiChatsSame);
+            case NekoConfig.AI_PROVIDER_DEVICE -> LocaleController.getString(R.string.AiProviderDevice);
             case NekoConfig.AI_PROVIDER_ANTHROPIC -> "Claude (Anthropic)";
             case NekoConfig.AI_PROVIDER_GEMINI -> "Gemini (Google)";
             default -> LocaleController.getString(R.string.AiProviderOpenAiCompatible);
         };
     }
 
-    private CharSequence getApiKeyValue() {
-        var key = NekoConfig.getAiApiKey();
+    private CharSequence getApiKeyValue(int provider) {
+        var key = NekoConfig.getAiApiKey(provider);
         if (TextUtils.isEmpty(key)) {
             return LocaleController.getString(R.string.AiApiKeyNotSet);
         }
@@ -69,12 +174,28 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiProvider)));
         items.add(TextSettingsCellFactory.of(providerRow, LocaleController.getString(R.string.AiProvider), getProviderName(NekoConfig.aiProvider)).slug("aiProvider"));
-        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_OPENAI) {
-            items.add(TextSettingsCellFactory.of(baseUrlRow, LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl).slug("aiBaseUrl"));
+        for (int chats : CHATS) {
+            int provider = NekoConfig.aiChatsProvider[chats];
+            items.add(TextSettingsCellFactory.of(chatsProviderRows + chats, getChatsName(chats), getProviderName(provider)).slug("aiChatsProvider" + chats));
+            if (provider != NekoConfig.AI_PROVIDER_SAME) {
+                items.add(TextSettingsCellFactory.of(chatsModelRows + chats, LocaleController.formatString(R.string.AiChatsModel, getChatsName(chats)), getModelName(provider, getChatsModel(chats))).slug("aiChatsModel" + chats));
+            }
         }
-        items.add(TextSettingsCellFactory.of(apiKeyRow, LocaleController.getString(R.string.AiApiKey), getApiKeyValue()).slug("aiApiKey"));
-        items.add(TextSettingsCellFactory.of(modelRow, LocaleController.getString(R.string.AiModel), NekoConfig.getAiModel()).slug("aiModel"));
-        items.add(UItem.asShadow(LocaleController.getString(R.string.AiProviderAbout)));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiChatsAbout)));
+
+        for (int provider : getUsedProviders()) {
+            items.add(UItem.asHeader(getProviderName(provider)));
+            if (provider == NekoConfig.AI_PROVIDER_DEVICE) {
+                fillDeviceItems(items);
+                continue;
+            }
+            if (provider == NekoConfig.AI_PROVIDER_OPENAI) {
+                items.add(TextSettingsCellFactory.of(baseUrlRow, LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl).slug("aiBaseUrl"));
+            }
+            items.add(TextSettingsCellFactory.of(apiKeyRows + provider, LocaleController.getString(R.string.AiApiKey), getApiKeyValue(provider)).slug("aiApiKey" + provider));
+            items.add(TextSettingsCellFactory.of(modelRows + provider, LocaleController.getString(R.string.AiModel), NekoConfig.getAiModel(provider)).slug("aiModel" + provider));
+            items.add(UItem.asShadow(LocaleController.getString(provider == NekoConfig.AI_PROVIDER_OPENAI ? R.string.AiProviderAboutOpenAi : R.string.AiProviderAbout)));
+        }
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiSummary)));
         items.add(TextSettingsCellFactory.of(maxMessagesRow, LocaleController.getString(R.string.AiSummaryMaxMessages), String.valueOf(NekoConfig.aiSummaryMaxMessages)).slug("aiSummaryMaxMessages"));
@@ -84,21 +205,131 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiSummaryAbout)));
     }
 
+    private void fillDeviceItems(ArrayList<UItem> items) {
+        if (!AiModelStore.isSupported()) {
+            items.add(UItem.asShadow(LocaleController.getString(R.string.AiDeviceUnsupported)));
+            return;
+        }
+        items.add(TextSettingsCellFactory.of(modelRows + NekoConfig.AI_PROVIDER_DEVICE, LocaleController.getString(R.string.AiModel), getModelName(NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.aiDeviceModel)).slug("aiModel" + NekoConfig.AI_PROVIDER_DEVICE));
+        var used = getUsedDeviceModels();
+        for (var model : AiDeviceModel.values()) {
+            // a model that is not chosen any more is shown while it takes space
+            if (used.contains(model) || AiModelStore.usedSpace(model) > 0) {
+                items.add(TextSettingsCellFactory.of(fileRows + model.ordinal(), model.title, getFileValue(model)).slug("aiFile" + model.ordinal()));
+            }
+        }
+        items.add(UItem.asCheck(gpuRow, LocaleController.getString(R.string.AiDeviceGpu)).slug("aiDeviceGpu").setChecked(NekoConfig.aiDeviceGpu));
+        var about = LocaleController.getString(R.string.AiDeviceAbout);
+        var error = AiModelStore.getError();
+        items.add(UItem.asShadow(error == null ? about : LocaleController.formatString(R.string.AiDeviceDownloadFailed, error) + "\n\n" + about));
+    }
+
+    private void showProviders(UItem item, View view, int current, boolean same, IntConsumer listener) {
+        var names = new ArrayList<CharSequence>();
+        var types = new ArrayList<Integer>();
+        if (same) {
+            names.add(getProviderName(NekoConfig.AI_PROVIDER_SAME));
+            types.add(NekoConfig.AI_PROVIDER_SAME);
+        }
+        for (int provider : PROVIDERS) {
+            names.add(getProviderName(provider));
+            types.add(provider);
+        }
+        showPopup(names, types.indexOf(current), item, view, i -> {
+            listener.accept(types.get(i));
+            // the sections of the providers depend on the choice
+            listView.adapter.update(true);
+        });
+    }
+
+    private void showModels(UItem item, View view, int provider, String current, Consumer<String> listener) {
+        Consumer<String> save = value -> {
+            listener.accept(value);
+            listView.adapter.update(true);
+        };
+        if (provider != NekoConfig.AI_PROVIDER_DEVICE) {
+            showInput(LocaleController.getString(R.string.AiModel), current, NekoConfig.getAiDefaultModel(provider), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false, null, save);
+            return;
+        }
+        var models = AiDeviceModel.values();
+        var names = new ArrayList<CharSequence>();
+        for (var model : models) {
+            names.add(model.title);
+        }
+        showPopup(names, AiDeviceModel.byId(current).ordinal(), item, view, i -> save.accept(models[i].id));
+    }
+
+    private void onFileClick(AiDeviceModel model, View view) {
+        var download = AiModelStore.getDownload();
+        if (download != null) {
+            if (download.model == model) {
+                AiModelStore.pause();
+            } else {
+                BulletinFactory.of(this).createErrorBulletin(LocaleController.formatString(R.string.AiDeviceBusy, download.model.title)).show();
+            }
+            return;
+        }
+        boolean ready = AiModelStore.isReady(model);
+        var options = ItemOptions.makeOptions(this, view);
+        if (!ready) {
+            options.add(R.drawable.msg_download, LocaleController.getString(AiModelStore.usedSpace(model) > 0 ? R.string.AiDeviceContinue : R.string.AiDeviceDownloadStart), () -> confirmDownload(model));
+        }
+        if (AiModelStore.usedSpace(model) > 0) {
+            options.add(R.drawable.msg_delete, LocaleController.getString(R.string.Delete), true, () -> showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                    .setTitle(model.title)
+                    .setMessage(LocaleController.getString(R.string.AiDeviceDelete))
+                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                    .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> AiModelStore.delete(model))
+                    .create()));
+        }
+        options.show();
+    }
+
+    private void confirmDownload(AiDeviceModel model) {
+        long missing = AiModelStore.missingSpace(model);
+        if (missing > 0) {
+            BulletinFactory.of(this).createErrorBulletin(LocaleController.formatString(R.string.AiDeviceNoSpace, AndroidUtilities.formatFileSize(missing))).show();
+            return;
+        }
+        var message = new StringBuilder(LocaleController.formatString(R.string.AiDeviceDownloadConfirm, AndroidUtilities.formatFileSize(model.size)));
+        if (!ApplicationLoader.isConnectedToWiFi()) {
+            message.append("\n\n").append(LocaleController.getString(R.string.AiDeviceNoWifi));
+        }
+        if (AiModelStore.getMemoryGb() < model.memoryGb) {
+            message.append("\n\n").append(LocaleController.formatString(R.string.AiDeviceLowMemory, model.memoryGb, AiModelStore.getMemoryGb()));
+        }
+        showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                .setTitle(model.title)
+                .setMessage(message)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .setPositiveButton(LocaleController.getString(R.string.AiDeviceDownloadStart), (dialog, which) -> AiModelStore.start(model))
+                .create());
+    }
+
     @Override
     protected void onItemClick(UItem item, View view, int position, float x, float y) {
         var id = item.id;
         if (id == providerRow) {
-            var names = new ArrayList<CharSequence>();
-            var types = new ArrayList<Integer>();
-            for (int provider : new int[]{NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI}) {
-                names.add(getProviderName(provider));
-                types.add(provider);
+            showProviders(item, view, NekoConfig.aiProvider, false, NekoConfig::setAiProvider);
+        } else if (isRow(id, chatsProviderRows, CHATS.length)) {
+            int chats = id - chatsProviderRows;
+            showProviders(item, view, NekoConfig.aiChatsProvider[chats], true, provider -> NekoConfig.setAiChatsProvider(chats, provider));
+        } else if (isRow(id, chatsModelRows, CHATS.length)) {
+            int chats = id - chatsModelRows;
+            int provider = NekoConfig.aiChatsProvider[chats];
+            // empty: the model of the provider
+            showModels(item, view, provider, getChatsModel(chats), value -> NekoConfig.setAiChatsModel(chats, value));
+        } else if (isRow(id, modelRows, PROVIDERS.length)) {
+            int provider = id - modelRows;
+            showModels(item, view, provider, NekoConfig.getAiModel(provider), value -> NekoConfig.setAiModel(provider, value));
+        } else if (isRow(id, fileRows, AiDeviceModel.values().length)) {
+            onFileClick(AiDeviceModel.values()[id - fileRows], view);
+        } else if (id == gpuRow) {
+            NekoConfig.setAiDeviceGpu(!NekoConfig.aiDeviceGpu);
+            item.checked = NekoConfig.aiDeviceGpu;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiDeviceGpu);
             }
-            showPopup(names, types.indexOf(NekoConfig.aiProvider), item, view, i -> {
-                NekoConfig.setAiProvider(types.get(i));
-                // the key, the model and the base URL row belong to the provider
-                listView.adapter.update(true);
-            });
         } else if (id == baseUrlRow) {
             showInput(LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl, NekoConfig.AI_OPENAI_DEFAULT_BASE_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false, null, value -> {
                 String oldHost = null, newHost;
@@ -116,32 +347,27 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 NekoConfig.setAiOpenAiBaseUrl(value);
                 if (!newHost.equals(oldHost) && !TextUtils.isEmpty(NekoConfig.aiOpenAiKey)) {
                     // the key was issued by another server and is not sent to this one
-                    NekoConfig.setAiApiKey("");
+                    NekoConfig.setAiApiKey(NekoConfig.AI_PROVIDER_OPENAI, "");
                 }
                 listView.adapter.update(true);
             });
-        } else if (id == apiKeyRow) {
+        } else if (isRow(id, apiKeyRows, PROVIDERS.length)) {
+            int provider = id - apiKeyRows;
             // the saved key is not put back into the field: it is replaced, kept or deleted
-            boolean hasKey = !TextUtils.isEmpty(NekoConfig.getAiApiKey());
+            boolean hasKey = !TextUtils.isEmpty(NekoConfig.getAiApiKey(provider));
             Runnable save = () -> {
-                item.textValue = getApiKeyValue();
+                item.textValue = getApiKeyValue(provider);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             };
-            showInput(LocaleController.getString(R.string.AiApiKey), "", hasKey ? getApiKeyValue().toString() : null, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, false, !hasKey ? null : () -> {
-                NekoConfig.setAiApiKey("");
+            showInput(LocaleController.getString(R.string.AiApiKey), "", hasKey ? getApiKeyValue(provider).toString() : null, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, false, !hasKey ? null : () -> {
+                NekoConfig.setAiApiKey(provider, "");
                 save.run();
             }, value -> {
                 value = AiProtocol.cleanKey(value);
                 if (!value.isEmpty()) {
-                    NekoConfig.setAiApiKey(value);
+                    NekoConfig.setAiApiKey(provider, value);
                     save.run();
                 }
-            });
-        } else if (id == modelRow) {
-            showInput(LocaleController.getString(R.string.AiModel), NekoConfig.getAiModel(), NekoConfig.getAiDefaultModel(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false, null, value -> {
-                NekoConfig.setAiModel(value);
-                item.textValue = NekoConfig.getAiModel();
-                listView.adapter.notifyItemChanged(position, PARTIAL);
             });
         } else if (id == maxMessagesRow) {
             var names = new ArrayList<String>();

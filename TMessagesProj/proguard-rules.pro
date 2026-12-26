@@ -116,3 +116,7 @@
 
 -dontwarn android.support.annotation.*
 -dontwarn androidx.compose.**
+
+# LiteRT-LM (the on-device AI model): the native library calls these classes by name, and the AAR brings no rules
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**

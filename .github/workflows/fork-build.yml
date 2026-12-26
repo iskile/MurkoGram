@@ -10,8 +10,10 @@ name: Fork build
 #   API_ID, API_HASH      required, from https://my.telegram.org
 #   APK_PASSWORD          required, the password of the archive: at least 20 random characters, because
 #                         anyone can download the archive and guess offline
-#   KEYSTORE_JKS          optional, base64 of a .jks keystore; with KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD.
+#   KEYSTORE_JKS          optional, base64 of a .jks keystore; with KEYSTORE_PASSWORD.
 #                         Without it every build is signed with a new throwaway key and cannot update the previous one.
+#   KEY_ALIAS             optional, "fork" if not set
+#   KEY_PASSWORD          optional, KEYSTORE_PASSWORD if not set: keytool makes keystores with one password for both
 #   GOOGLE_SERVICES_JSON  optional, base64 of google-services.json from your own Firebase project.
 #                         Without it a placeholder is used and Firebase push notifications do not work.
 #   MAPS_API_KEY          optional
@@ -119,12 +121,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_JKS" ]; then
+            if [ -z "$KEYSTORE_PASSWORD" ]; then
+              echo "::error::KEYSTORE_JKS is set, but KEYSTORE_PASSWORD is not."
+              exit 1
+            fi
             echo "$KEYSTORE_JKS" | base64 --decode > "$RUNNER_TEMP/keystore.jks"
             {
               echo "storeFile=$RUNNER_TEMP/keystore.jks"
               echo "storePassword=$KEYSTORE_PASSWORD"
-              echo "keyAlias=$KEY_ALIAS"
-              echo "keyPassword=$KEY_PASSWORD"
+              echo "keyAlias=${KEY_ALIAS:-fork}"
+              echo "keyPassword=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             } >> local.properties
           else
             echo "::warning::No KEYSTORE_JKS secret: the APK is signed with a throwaway key, so the next build will not install over this one."

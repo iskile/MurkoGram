@@ -499,8 +499,9 @@ public class UnreadSummaryHelper {
                     source.entries.addAll(page.entries);
                     source.loaded += page.received;
                     source.chars += page.chars;
-                    // the server has older unread messages
-                    boolean hasMore = page.received >= limit && page.lowestId != Integer.MAX_VALUE && page.lowestId > source.minId + 1;
+                    // the server has older unread messages; a page can be shorter than requested before the end
+                    boolean hasMore = page.received > 0 && page.lowestId != Integer.MAX_VALUE && page.lowestId > source.minId + 1
+                            && (page.received >= limit || source.loaded < source.total);
                     if (hasMore && source.loaded < source.limit && source.chars < SummaryPrompt.MAX_PROMPT_CHARS) {
                         fetchPage(source, page.lowestId);
                     } else if (kind == KIND_CHAT && source.entries.isEmpty() && !source.recentFallback) {
@@ -684,18 +685,22 @@ public class UnreadSummaryHelper {
             }
             sheet.showLoading(LocaleController.formatString(R.string.AiSummarySummarizing, promptMessages));
             int currentGeneration = generation;
-            aiTask = AiClient.complete(systemPrompt, userPrompt, (text, error) -> {
+            aiTask = AiClient.complete(systemPrompt, userPrompt, (answer, error) -> {
                 if (currentGeneration != generation) {
                     return;
                 }
                 aiTask = null;
-                if (error != null || text == null) {
+                if (error != null || answer == null) {
                     fail(error == null ? null : error.getLocalizedMessage(), this::requestSummary);
+                } else if (answer.getCut()) {
+                    // not cached: asking again can give the whole answer
+                    String cut = LocaleController.getString(R.string.AiSummaryCut);
+                    sheet.showResult(answer.getText(), note == null ? cut : note + "\n" + cut);
                 } else {
                     cachedKey = key;
-                    cachedText = text;
+                    cachedText = answer.getText();
                     cachedTime = SystemClock.elapsedRealtime();
-                    sheet.showResult(text, note);
+                    sheet.showResult(cachedText, note);
                 }
             });
         }

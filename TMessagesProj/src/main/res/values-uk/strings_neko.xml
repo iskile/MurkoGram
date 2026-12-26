@@ -373,6 +373,7 @@
     <string name="AiSummaryRecentInfo">%1$s · непрочитаних немає, останні повідомлення: %2$d</string>
     <string name="AiSummaryDigestInfo">%1$s · чатів: %2$d, повідомлень: %3$d</string>
     <string name="AiSummaryTruncated">Враховано лише найновіші повідомлення: непрочитаних було більше, ніж дозволяють ліміти.</string>
+    <string name="AiSummaryCut">Відповідь неповна: модель досягла ліміту довжини.</string>
     <string name="AiSummaryPartial">Деякі чати не вдалося завантажити, їх не враховано.</string>
     <string name="AiSummaryOnlyMuted">Усі чати з непрочитаними тут без звуку. Такі чати пропускаються: це можна змінити в налаштуваннях AI.</string>
     <string name="AiSummaryConfirm">Чатів із непрочитаними: %1$d. Текст повідомлень, назви чатів та імена відправників буде надіслано на %2$s.</string>

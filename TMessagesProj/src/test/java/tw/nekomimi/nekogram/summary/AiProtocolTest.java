@@ -195,19 +195,19 @@ public class AiProtocolTest {
     @Test
     public void openAiResponse() throws Exception {
         var body = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"  • one\\n• two \",\"refusal\":null},\"finish_reason\":\"stop\"}]}";
-        assertEquals("• one\n• two", AiProtocol.parseResponse(Provider.OPENAI, 200, body));
+        assertEquals("• one\n• two", AiProtocol.parseResponse(Provider.OPENAI, 200, body).getText());
     }
 
     @Test
     public void openAiContentParts() throws Exception {
         var body = "{\"choices\":[{\"message\":{\"content\":[{\"type\":\"reasoning\",\"text\":\"hidden\"},{\"type\":\"text\",\"text\":\"a\"},{\"text\":\"\\n\\n\"},{\"type\":\"text\",\"text\":\"b\"}]}}]}";
-        assertEquals("a\n\nb", AiProtocol.parseResponse(Provider.OPENAI, 200, body));
+        assertEquals("a\n\nb", AiProtocol.parseResponse(Provider.OPENAI, 200, body).getText());
     }
 
     @Test
     public void openAiThinkBlockIsRemoved() throws Exception {
         var body = "{\"choices\":[{\"message\":{\"content\":\"<think>\\nlet me see\\n</think>\\n\\n• answer with <think> inside\"}}]}";
-        assertEquals("• answer with <think> inside", AiProtocol.parseResponse(Provider.OPENAI, 200, body));
+        assertEquals("• answer with <think> inside", AiProtocol.parseResponse(Provider.OPENAI, 200, body).getText());
     }
 
     @Test
@@ -243,7 +243,7 @@ public class AiProtocolTest {
     @Test
     public void anthropicResponse() throws Exception {
         var body = "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"abc\"},{\"type\":\"text\",\"text\":\"• first\"},{\"type\":\"text\",\"text\":\"\\n• second\"}],\"stop_reason\":\"end_turn\",\"stop_details\":null}";
-        assertEquals("• first\n• second", AiProtocol.parseResponse(Provider.ANTHROPIC, 200, body));
+        assertEquals("• first\n• second", AiProtocol.parseResponse(Provider.ANTHROPIC, 200, body).getText());
     }
 
     @Test
@@ -256,9 +256,24 @@ public class AiProtocolTest {
     }
 
     @Test
+    public void answerCutByTheOutputLimit() throws Exception {
+        var openAi = "{\"choices\":[{\"message\":{\"content\":\"part\"},\"finish_reason\":%s}]}";
+        assertTrue(AiProtocol.parseResponse(Provider.OPENAI, 200, String.format(openAi, "\"length\"")).getCut());
+        assertFalse(AiProtocol.parseResponse(Provider.OPENAI, 200, String.format(openAi, "\"stop\"")).getCut());
+        assertFalse(AiProtocol.parseResponse(Provider.OPENAI, 200, String.format(openAi, "null")).getCut());
+        var anthropic = "{\"content\":[{\"type\":\"text\",\"text\":\"part\"}],\"stop_reason\":\"%s\"}";
+        assertTrue(AiProtocol.parseResponse(Provider.ANTHROPIC, 200, String.format(anthropic, "max_tokens")).getCut());
+        assertTrue(AiProtocol.parseResponse(Provider.ANTHROPIC, 200, String.format(anthropic, "model_context_window_exceeded")).getCut());
+        assertFalse(AiProtocol.parseResponse(Provider.ANTHROPIC, 200, String.format(anthropic, "end_turn")).getCut());
+        var gemini = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"part\"}]},\"finishReason\":\"%s\"}]}";
+        assertTrue(AiProtocol.parseResponse(Provider.GEMINI, 200, String.format(gemini, "MAX_TOKENS")).getCut());
+        assertFalse(AiProtocol.parseResponse(Provider.GEMINI, 200, String.format(gemini, "STOP")).getCut());
+    }
+
+    @Test
     public void geminiResponse() throws Exception {
         var body = "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"thoughts\",\"thought\":true},{\"text\":\"• a\"},{\"text\":\"\\n• b\\n\"}]},\"finishReason\":\"STOP\"}]}";
-        assertEquals("• a\n• b", AiProtocol.parseResponse(Provider.GEMINI, 200, body));
+        assertEquals("• a\n• b", AiProtocol.parseResponse(Provider.GEMINI, 200, body).getText());
     }
 
     @Test

@@ -371,6 +371,7 @@
     <string name="AiSummaryRecentInfo">%1$s · непрочитанных нет, последние сообщения: %2$d</string>
     <string name="AiSummaryDigestInfo">%1$s · чатов: %2$d, сообщений: %3$d</string>
     <string name="AiSummaryTruncated">Учтены только самые новые сообщения: непрочитанных было больше, чем позволяют лимиты.</string>
+    <string name="AiSummaryCut">Ответ неполный: модель достигла лимита длины.</string>
     <string name="AiSummaryPartial">Некоторые чаты не удалось загрузить, они не учтены.</string>
     <string name="AiSummaryOnlyMuted">Все чаты с непрочитанными здесь без звука. Такие чаты пропускаются: это можно изменить в настройках AI.</string>
     <string name="AiSummaryConfirm">Чатов с непрочитанными: %1$d. Текст сообщений, названия чатов и имена отправителей будут отправлены на %2$s.</string>

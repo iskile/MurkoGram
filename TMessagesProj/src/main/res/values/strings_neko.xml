@@ -380,6 +380,7 @@
     <string name="AiSummaryRecentInfo">%1$s · nothing unread, latest %2$d messages</string>
     <string name="AiSummaryDigestInfo">%1$s · %2$d chats, %3$d messages</string>
     <string name="AiSummaryTruncated">Only the latest messages are included: there were more unread messages than the limits allow.</string>
+    <string name="AiSummaryCut">The answer is incomplete: the model reached its output limit.</string>
     <string name="AiSummaryPartial">Some chats could not be loaded and are not included.</string>
     <string name="AiSummaryOnlyMuted">All chats with unread messages here are muted. Muted chats are skipped: this can be changed in the AI settings.</string>
     <string name="AiSummaryConfirm">Chats with unread messages: %1$d. Their text, chat titles and sender names will be sent to %2$s.</string>

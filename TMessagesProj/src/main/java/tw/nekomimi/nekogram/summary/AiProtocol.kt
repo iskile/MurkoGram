@@ -25,6 +25,9 @@ object AiProtocol {
         @JvmField val model: String,
     )
 
+    /** [cut]: the model reached its output limit before the end of the answer. */
+    class Answer(val text: String, val cut: Boolean)
+
     private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
     private const val ANTHROPIC_VERSION = "2026-10-21"
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -180,7 +183,7 @@ object AiProtocol {
     /** Returns the text of the answer, or throws an [IOException] whose message can be shown to the user. */
     @JvmStatic
     @Throws(IOException::class)
-    fun parseResponse(provider: Provider, code: Int, body: String): String {
+    fun parseResponse(provider: Provider, code: Int, body: String): Answer {
         val json = runCatching { JSONObject(body) }.getOrNull()
         if (code !in 200..299) {
             val details = extractError(json) ?: body.trim().ifEmpty { null }
@@ -194,7 +197,16 @@ object AiProtocol {
             Provider.ANTHROPIC -> parseAnthropic(json)
             Provider.GEMINI -> parseGemini(json)
         }
-        return text.trim()
+        return Answer(text.trim(), isCut(provider, json))
+    }
+
+    /** The model reached its output limit, so the end of the answer is missing. */
+    private fun isCut(provider: Provider, json: JSONObject): Boolean {
+        return when (provider) {
+            Provider.OPENAI -> json.optJSONArray("choices")?.optJSONObject(0)?.text("finish_reason") == "length"
+            Provider.ANTHROPIC -> json.text("stop_reason") in setOf("max_tokens", "model_context_window_exceeded")
+            Provider.GEMINI -> json.optJSONArray("candidates")?.optJSONObject(0)?.text("finishReason") == "MAX_TOKENS"
+        }
     }
 
     private fun extractError(json: JSONObject?): String? {

@@ -33,7 +33,7 @@ object AiClient {
 
     fun interface Callback {
         /** Called on the UI thread; exactly one of the arguments is non-null. */
-        fun onResult(text: String?, error: Throwable?)
+        fun onResult(answer: AiProtocol.Answer?, error: Throwable?)
     }
 
     class Task internal constructor() {
@@ -101,7 +101,7 @@ object AiClient {
         return handle
     }
 
-    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String): String {
+    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String): AiProtocol.Answer {
         val call = httpClient.newCall(AiProtocol.buildRequest(config, system, user))
         handle.call = call
         if (handle.isCanceled) {

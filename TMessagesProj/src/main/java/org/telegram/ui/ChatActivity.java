@@ -18801,6 +18801,15 @@ public class ChatActivity extends BaseFragment implements
         } else {
             title = UserObject.getUserName(currentUser);
         }
+        if (!isTopic && unreadSummaryTopics == null) {
+            // the topics of a forum were not loaded yet when the chat was opened
+            unreadSummaryTopics = UnreadSummaryHelper.getUnreadTopics(getMessagesController(), dialog_id);
+            if (unreadSummaryTopics != null) {
+                // the read position of a forum dialog does not follow its topics
+                unreadSummaryStartId = 0;
+                unreadSummaryInitialCount = 0;
+            }
+        }
         if (unreadSummaryTopics != null && UnreadSummaryHelper.summarizeTopics(this, dialog_id, title, unreadSummaryTopics)) {
             return;
         }

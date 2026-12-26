@@ -290,4 +290,71 @@ public class AiProtocolTest {
         assertEquals("Робота / Backend", AiProtocol.cleanDeviceAnswer("=== Робота / Backend ==="));
         assertEquals("", AiProtocol.cleanDeviceAnswer(" \n"));
     }
+
+    private static AiProtocol.TooLongException tooLong(Provider provider, int code, String body) {
+        try {
+            AiProtocol.parseResponse(provider, code, body);
+        } catch (AiProtocol.TooLongException e) {
+            return e;
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        fail("expected an error");
+        return null;
+    }
+
+    private static void assertTooLong(int limit, int actual, Provider provider, int code, String message) {
+        var error = tooLong(provider, code, "{\"error\":{\"message\":\"" + message + "\"}}");
+        assertTrue(message, error != null);
+        assertEquals(message, limit, error.limit);
+        assertEquals(message, actual, error.actual);
+    }
+
+    @Test
+    public void tooLongQuestionsAreRecognized() {
+        assertTooLong(128000, 150000, Provider.OPENAI, 400, "This model's maximum context length is 128000 tokens. However, your messages resulted in 150000 tokens. Please reduce the length of the messages.");
+        assertTooLong(272000, 300123, Provider.OPENAI, 400, "Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 300123 tokens.");
+        assertTooLong(0, 0, Provider.OPENAI, 400, "Your input exceeds the context window of this model. Please adjust your input and try again.");
+        assertTooLong(131072, 150000, Provider.OPENAI, 400, "This endpoint's maximum context length is 131072 tokens. However, you requested about 150000 tokens (150000 of text input).");
+        assertTooLong(8192, 9000, Provider.OPENAI, 400, "request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it");
+        assertTooLong(4096, 0, Provider.OPENAI, 400, "Trying to keep the first 7000 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough.");
+        assertTooLong(6000, 9500, Provider.OPENAI, 413, "Request too large for model `m` on tokens per minute (TPM): Limit 6000, Requested 9500, please reduce your message size and try again.");
+        assertTooLong(200000, 210500, Provider.ANTHROPIC, 400, "prompt is too long: 210500 tokens > 200000 maximum");
+        assertTooLong(1048576, 1200000, Provider.GEMINI, 400, "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).");
+        assertTooLong(1048576, 1200000, Provider.GEMINI, 400, "The input token count (1,200,000) exceeds the maximum number of tokens allowed (1,048,576).");
+
+        var code = tooLong(Provider.OPENAI, 400, "{\"error\":{\"message\":\"Too long\",\"code\":\"context_length_exceeded\"}}");
+        assertEquals("HTTP 400: Too long", code.getMessage());
+        var llama = tooLong(Provider.OPENAI, 400, "{\"error\":{\"code\":400,\"message\":\"the request exceeds the available context size\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":9001,\"n_ctx\":4096}}");
+        assertEquals(4096, llama.limit);
+        assertEquals(9001, llama.actual);
+        assertTrue(tooLong(Provider.OPENAI, 413, "<html>Request Entity Too Large</html>") != null);
+        assertTrue(tooLong(Provider.OPENAI, 200, "{\"error\":{\"message\":\"maximum context length is 4096 tokens\"}}") != null);
+    }
+
+    @Test
+    public void otherErrorsAreNotAboutTheLength() {
+        assertEquals(null, tooLong(Provider.OPENAI, 429, "{\"error\":{\"message\":\"Rate limit reached for m on tokens per min (TPM): Limit 30000, Used 25000, Requested 9000.\",\"code\":\"rate_limit_exceeded\"}}"));
+        assertEquals(null, tooLong(Provider.OPENAI, 401, "{\"error\":{\"message\":\"Incorrect API key provided\"}}"));
+        assertEquals(null, tooLong(Provider.GEMINI, 429, "{\"error\":{\"message\":\"You exceeded your current quota\"}}"));
+        assertEquals(null, tooLong(Provider.ANTHROPIC, 529, "{\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"));
+    }
+
+    @Test
+    public void nextQuestionIsShorter() {
+        // our estimate was twice the real count: a question of 200000 estimated tokens is 100000 real ones
+        assertEquals(2 * (64000 - 16000), AiProtocol.shorten(200000, 64000, 100000));
+        assertEquals(6000, AiProtocol.shorten(100000, 8000, 0));
+        assertEquals(50000, AiProtocol.shorten(100000, 0, 0));
+        // the server says that the limit is higher than the estimate
+        assertEquals(60000, AiProtocol.shorten(100000, 128000, 0));
+        for (int estimate = 100000, i = 0; i < 3; i++) {
+            int next = AiProtocol.shorten(estimate, 128000, 0);
+            assertTrue(next < estimate);
+            estimate = next;
+        }
+        assertEquals(1000, AiProtocol.shorten(1200, 500, 1200));
+        assertEquals(3072, AiProtocol.promptTokens(4096));
+        assertEquals(184000, AiProtocol.promptTokens(200000));
+    }
 }

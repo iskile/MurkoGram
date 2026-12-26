@@ -1,7 +1,10 @@
 package tw.nekomimi.nekogram.summary;
 
 import android.os.SystemClock;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
@@ -19,7 +22,10 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.DialogsActivity;
 
 import java.util.ArrayList;
@@ -56,6 +62,9 @@ public class UnreadSummaryHelper {
     private static final int DEVICE_CHATS_PER_PROMPT = 8;
     // the marks of the turns that the model's template adds
     private static final int PROMPT_TEMPLATE_TOKENS = 100;
+    private static final int MIN_PROMPT_TOKENS = 500;
+    // how often a text that is too long for the model is made shorter
+    private static final int MAX_SHORTENED = 3;
 
     private record CachedAnswer(String text, long time) {
     }
@@ -95,6 +104,8 @@ public class UnreadSummaryHelper {
         final long topicId;
         final String title;
         final String type;
+        // of one portion
+        final int maxMessages;
         // only newer messages are unread, 0 if unknown
         int minId;
         int limit;
@@ -104,11 +115,26 @@ public class UnreadSummaryHelper {
         // the limit comes from the number of unread messages, not from the settings
         final boolean limitIsCount;
         boolean recentFallback;
-        // messages received from the server, including the ones without text
+
+        // the portion starts below this message, 0 for the newest one
+        int offsetId;
+        // unread messages in the summaries that are already shown, as Telegram counts them
+        int counted;
+        // nothing is left for another portion
+        boolean done;
+
+        // this portion: messages received from the server, including the ones without text
         int loaded;
         int chars;
-        // there were more unread messages than were loaded
-        boolean cut;
+        int lowestId;
+        // incoming ones, the user's own messages are not unread
+        final ArrayList<Integer> ids = new ArrayList<>();
+        // the server has older unread messages
+        boolean hasMore;
+        // what of it got into the prompt: down to this message, so many, and whether something is left
+        int boundary;
+        int count;
+        boolean older;
         final ArrayList<SummaryPrompt.Entry> entries = new ArrayList<>();
 
         Source(AiClient.Target target, long dialogId, long topicId, String title, String type, int minId, int limit, int total, boolean limitIsCount) {
@@ -118,14 +144,29 @@ public class UnreadSummaryHelper {
             this.title = title;
             this.type = type;
             this.minId = Math.max(0, minId);
-            this.limit = Math.max(1, limit);
+            this.maxMessages = Math.max(1, limit);
+            this.limit = maxMessages;
             this.total = Math.max(0, total);
             this.limitIsCount = limitIsCount;
+        }
+
+        void startPortion() {
+            limit = limitIsCount ? Math.max(1, Math.min(maxMessages, total - counted)) : maxMessages;
+            loaded = 0;
+            chars = 0;
+            lowestId = Integer.MAX_VALUE;
+            hasMore = false;
+            boundary = 0;
+            count = 0;
+            older = false;
+            ids.clear();
+            entries.clear();
         }
     }
 
     private static class Page {
         final ArrayList<SummaryPrompt.Entry> entries = new ArrayList<>();
+        final ArrayList<Integer> ids = new ArrayList<>();
         int received;
         int lowestId = Integer.MAX_VALUE;
         int chars;
@@ -180,13 +221,13 @@ public class UnreadSummaryHelper {
         }
         String name = title == null ? "" : title.toString();
         String type = topicId != 0 ? "forum topic" : getDialogType(controller, dialogId);
-        int limit = Math.max(1, NekoConfig.aiSummaryMaxMessages);
+        int limit = SummaryPrompt.VOLUME_MESSAGES[NekoConfig.aiSummaryVolume];
         Source source;
         if (minId > 0) {
             source = new Source(target, dialogId, topicId, name, type, minId, limit, unreadCount, false);
         } else if (unreadCount > 0) {
             // the read position is not known, but the unread messages are the newest ones
-            source = new Source(target, dialogId, topicId, name, type, 0, Math.min(limit, unreadCount), unreadCount, true);
+            source = new Source(target, dialogId, topicId, name, type, 0, limit, unreadCount, true);
         } else {
             source = new Source(target, dialogId, topicId, name, type, 0, Math.min(limit, RECENT_FALLBACK_MESSAGES), 0, false);
             source.recentFallback = true;
@@ -233,7 +274,6 @@ public class UnreadSummaryHelper {
         if (topics.isEmpty()) {
             return false;
         }
-        int perTopic = getDigestLimit();
         String name = title == null ? "" : title.toString();
         var sources = new ArrayList<Source>();
         boolean skipped = false;
@@ -244,9 +284,9 @@ public class UnreadSummaryHelper {
             }
             if (topic.readMaxId > 0) {
                 // everything after the read position; the counter is from an earlier moment and is not a limit
-                sources.add(new Source(target, dialogId, topic.topicId, name + " / " + topic.title, "forum topic", topic.readMaxId, perTopic, topic.unreadCount, false));
+                sources.add(new Source(target, dialogId, topic.topicId, name + " / " + topic.title, "forum topic", topic.readMaxId, DIGEST_MESSAGES_PER_CHAT, topic.unreadCount, false));
             } else {
-                sources.add(new Source(target, dialogId, topic.topicId, name + " / " + topic.title, "forum topic", 0, Math.min(perTopic, topic.unreadCount), topic.unreadCount, true));
+                sources.add(new Source(target, dialogId, topic.topicId, name + " / " + topic.title, "forum topic", 0, DIGEST_MESSAGES_PER_CHAT, topic.unreadCount, true));
             }
         }
         new Job(fragment, sources, title, KIND_TOPICS, skipped).start();
@@ -307,16 +347,11 @@ public class UnreadSummaryHelper {
                 .create());
     }
 
-    private static int getDigestLimit() {
-        return Math.max(1, Math.min(DIGEST_MESSAGES_PER_CHAT, NekoConfig.aiSummaryMaxMessages));
-    }
-
     /** Picks the chats and forum topics with unread messages out of a list of dialogs. */
     private static class Collector {
         final MessagesController controller;
         final ArrayList<Source> sources = new ArrayList<>();
         final HashSet<Long> seen = new HashSet<>();
-        final int perChat = getDigestLimit();
         // chats left out because they are muted
         int muted;
         // chats left out because there are too many
@@ -341,13 +376,13 @@ public class UnreadSummaryHelper {
                 // the unread counter and the read position of a forum dialog do not follow its topics
                 for (var topic : topics) {
                     if (accept(dialog.id, topic.topicId)) {
-                        sources.add(new Source(target, dialog.id, topic.topicId, title + " / " + topic.title, "forum topic", topic.readMaxId, Math.min(perChat, topic.unreadCount), topic.unreadCount, true));
+                        sources.add(new Source(target, dialog.id, topic.topicId, title + " / " + topic.title, "forum topic", topic.readMaxId, DIGEST_MESSAGES_PER_CHAT, topic.unreadCount, true));
                     }
                 }
                 return;
             }
             if (dialog.unread_count > 0 && accept(dialog.id, 0)) {
-                sources.add(new Source(target, dialog.id, 0, title, getDialogType(controller, dialog.id), getReadInboxMaxId(controller, dialog), Math.min(perChat, dialog.unread_count), dialog.unread_count, true));
+                sources.add(new Source(target, dialog.id, 0, title, getDialogType(controller, dialog.id), getReadInboxMaxId(controller, dialog), DIGEST_MESSAGES_PER_CHAT, dialog.unread_count, true));
             }
         }
 
@@ -414,15 +449,28 @@ public class UnreadSummaryHelper {
     private static class Part {
         final AiClient.Target target;
         final String system;
+        final String user;
         final SummaryPrompt.Result prompt;
         String answer;
         boolean cut;
 
-        Part(AiClient.Target target, String system, SummaryPrompt.Result prompt) {
+        Part(AiClient.Target target, String system, String told, SummaryPrompt.Result prompt) {
             this.target = target;
             this.system = system;
+            this.user = told + prompt.text;
             this.prompt = prompt;
         }
+    }
+
+    /** The summary of the newest messages, or of the next older ones after a tap on the button. */
+    private static class Portion {
+        // the chats by the model that gets them
+        final LinkedHashMap<String, ArrayList<Source>> groups = new LinkedHashMap<>();
+        final ArrayList<Part> parts = new ArrayList<>();
+        // the time of the oldest and of the newest message
+        int from;
+        int to;
+        int count;
     }
 
     private static class Job {
@@ -442,13 +490,20 @@ public class UnreadSummaryHelper {
         private int failedSources;
         private String lastError;
 
-        // the last prompts: a failed AI request is repeated without loading the messages again
-        private final ArrayList<Part> parts = new ArrayList<>();
+        private final ArrayList<Portion> shown = new ArrayList<>();
+        // a failed AI request is repeated without loading the messages again
+        private Portion portion;
+        private boolean recent;
         private String selfName = "";
         private String partError;
+        // how often a model has refused the text as too long, for this portion
+        private final HashMap<String, Integer> shortened = new HashMap<>();
+        // its limit can be saved in the settings
+        private AiClient.Target limited;
         // models that take no more questions for now
         private final HashSet<String> refused = new HashSet<>();
-        private String note;
+        private String subtitle = "";
+        private String note = "";
 
         Job(BaseFragment fragment, ArrayList<Source> sources, CharSequence title, int kind, boolean skippedChats) {
             this.fragment = fragment;
@@ -480,19 +535,36 @@ public class UnreadSummaryHelper {
             run();
         }
 
+        /** From the beginning. */
         private void run() {
+            shown.clear();
+            failedSources = 0;
+            recent = false;
+            for (var source : sources) {
+                source.offsetId = 0;
+                source.counted = 0;
+                source.done = false;
+            }
+            loadPortion();
+        }
+
+        private void loadPortion() {
             cancel();
             sourceIndex = 0;
-            failedSources = 0;
             lastError = null;
             for (var source : sources) {
-                source.entries.clear();
-                source.loaded = 0;
-                source.chars = 0;
-                source.cut = false;
+                source.startPortion();
             }
-            sheet.showLoading(LocaleController.getString(R.string.AiSummaryLoadingMessages));
+            showProgress(LocaleController.getString(R.string.AiSummaryLoadingMessages));
             fetchNextSource();
+        }
+
+        private void showProgress(String status) {
+            if (shown.isEmpty()) {
+                sheet.showLoading(status);
+            } else {
+                sheet.showMoreLoading(status);
+            }
         }
 
         private void cancel() {
@@ -509,11 +581,14 @@ public class UnreadSummaryHelper {
         }
 
         private void fetchNextSource() {
+            while (sourceIndex < sources.size() && sources.get(sourceIndex).done) {
+                sourceIndex++;
+            }
             if (sourceIndex >= sources.size()) {
                 summarize();
                 return;
             }
-            fetchPage(sources.get(sourceIndex), 0);
+            fetchPage(sources.get(sourceIndex), sources.get(sourceIndex).offsetId);
         }
 
         private void finishSource() {
@@ -548,11 +623,12 @@ public class UnreadSummaryHelper {
             }
             int currentGeneration = generation;
             int minId = source.minId;
+            boolean countOwn = source.recentFallback;
             requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> {
                 var page = new Page();
                 if (response instanceof TLRPC.messages_Messages res) {
                     try {
-                        parsePage(source.dialogId, minId, res, page);
+                        parsePage(source.dialogId, minId, countOwn, res, page);
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
@@ -564,10 +640,12 @@ public class UnreadSummaryHelper {
                     requestToken = 0;
                     if (error != null) {
                         if (kind == KIND_CHAT) {
-                            fail(error.text, this::run);
+                            fail(error.text, this::loadPortion);
                         } else {
                             // one inaccessible chat must not break the whole digest
                             failedSources++;
+                            source.startPortion();
+                            source.done = true;
                             lastError = error.text;
                             finishSource();
                         }
@@ -579,30 +657,41 @@ public class UnreadSummaryHelper {
                     source.entries.addAll(page.entries);
                     source.loaded += page.received;
                     source.chars += page.chars;
+                    source.ids.addAll(page.ids);
+                    source.lowestId = Math.min(source.lowestId, page.lowestId);
                     // the server has older unread messages; a page can be shorter than requested before the end
                     boolean hasMore = page.received > 0 && page.lowestId != Integer.MAX_VALUE && page.lowestId > source.minId + 1
                             && (page.received >= limit || source.loaded < source.total);
-                    if (hasMore && source.loaded < source.limit && source.chars < SummaryPrompt.MAX_PROMPT_CHARS) {
+                    if (hasMore && source.loaded < source.limit && source.chars < getMaxChars(source.target)) {
+                        if (kind == KIND_CHAT) {
+                            showProgress(LocaleController.getString(R.string.AiSummaryLoadingMessages) + " " + source.loaded);
+                        }
                         fetchPage(source, page.lowestId);
-                    } else if (kind == KIND_CHAT && source.entries.isEmpty() && !source.recentFallback) {
+                    } else if (kind == KIND_CHAT && source.entries.isEmpty() && !source.recentFallback && shown.isEmpty()) {
                         // nothing unread: summarize the latest messages instead
                         source.recentFallback = true;
                         source.minId = 0;
-                        source.limit = Math.max(1, Math.min(RECENT_FALLBACK_MESSAGES, NekoConfig.aiSummaryMaxMessages));
-                        source.loaded = 0;
-                        source.chars = 0;
+                        source.startPortion();
+                        source.limit = RECENT_FALLBACK_MESSAGES;
                         fetchPage(source, 0);
                     } else {
-                        // a limit that is the number of unread messages is expected to be reached
-                        source.cut = hasMore && (!source.limitIsCount || source.loaded < source.limit);
+                        source.hasMore = hasMore && !source.recentFallback;
                         finishSource();
                     }
                 });
             });
         }
 
+        /** More than this is not loaded: it would not get into the prompt. */
+        private int getMaxChars(AiClient.Target target) {
+            int volume = SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume];
+            int tokens = target.getMaxPromptTokens();
+            // a token is about three letters of English and less of the other languages
+            return tokens == 0 ? volume : (int) Math.min(volume, 3L * tokens * target.maxParts);
+        }
+
         /** Runs on the network thread. */
-        private void parsePage(long dialogId, int minId, TLRPC.messages_Messages res, Page page) {
+        private void parsePage(long dialogId, int minId, boolean countOwn, TLRPC.messages_Messages res, Page page) {
             var users = new HashMap<Long, TLRPC.User>();
             for (var user : res.users) {
                 users.put(user.id, user);
@@ -613,7 +702,6 @@ public class UnreadSummaryHelper {
             }
             var controller = MessagesController.getInstance(account);
             page.received = res.messages.size();
-            long lastAlbumId = 0;
             for (var message : res.messages) {
                 if (message == null || message instanceof TLRPC.TL_messageEmpty) {
                     continue;
@@ -621,6 +709,9 @@ public class UnreadSummaryHelper {
                 page.lowestId = Math.min(page.lowestId, message.id);
                 if (message.id <= minId) {
                     continue;
+                }
+                if (!message.out || countOwn) {
+                    page.ids.add(message.id);
                 }
                 var messageObject = new MessageObject(account, message, users, chats, false, false);
                 if (messageObject.shouldBlockMessage()) {
@@ -643,13 +734,6 @@ public class UnreadSummaryHelper {
                     // the usual text field of such a post is empty
                     body = RichMessageText.of(message.rich_message);
                 } else if (hasMedia) {
-                    if (text.isEmpty() && message.grouped_id != 0) {
-                        // one line for an album
-                        if (message.grouped_id == lastAlbumId) {
-                            continue;
-                        }
-                        lastAlbumId = message.grouped_id;
-                    }
                     String media = TextUtils.isEmpty(described) || TextUtils.equals(described, text) ? "media" : described.toString();
                     body = "[" + media + "]" + (text.isEmpty() ? "" : " " + text);
                 } else {
@@ -676,9 +760,28 @@ public class UnreadSummaryHelper {
                 entry.toUser = message.mentioned;
                 entry.body = body;
                 entry.service = service;
+                entry.albumId = message.grouped_id;
+                entry.captioned = !text.isEmpty();
+                entry.views = message.views;
+                entry.forwards = message.forwards;
+                entry.reactions = countReactions(message);
+                entry.replies = message.replies == null ? 0 : message.replies.replies;
                 page.entries.add(entry);
                 page.chars += Math.min(body.length(), SummaryPrompt.MAX_MESSAGE_CHARS) + entry.sender.length() + 12;
             }
+        }
+
+        private int countReactions(TLRPC.Message message) {
+            int count = 0;
+            if (message.reactions != null) {
+                for (var reaction : message.reactions.results) {
+                    // for a paid one it is the number of stars
+                    if (!(reaction.reaction instanceof TLRPC.TL_reactionPaid)) {
+                        count += reaction.count;
+                    }
+                }
+            }
+            return count;
         }
 
         private int getReplyToId(TLRPC.Message message) {
@@ -725,11 +828,8 @@ public class UnreadSummaryHelper {
         }
 
         private void summarize() {
-            // by the model that gets them
-            var groups = new LinkedHashMap<String, ArrayList<SummaryPrompt.Chat>>();
-            var targets = new HashMap<String, AiClient.Target>();
-            boolean truncated = skippedChats;
-            boolean recent = false;
+            portion = new Portion();
+            shortened.clear();
             var self = UserConfig.getInstance(account).getCurrentUser();
             selfName = self == null ? "" : UserObject.getUserName(self);
             for (var source : sources) {
@@ -737,68 +837,189 @@ public class UnreadSummaryHelper {
                     continue;
                 }
                 recent |= source.recentFallback;
-                // more unread messages than the limits allow
-                truncated |= !source.recentFallback && (source.cut || source.total > source.limit);
-                targets.put(source.target.key, source.target);
-                groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(new SummaryPrompt.Chat(source.title, source.type, source.entries, selfName));
+                var merged = SummaryPrompt.mergeAlbums(source.entries);
+                source.entries.clear();
+                source.entries.addAll(merged);
+                portion.groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(source);
             }
-            if (groups.isEmpty()) {
-                if (failedSources > 0) {
-                    fail(lastError, this::run);
-                } else {
+            if (portion.groups.isEmpty()) {
+                if (failedSources > 0 && lastError != null) {
+                    fail(lastError, shown.isEmpty() ? this::run : this::loadPortion);
+                } else if (shown.isEmpty()) {
                     sheet.showMessage(LocaleController.getString(R.string.AiSummaryNoUnread));
+                } else {
+                    // messages without anything to summarize, or the rest has been deleted
+                    updateInfo();
+                    finishPortion();
+                    if (getMoreText() == null) {
+                        addNote(LocaleController.getString(R.string.AiSummaryNoOlder));
+                    }
+                    present(null, null, -1);
                 }
                 return;
             }
-            var locale = LocaleController.getInstance().getCurrentLocale();
-            String language = locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
+            for (var group : portion.groups.values()) {
+                portion.parts.addAll(buildParts(group));
+            }
+            updateInfo();
+            requestSummary();
+        }
 
-            parts.clear();
-            int chats = 0;
-            int messages = 0;
-            var models = new StringBuilder();
-            for (var group : groups.entrySet()) {
-                var target = targets.get(group.getKey());
-                boolean personal = false;
-                for (var chat : group.getValue()) {
-                    personal |= !"channel".equals(chat.type);
-                }
-                String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, personal, NekoConfig.aiSummaryInstructions);
-                int maxTokens = target.getMaxPromptTokens();
-                List<SummaryPrompt.Result> prompts = maxTokens == 0
-                        ? List.of(SummaryPrompt.build(group.getValue(), TimeZone.getDefault()))
-                        : SummaryPrompt.buildAll(group.getValue(), TimeZone.getDefault(), maxTokens - SummaryPrompt.estimateTokens(system) - PROMPT_TEMPLATE_TOKENS, DEVICE_CHATS_PER_PROMPT, kind == KIND_CHAT ? target.maxParts : 1);
-                int groupChats = 0;
-                for (var prompt : prompts) {
-                    parts.add(new Part(target, system, prompt));
-                    truncated |= prompt.truncated;
-                    groupChats += prompt.chats;
-                    messages += prompt.messages;
-                }
-                chats += groupChats;
-                if (groups.size() > 1) {
-                    models.append(models.length() == 0 ? "" : "\n").append(LocaleController.formatString(target.isDevice ? R.string.AiSummaryByDeviceChats : R.string.AiSummaryByChats, target.getTitle(), groupChats));
-                } else if (target.isDevice) {
-                    models.append(LocaleController.formatString(R.string.AiSummaryByDevice, target.getDestination()));
+        /** The questions to one model about the chats that it gets. */
+        private ArrayList<Part> buildParts(ArrayList<Source> group) {
+            var target = group.get(0).target;
+            var chats = new ArrayList<SummaryPrompt.Chat>();
+            boolean personal = false;
+            for (var source : group) {
+                personal |= !"channel".equals(source.type);
+                chats.add(new SummaryPrompt.Chat(source.title, source.type, source.entries, selfName));
+                for (var entry : source.entries) {
+                    entry.label = 0;
                 }
             }
+            var locale = LocaleController.getInstance().getCurrentLocale();
+            String language = locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
+            int maxTokens = target.getMaxPromptTokens();
+            String told = getTold(target, maxTokens);
+            String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, personal, false, !told.isEmpty(), NekoConfig.aiSummaryInstructions);
+            String systemMarked = kind != KIND_CHAT ? system : SummaryPrompt.system(language, selfName, false, personal, true, !told.isEmpty(), NekoConfig.aiSummaryInstructions);
+            int room = maxTokens == 0 ? 0 : Math.max(MIN_PROMPT_TOKENS, maxTokens - SummaryPrompt.estimateTokens(systemMarked) - SummaryPrompt.estimateTokens(told) - PROMPT_TEMPLATE_TOKENS);
+            var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume], room,
+                    target.isDevice ? DEVICE_CHATS_PER_PROMPT : DIGEST_MAX_CHATS, kind == KIND_CHAT ? target.maxParts : 1, target.isDevice);
+            var prompts = SummaryPrompt.buildAll(chats, TimeZone.getDefault(), limits);
+            if (kind == KIND_CHAT) {
+                var included = new ArrayList<SummaryPrompt.Entry>();
+                for (var prompt : prompts) {
+                    included.addAll(prompt.included);
+                }
+                if (PopularPosts.mark(included, group.get(0).type) > 0) {
+                    prompts = SummaryPrompt.buildAll(chats, TimeZone.getDefault(), limits);
+                }
+            }
+            var parts = new ArrayList<Part>();
+            for (var prompt : prompts) {
+                if (prompt.chats > 0) {
+                    parts.add(new Part(target, getLabels(prompt).isEmpty() ? system : systemMarked, told, prompt));
+                }
+            }
+            return parts;
+        }
 
-            sheet.setSubtitle(switch (kind) {
-                case KIND_DIGEST -> LocaleController.formatString(R.string.AiSummaryDigestInfo, title, chats, messages);
-                case KIND_TOPICS -> LocaleController.formatString(R.string.AiSummaryTopicsInfo, title, chats, messages);
-                default -> LocaleController.formatString(recent ? R.string.AiSummaryRecentInfo : R.string.AiSummaryChatInfo, title, messages);
-            });
-            note = models.toString();
-            if (truncated) {
-                addNote(LocaleController.getString(R.string.AiSummaryTruncated));
+        /** What this model has written about the newer messages. The answer of another one can be about chats that it must not get. */
+        private String getTold(AiClient.Target target, int maxTokens) {
+            var told = new StringBuilder();
+            for (int i = shown.size() - 1; i >= 0; i--) {
+                for (var part : shown.get(i).parts) {
+                    if (part.answer != null && part.target.key.equals(target.key)) {
+                        told.append(PopularPosts.plain(part.answer)).append('\n');
+                    }
+                }
+            }
+            String text = target.isDevice ? SummaryPrompt.basicPlane(told.toString()) : told.toString();
+            return SummaryPrompt.told(text, maxTokens / 8);
+        }
+
+        private static HashMap<Integer, SummaryPrompt.Entry> getLabels(SummaryPrompt.Result prompt) {
+            var labels = new HashMap<Integer, SummaryPrompt.Entry>();
+            for (var entry : prompt.included) {
+                if (entry.label > 0) {
+                    labels.put(entry.label, entry);
+                }
+            }
+            return labels;
+        }
+
+        /** What got into the prompts of this portion, and the texts that tell it. */
+        private void updateInfo() {
+            var included = new HashSet<SummaryPrompt.Entry>();
+            for (var part : portion.parts) {
+                included.addAll(part.prompt.included);
+            }
+            portion.from = Integer.MAX_VALUE;
+            portion.to = 0;
+            for (var entry : included) {
+                portion.from = Math.min(portion.from, entry.date);
+                portion.to = Math.max(portion.to, entry.date);
+            }
+            portion.count = 0;
+            int counted = 0;
+            int total = 0;
+            int chats = 0;
+            boolean older = false;
+            for (var source : sources) {
+                if (!source.done) {
+                    int lowest = Integer.MAX_VALUE;
+                    boolean left = false;
+                    for (var entry : source.entries) {
+                        if (included.contains(entry)) {
+                            lowest = Math.min(lowest, entry.getFirstId());
+                        } else {
+                            left = true;
+                        }
+                    }
+                    left &= lowest != Integer.MAX_VALUE;
+                    source.boundary = left ? lowest : source.lowestId;
+                    source.count = 0;
+                    for (int id : source.ids) {
+                        if (id >= source.boundary) {
+                            source.count++;
+                        }
+                    }
+                    source.older = !source.recentFallback && (left || source.hasMore && !(source.limitIsCount && source.counted + source.count >= source.total));
+                    portion.count += source.count;
+                }
+                int now = source.counted + (source.done ? 0 : source.count);
+                counted += now;
+                // the counter can be from a moment before the last messages came
+                total += Math.max(source.total, now);
+                chats += now > 0 ? 1 : 0;
+                older |= !source.done && source.older;
+            }
+            subtitle = switch (kind) {
+                case KIND_DIGEST -> LocaleController.formatString(R.string.AiSummaryDigestInfo, title, chats, counted);
+                case KIND_TOPICS -> LocaleController.formatString(R.string.AiSummaryTopicsInfo, title, chats, counted);
+                default -> recent ? LocaleController.formatString(R.string.AiSummaryRecentInfo, title, counted)
+                        : older && total > counted ? LocaleController.formatString(R.string.AiSummaryChatInfoOf, title, counted, total)
+                        // everything is processed: the counter of the chat, some of the messages may be deleted
+                        : LocaleController.formatString(R.string.AiSummaryChatInfo, title, older ? counted : total);
+            };
+            if (shown.isEmpty()) {
+                // later it changes together with the text
+                sheet.setSubtitle(subtitle);
+            }
+
+            note = "";
+            for (var group : portion.groups.values()) {
+                var target = group.get(0).target;
+                if (portion.groups.size() > 1) {
+                    addNote(LocaleController.formatString(target.isDevice ? R.string.AiSummaryByDeviceChats : R.string.AiSummaryByChats, target.getTitle(), group.size()));
+                } else if (target.isDevice) {
+                    addNote(LocaleController.formatString(R.string.AiSummaryByDevice, target.getDestination()));
+                }
+            }
+            if (older && portion.to > 0) {
+                addNote(kind == KIND_CHAT ? LocaleController.formatString(R.string.AiSummarySince, formatTime(portion.from)) : LocaleController.getString(R.string.AiSummaryTruncated));
+            }
+            if (skippedChats) {
+                addNote(LocaleController.formatString(R.string.AiSummarySkippedChats, sources.size()));
             }
             if (failedSources > 0) {
                 addNote(LocaleController.getString(R.string.AiSummaryPartial));
             }
-            for (var source : sources) {
-                source.entries.clear();
+        }
+
+        private static String formatTime(int date) {
+            return LocaleController.formatSmallDateChat(date) + ", " + LocaleController.getInstance().getFormatterDay().format(date * 1000L);
+        }
+
+        private static String formatPeriod(Portion portion) {
+            String from = LocaleController.formatSmallDateChat(portion.from);
+            String to = LocaleController.formatSmallDateChat(portion.to);
+            if (!from.equals(to)) {
+                return from + " – " + to;
             }
-            requestSummary();
+            var time = LocaleController.getInstance().getFormatterDay();
+            return from + ", " + time.format(portion.from * 1000L) + "–" + time.format(portion.to * 1000L);
         }
 
         private void addNote(String text) {
@@ -813,6 +1034,7 @@ public class UnreadSummaryHelper {
         }
 
         private void requestPart(int index) {
+            var parts = portion.parts;
             // answers from the last minutes
             while (index < parts.size() && (parts.get(index).answer != null || fromCache(parts.get(index)) || refused.contains(parts.get(index).target.key))) {
                 index++;
@@ -822,23 +1044,32 @@ public class UnreadSummaryHelper {
                 return;
             }
             var part = parts.get(index);
-            String status = LocaleController.formatString(R.string.AiSummarySummarizing, part.prompt.messages);
+            String status = LocaleController.formatString(R.string.AiSummarySummarizing, portion.count);
             if (parts.size() > 1) {
                 status += "\n" + LocaleController.formatString(R.string.AiSummaryPart, index + 1, parts.size());
             }
             if (part.target.isDevice) {
                 status += "\n" + LocaleController.formatString(R.string.AiSummaryDeviceWait, part.target.getDestination());
             }
-            sheet.showLoading(status);
+            showProgress(status);
             int currentGeneration = generation;
-            int next = index + 1;
-            aiTask = AiClient.complete(part.target, part.system, part.prompt.text, (answer, error) -> {
+            int current = index;
+            aiTask = AiClient.complete(part.target, part.system, part.user, (answer, error) -> {
                 if (currentGeneration != generation) {
                     return;
                 }
                 aiTask = null;
                 if (error instanceof AiCoreClient.RefusedException) {
                     refused.add(part.target.key);
+                }
+                if (error instanceof AiProtocol.TooLongException tooLong && !part.target.isDevice
+                        && shortened.merge(part.target.key, 1, Integer::sum) <= MAX_SHORTENED) {
+                    part.target.learn(tooLong, SummaryPrompt.estimateTokens(part.system) + SummaryPrompt.estimateTokens(part.user));
+                    limited = part.target;
+                    rebuild(part.target.key);
+                    // from the beginning: the finished ones keep their answers
+                    requestPart(0);
+                    return;
                 }
                 if (error != null || answer == null) {
                     // the other models can still answer
@@ -852,12 +1083,27 @@ public class UnreadSummaryHelper {
                         cache.put(getCacheKey(part), new CachedAnswer(part.answer, SystemClock.elapsedRealtime()));
                     }
                 }
-                requestPart(next);
+                requestPart(current + 1);
             });
         }
 
+        /** The questions to a model again, with the limit that it has told. */
+        private void rebuild(String key) {
+            int position = 0;
+            while (!portion.parts.get(position).target.key.equals(key)) {
+                position++;
+            }
+            for (int i = portion.parts.size() - 1; i >= position; i--) {
+                if (portion.parts.get(i).target.key.equals(key)) {
+                    portion.parts.remove(i);
+                }
+            }
+            portion.parts.addAll(position, buildParts(portion.groups.get(key)));
+            updateInfo();
+        }
+
         private String getCacheKey(Part part) {
-            return account + "|" + part.target.key + "|" + Utilities.SHA256(part.system + "\n" + part.prompt.text);
+            return account + "|" + part.target.key + "|" + Utilities.SHA256(part.system + "\n" + part.user);
         }
 
         private boolean fromCache(Part part) {
@@ -870,34 +1116,214 @@ public class UnreadSummaryHelper {
         }
 
         private void showSummary() {
-            var text = new StringBuilder();
+            boolean answered = false;
             boolean cut = false;
-            for (var part : parts) {
-                if (part.answer != null) {
-                    text.append(text.length() == 0 ? "" : "\n\n").append(part.answer);
-                    cut |= part.cut;
-                }
+            for (var part : portion.parts) {
+                answered |= part.answer != null;
+                cut |= part.cut;
             }
-            if (text.length() == 0) {
+            if (!answered) {
                 fail(partError, this::requestSummary);
                 return;
             }
-            String base = note;
             if (cut) {
                 addNote(LocaleController.getString(R.string.AiSummaryCut));
             }
             if (partError != null) {
                 addNote(LocaleController.formatString(kind == KIND_CHAT ? R.string.AiSummaryPartFailedChat : R.string.AiSummaryPartFailed, partError));
             }
-            sheet.showResult(text.toString(), note.isEmpty() ? null : note);
-            note = base;
+            finishPortion();
+            shown.add(portion);
+            present(null, null, shown.size() - 1);
+        }
+
+        /** The next portion starts below this one. */
+        private void finishPortion() {
+            sheet.setSubtitle(subtitle);
+            for (var source : sources) {
+                if (source.done) {
+                    continue;
+                }
+                source.counted += source.count;
+                source.done = !source.older;
+                source.offsetId = source.boundary;
+                source.entries.clear();
+                source.ids.clear();
+            }
+        }
+
+        /** The text of the button for the older messages, null if there are none. */
+        private String getMoreText() {
+            int left = 0;
+            boolean any = false;
+            boolean known = true;
+            for (var source : sources) {
+                if (!source.done) {
+                    any = true;
+                    known &= source.total > source.counted;
+                    left += source.total - source.counted;
+                }
+            }
+            if (!any) {
+                return null;
+            }
+            if (!known) {
+                return LocaleController.getString(R.string.AiSummaryMore);
+            }
+            // the next portion holds about as many as the last one
+            int next = shown.get(shown.size() - 1).count;
+            next = next >= 100 ? next / 10 * 10 : next;
+            if (kind == KIND_CHAT && next > 0 && left > next * 1.2f) {
+                return LocaleController.formatString(R.string.AiSummaryMoreOf, next, left);
+            }
+            return LocaleController.formatString(R.string.AiSummaryMoreAll, left);
+        }
+
+        /**
+         * Everything summarized so far.
+         *
+         * @param error    why the next portion has failed, or null
+         * @param retry    what the button does after an error
+         * @param scrollTo the portion to show, -1 to stay
+         */
+        private void present(String error, Runnable retry, int scrollTo) {
+            var text = new SpannableStringBuilder();
+            int offset = 0;
+            for (int i = 0; i < shown.size(); i++) {
+                if (i > 0) {
+                    text.append("\n\n");
+                }
+                if (i == scrollTo) {
+                    offset = text.length();
+                }
+                if (shown.size() > 1) {
+                    appendHeading(text, formatPeriod(shown.get(i)), true);
+                    text.append("\n");
+                }
+                appendPortion(text, shown.get(i));
+            }
+            var notes = new SpannableStringBuilder(error == null ? note : LocaleController.formatString(R.string.AiSummaryMoreFailed, error));
+            if (error == null && limited != null && limited.getCanSaveLimit()) {
+                appendLimitHint(notes, limited);
+            }
+            String more = error != null ? LocaleController.getString(R.string.Retry) : getMoreText();
+            sheet.showResult(text, notes, more, error != null ? retry : this::loadPortion, scrollTo > 0 ? offset : scrollTo);
+        }
+
+        private void appendPortion(SpannableStringBuilder text, Portion portion) {
+            String main = LocaleController.getString(R.string.AiSummaryMain);
+            String other = LocaleController.getString(R.string.AiSummaryOther);
+            var rest = new StringBuilder();
+            boolean hasTop = false;
+            for (var part : portion.parts) {
+                if (part.answer == null) {
+                    continue;
+                }
+                var labels = getLabels(part.prompt);
+                var answer = PopularPosts.arrange(part.answer, labels.keySet(), main, other);
+                for (var line : answer.top) {
+                    if (!hasTop) {
+                        hasTop = true;
+                        appendHeading(text, main, false);
+                    }
+                    text.append("\n");
+                    int start = text.length();
+                    text.append(line.text);
+                    if (line.label > 0) {
+                        String figures = formatFigures(labels.get(line.label));
+                        if (!figures.isEmpty()) {
+                            int figuresStart = text.append(" · ").length();
+                            text.append(figures);
+                            text.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_dialogTextLink, fragment.getResourceProvider())), figuresStart, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        }
+                    }
+                    int messageId = labels.get(line.firstLabel).id;
+                    text.setSpan(new SummaryBottomSheet.ActionSpan(false, () -> openMessage(messageId)), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                if (!answer.rest.isEmpty()) {
+                    rest.append(rest.length() == 0 ? "" : "\n\n").append(answer.rest);
+                }
+            }
+            if (rest.length() > 0) {
+                if (hasTop) {
+                    text.append("\n\n");
+                    appendHeading(text, other, false);
+                    text.append("\n");
+                }
+                text.append(rest);
+            }
+        }
+
+        private void appendHeading(SpannableStringBuilder text, String heading, boolean period) {
+            int start = text.length();
+            text.append(heading);
+            var span = period ? new TypefaceSpan(AndroidUtilities.bold(), 0, Theme.key_dialogTextGray2, fragment.getResourceProvider()) : new TypefaceSpan(AndroidUtilities.bold());
+            text.setSpan(span, start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+
+        private static String formatFigures(SummaryPrompt.Entry entry) {
+            var figures = new ArrayList<String>();
+            if (entry.reactions > 0) {
+                figures.add("❤\u00A0" + LocaleController.formatShortNumber(entry.reactions, null));
+            }
+            if (entry.forwards > 0) {
+                figures.add("↗\u00A0" + LocaleController.formatShortNumber(entry.forwards, null));
+            }
+            if (entry.replies > 0) {
+                figures.add("💬\u00A0" + LocaleController.formatShortNumber(entry.replies, null));
+            }
+            if (entry.views > 0) {
+                figures.add("👁\u00A0" + LocaleController.formatShortNumber(entry.views, null));
+            }
+            // a figure stays on one line with its sign
+            return TextUtils.join("\u00A0· ", figures);
+        }
+
+        private void openMessage(int id) {
+            if (fragment instanceof ChatActivity chat && isShown(fragment)) {
+                sheet.dismiss();
+                chat.scrollToMessageId(id, 0, true, 0, true, 0);
+            }
+        }
+
+        /** A line under the summary and not a question in front of it: the summary is there without an answer. */
+        private void appendLimitHint(SpannableStringBuilder notes, AiClient.Target target) {
+            notes.append(notes.length() == 0 ? "" : "\n").append(LocaleController.formatString(R.string.AiSummaryTooLong, target.getTitle())).append("\n");
+            appendAction(notes, R.string.AiSummaryTooLongSave, () -> {
+                target.saveLimit();
+                limited = null;
+                note = LocaleController.getString(R.string.AiSummaryTooLongSaved);
+                present(null, null, -1);
+            });
+            notes.append(" · ");
+            appendAction(notes, R.string.AiSummaryTooLongLater, () -> {
+                limited = null;
+                present(null, null, -1);
+            });
+            notes.append(" · ");
+            appendAction(notes, R.string.AiSummaryTooLongNever, () -> {
+                NekoConfig.hideAiLimitHint(target.key);
+                limited = null;
+                present(null, null, -1);
+            });
+        }
+
+        private static void appendAction(SpannableStringBuilder text, int name, Runnable action) {
+            int start = text.length();
+            text.append(LocaleController.getString(name));
+            text.setSpan(new SummaryBottomSheet.ActionSpan(true, action), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
 
         private void fail(String message, Runnable retry) {
             if (TextUtils.isEmpty(message)) {
                 message = LocaleController.getString(R.string.ErrorOccurred);
             }
-            sheet.showError(message, retry);
+            if (shown.isEmpty()) {
+                sheet.showError(message, retry);
+            } else {
+                // the summary of the newer messages stays
+                present(message, retry, -1);
+            }
         }
     }
 }

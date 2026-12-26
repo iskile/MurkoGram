@@ -8,6 +8,7 @@ import org.telegram.messenger.LocaleController
 import org.telegram.messenger.R
 import tw.nekomimi.nekogram.NekoConfig
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -51,6 +52,10 @@ object AiClient {
         }
     }
 
+    // by Target.key, until the app is closed: how long a question may be, in estimated tokens, and the context the model has
+    private val learnedPrompts = ConcurrentHashMap<String, Int>()
+    private val learnedContexts = ConcurrentHashMap<String, Int>()
+
     /** A provider and its model, as the settings choose them for a type of chats. */
     class Target internal constructor(@JvmField val provider: Int, @JvmField val model: String) {
 
@@ -59,6 +64,8 @@ object AiClient {
         val isDevice = provider == NekoConfig.AI_PROVIDER_DEVICE || provider == NekoConfig.AI_PROVIDER_AICORE
 
         private val isAiCore = provider == NekoConfig.AI_PROVIDER_AICORE
+
+        private val isOpenAi = provider == NekoConfig.AI_PROVIDER_OPENAI
 
         private val config: AiProtocol.Config? = when (provider) {
             NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE -> null
@@ -91,13 +98,35 @@ object AiClient {
                         (config.provider == AiProtocol.Provider.OPENAI && config.baseUrl.trim().trimEnd('/') != NekoConfig.AI_OPENAI_DEFAULT_BASE_URL)
             }
 
-        /** Longest question in tokens, 0 if only [SummaryPrompt.MAX_PROMPT_CHARS] limits it. */
+        /** Longest question in tokens, 0 if only the volume from the settings limits it. */
         val maxPromptTokens: Int
             get() = when {
                 isAiCore -> AiCoreClient.maxPromptTokens
                 isDevice -> AiDeviceClient.contextTokens - AiDeviceClient.MAX_OUTPUT_TOKENS
-                else -> 0
+                else -> {
+                    val context = if (isOpenAi) NekoConfig.aiOpenAiContext else 0
+                    listOf(if (context > 0) AiProtocol.promptTokens(context) else 0, learnedPrompts[key] ?: 0).filter { it > 0 }.minOrNull() ?: 0
+                }
             }
+
+        /** The model has refused a question of [estimate] tokens as too long: the next ones are shorter. */
+        fun learn(error: AiProtocol.TooLongException, estimate: Int) {
+            val prompt = AiProtocol.shorten(estimate, error.limit, error.actual)
+            learnedPrompts[key] = prompt
+            learnedContexts[key] = if (error.limit > 0) error.limit else prompt * 4 / 3
+        }
+
+        /** The settings can keep [learn] for the next start: as the context of the server or as a smaller volume. */
+        val canSaveLimit: Boolean
+            get() = !isDevice && learnedContexts.containsKey(key) && !NekoConfig.isAiLimitHintHidden(key) && (isOpenAi || NekoConfig.aiSummaryVolume > 0)
+
+        fun saveLimit() {
+            if (isOpenAi) {
+                NekoConfig.setAiOpenAiContext(learnedContexts[key] ?: return)
+            } else {
+                NekoConfig.setAiSummaryVolume(maxOf(0, NekoConfig.aiSummaryVolume - 1))
+            }
+        }
 
         /** How many questions one long chat may take: the context of AICore holds only about a hundred messages. */
         @JvmField

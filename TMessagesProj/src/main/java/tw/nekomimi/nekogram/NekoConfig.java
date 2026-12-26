@@ -183,7 +183,10 @@ public class NekoConfig {
     // empty: the model of the provider
     public static final String[] aiChatsModel = {"", "", ""};
     public static String aiSummaryInstructions = "";
-    public static int aiSummaryMaxMessages = 300;
+    /** An index of SummaryPrompt.VOLUME_CHARS. */
+    public static int aiSummaryVolume = 1;
+    /** Tokens, 0 if the server tells itself that a question is too long. */
+    public static int aiOpenAiContext = 0;
     public static boolean aiSummaryButton = true;
     public static boolean aiSummarySkipMuted = true;
     public static String externalTranslationProvider;
@@ -308,7 +311,9 @@ public class NekoConfig {
                 aiChatsModel[i] = preferences.getString("aiModel" + AI_CHATS_KEYS[i], "");
             }
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
-            aiSummaryMaxMessages = preferences.getInt("aiSummaryMaxMessages", 300);
+            // before the volume there was a number of messages, 100 was the smallest one
+            aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
+            aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             externalTranslationProvider = preferences.getString("externalTranslationProvider", null);
@@ -1354,9 +1359,23 @@ public class NekoConfig {
         preferences.edit().putString("aiSummaryInstructions", value).apply();
     }
 
-    public static void setAiSummaryMaxMessages(int value) {
-        aiSummaryMaxMessages = value;
-        preferences.edit().putInt("aiSummaryMaxMessages", value).apply();
+    public static void setAiSummaryVolume(int value) {
+        aiSummaryVolume = value;
+        preferences.edit().putInt("aiSummaryVolume", value).apply();
+    }
+
+    public static void setAiOpenAiContext(int value) {
+        aiOpenAiContext = value;
+        preferences.edit().putInt("aiOpenAiContext", value).apply();
+    }
+
+    /** By the key of AiClient.Target: "do not ask again" is about one model. */
+    public static boolean isAiLimitHintHidden(String key) {
+        return preferences.getBoolean("aiLimitHintHidden|" + key, false);
+    }
+
+    public static void hideAiLimitHint(String key) {
+        preferences.edit().putBoolean("aiLimitHintHidden|" + key, true).apply();
     }
 
     public static void toggleAiSummaryButton() {

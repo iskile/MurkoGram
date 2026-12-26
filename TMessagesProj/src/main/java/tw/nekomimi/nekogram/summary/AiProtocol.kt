@@ -28,6 +28,12 @@ object AiProtocol {
     /** [cut]: the model reached its output limit before the end of the answer. */
     class Answer(val text: String, val cut: Boolean)
 
+    /**
+     * The question is longer than the model accepts. [limit]: how many tokens it accepts, [actual]: how many there
+     * were, by its own count; 0 if the server does not tell.
+     */
+    class TooLongException(message: String, @JvmField val limit: Int, @JvmField val actual: Int) : IOException(message)
+
     private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
     private const val ANTHROPIC_VERSION = "2026-10-21"
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -35,6 +41,9 @@ object AiProtocol {
     private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
     private const val MAX_ERROR_CHARS = 400
+    private const val MAX_RESPONSE_SCAN_CHARS = 4000
+    private const val MAX_ANSWER_TOKENS = 16000
+    private const val MIN_PROMPT_TOKENS = 1000
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -197,7 +206,8 @@ object AiProtocol {
         val json = runCatching { JSONObject(body) }.getOrNull()
         if (code !in 200..299) {
             val details = extractError(json) ?: body.trim().ifEmpty { null }
-            throw IOException(if (details == null) "HTTP $code" else "HTTP $code: ${details.take(MAX_ERROR_CHARS)}")
+            val message = if (details == null) "HTTP $code" else "HTTP $code: ${details.take(MAX_ERROR_CHARS)}"
+            throw tooLong(code, json, details, message) ?: IOException(message)
         }
         if (json == null) {
             throw IOException("Unexpected response: ${body.trim().take(MAX_ERROR_CHARS)}")
@@ -235,11 +245,58 @@ object AiProtocol {
         return json.text("detail") ?: json.text("message")
     }
 
+    // the servers have no common code for it. "Request too large" is an account whose limit per minute is less than the question
+    private val tooLongTexts = listOf(
+        "context length", "context_length", "context window", "context size", "context_size", "context limit",
+        "prompt is too long", "prompt too long", "input is too long", "input token count", "input tokens exceed",
+        "maximum number of tokens allowed", "request too large", "request_too_large",
+    )
+    private val limitTexts = listOf(
+        "maximum context length (?:is|of) (\\d+)", "> (\\d+)", "limit of (\\d+) tokens", "tokens allowed \\((\\d+)\\)",
+        "context size \\((\\d+)", "context length of (?:only )?(\\d+)", "context window of (\\d+)", "limit:? (\\d+)",
+    ).map { Regex(it) }
+    private val actualTexts = listOf(
+        "too long: (\\d+)", "resulted in (\\d+)", "requested:? (?:about )?(\\d+)", "token count \\((\\d+)\\)", "request \\((\\d+) tokens",
+    ).map { Regex(it) }
+
+    private fun tooLong(code: Int, json: JSONObject?, details: String?, message: String): TooLongException? {
+        val error = json?.optJSONObject("error")
+        val text = listOfNotNull(details, error?.text("code"), error?.text("type")).joinToString("\n").lowercase()
+            .take(MAX_RESPONSE_SCAN_CHARS).replace(Regex("(?<=\\d)[,_](?=\\d{3})"), "")
+        if (code != 413 && tooLongTexts.none { it in text }) {
+            return null
+        }
+        fun find(patterns: List<Regex>) = patterns.firstNotNullOfOrNull { it.find(text) }?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val limit = error?.optInt("n_ctx")?.takeIf { it > 0 } ?: find(limitTexts)
+        val actual = error?.optInt("n_prompt_tokens")?.takeIf { it > 0 } ?: find(actualTexts)
+        return TooLongException(message, limit, actual)
+    }
+
+    /** What is left for the question in a context of this size: the model needs room for its thoughts and the answer. */
+    @JvmStatic
+    fun promptTokens(context: Int): Int {
+        return context - minOf(MAX_ANSWER_TOKENS, context / 4)
+    }
+
+    /** How long the next question may be, in the same estimated tokens as [estimate], the length of the refused one. */
+    @JvmStatic
+    fun shorten(estimate: Int, limit: Int, actual: Int): Int {
+        val next = when {
+            limit <= 0 -> estimate / 2
+            actual > 0 -> (promptTokens(limit).toDouble() * estimate / actual).toInt()
+            else -> promptTokens(limit)
+        }
+        // the model counts more tokens than the estimate
+        return maxOf(MIN_PROMPT_TOKENS, if (next > estimate * 0.9) (estimate * 0.6).toInt() else next)
+    }
+
     private fun parseOpenAi(json: JSONObject): String {
         val message = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
         if (message == null) {
             // some servers report errors with the status 200
-            throw IOException(extractError(json)?.take(MAX_ERROR_CHARS) ?: "Empty response")
+            val details = extractError(json)
+            val text = details?.take(MAX_ERROR_CHARS) ?: "Empty response"
+            throw tooLong(200, json, details, text) ?: IOException(text)
         }
         val content = message.opt("content")
         val text = when (content) {

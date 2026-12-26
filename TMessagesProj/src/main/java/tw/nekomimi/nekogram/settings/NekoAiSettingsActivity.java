@@ -34,16 +34,20 @@ import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.summary.AiModelStore;
 import tw.nekomimi.nekogram.summary.AiProtocol;
+import tw.nekomimi.nekogram.summary.SummaryPrompt;
 
 public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
-    private static final int[] MAX_MESSAGES = {100, 300, 500, 1000};
+    private static final int[] VOLUMES = {R.string.AiSummaryVolumeSmall, R.string.AiSummaryVolumeMedium, R.string.AiSummaryVolumeLarge};
+    private static final int MIN_CONTEXT = 2048;
+    private static final int MAX_CONTEXT = 10000000;
 
     private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS};
 
     private final int providerRow = rowId++;
     private final int baseUrlRow = rowId++;
+    private final int contextRow = rowId++;
     private final int gpuRow = rowId++;
     // by provider
     private final int apiKeyRows = nextRows(PROVIDERS.length);
@@ -56,7 +60,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     // by variant of the AICore model
     private final int coreRows = nextRows(AiCoreModel.values().length);
 
-    private final int maxMessagesRow = rowId++;
+    private final int volumeRow = rowId++;
     private final int instructionsRow = rowId++;
     private final int skipMutedRow = rowId++;
     private final int showButtonRow = rowId++;
@@ -247,11 +251,14 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             }
             items.add(TextSettingsCellFactory.of(apiKeyRows + provider, LocaleController.getString(R.string.AiApiKey), getApiKeyValue(provider)).slug("aiApiKey" + provider));
             items.add(TextSettingsCellFactory.of(modelRows + provider, LocaleController.getString(R.string.AiModel), NekoConfig.getAiModel(provider)).slug("aiModel" + provider));
+            if (provider == NekoConfig.AI_PROVIDER_OPENAI) {
+                items.add(TextSettingsCellFactory.of(contextRow, LocaleController.getString(R.string.AiContext), getContextValue()).slug("aiContext"));
+            }
             items.add(UItem.asShadow(LocaleController.getString(provider == NekoConfig.AI_PROVIDER_OPENAI ? R.string.AiProviderAboutOpenAi : R.string.AiProviderAbout)));
         }
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiSummary)));
-        items.add(TextSettingsCellFactory.of(maxMessagesRow, LocaleController.getString(R.string.AiSummaryMaxMessages), String.valueOf(NekoConfig.aiSummaryMaxMessages)).slug("aiSummaryMaxMessages"));
+        items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
         items.add(TextSettingsCellFactory.of(instructionsRow, LocaleController.getString(R.string.AiSummaryInstructions), getInstructionsValue()).slug("aiSummaryInstructions"));
         items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
         items.add(UItem.asCheck(showButtonRow, LocaleController.getString(R.string.AiSummaryButton)).slug("aiSummaryButton").setChecked(NekoConfig.aiSummaryButton));
@@ -470,17 +477,26 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                     save.run();
                 }
             });
-        } else if (id == maxMessagesRow) {
-            var names = new ArrayList<String>();
-            int checked = -1;
-            for (int i = 0; i < MAX_MESSAGES.length; i++) {
-                names.add(String.valueOf(MAX_MESSAGES[i]));
-                if (MAX_MESSAGES[i] == NekoConfig.aiSummaryMaxMessages) {
-                    checked = i;
+        } else if (id == contextRow) {
+            showInput(LocaleController.getString(R.string.AiContext), NekoConfig.aiOpenAiContext == 0 ? "" : String.valueOf(NekoConfig.aiOpenAiContext), LocaleController.getString(R.string.AiContextHint), InputType.TYPE_CLASS_NUMBER, false, null, value -> {
+                int context;
+                try {
+                    context = value.isEmpty() ? 0 : Integer.parseInt(value);
+                } catch (NumberFormatException e) {
+                    context = MAX_CONTEXT;
                 }
+                NekoConfig.setAiOpenAiContext(context == 0 ? 0 : Math.max(MIN_CONTEXT, Math.min(MAX_CONTEXT, context)));
+                item.textValue = getContextValue();
+                listView.adapter.notifyItemChanged(position, PARTIAL);
+            });
+        } else if (id == volumeRow) {
+            var names = new ArrayList<String>();
+            for (int i = 0; i < VOLUMES.length; i++) {
+                names.add(LocaleController.formatString(R.string.AiSummaryVolumeChars, LocaleController.getString(VOLUMES[i]), SummaryPrompt.VOLUME_CHARS[i] / 1000));
             }
-            showPopup(names, checked, item, view, i -> {
-                NekoConfig.setAiSummaryMaxMessages(MAX_MESSAGES[i]);
+            showPopup(names, NekoConfig.aiSummaryVolume, item, view, i -> {
+                NekoConfig.setAiSummaryVolume(i);
+                item.textValue = LocaleController.getString(VOLUMES[i]);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
         } else if (id == instructionsRow) {
@@ -503,6 +519,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummaryButton);
             }
         }
+    }
+
+    private static String getContextValue() {
+        return NekoConfig.aiOpenAiContext == 0 ? LocaleController.getString(R.string.AiContextAuto) : String.valueOf(NekoConfig.aiOpenAiContext);
     }
 
     private static String hostOf(String baseUrl) throws IOException {

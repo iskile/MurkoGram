@@ -202,6 +202,10 @@ android {
         localProperties.load(project.rootProject.file('local.properties').newDataInputStream())
     }
 
+    // fork: the number of the GitHub build, to tell apart builds of the same version; 0 for a local one.
+    // Not the version code: Telegram gets that one, and a smaller one would not install over the previous build.
+    defaultConfig.buildConfigField("int", "FORK_BUILD", "${project.findProperty("forkBuild") ?: 0}")
+
     buildTypes {
         debug {
             // fork: as in TMessagesProj_App. With BuildConfig.DEBUG the app shows developer-only items

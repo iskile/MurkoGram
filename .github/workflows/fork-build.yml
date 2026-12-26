@@ -195,17 +195,20 @@ jobs:
       # nativeLto=thin: the full-LTO link of the native library does not fit into the 16 GB of the runner.
       # nativeBuildType: the debug variant would compile the call and video code without optimisation.
       - name: Build with Gradle
-        run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo
+        run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo -PforkBuild="$GITHUB_RUN_NUMBER"
 
       - name: Encrypt APK
         env:
           APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
         run: |
-          apk=$(ls TMessagesProj_App/build/outputs/apk/debug/*-"$ABI".apk)
+          built=$(ls TMessagesProj_App/build/outputs/apk/debug/*-"$ABI".apk)
+          # the version changes only with the upstream code, the number of the build every time
+          apk="$RUNNER_TEMP/$(basename "$built" "-$ABI.apk")-build$GITHUB_RUN_NUMBER-$ABI.apk"
+          cp "$built" "$apk"
           archive="$RUNNER_TEMP/$(basename "$apk" .apk).7z"
           command -v 7z > /dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
           # -mhe=on encrypts the file names too; an APK is compressed already
-          7z a -t7z -mx=1 -mhe=on -p"$APK_PASSWORD" "$archive" "./$apk" > /dev/null
+          7z a -t7z -mx=1 -mhe=on -p"$APK_PASSWORD" "$archive" "$apk" > /dev/null
           7z t -p"$APK_PASSWORD" "$archive" > /dev/null
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
 

@@ -356,6 +356,7 @@
     <string name="AccessibilitySettings">Accessibility settings</string>
 
     <!-- AI summary -->
+    <string name="ForkBuild">%1$s · build %2$d</string>
     <string name="AiSettings">AI</string>
     <string name="AiProvider">Provider</string>
     <string name="AiProviderOpenAiCompatible">OpenAI-compatible</string>

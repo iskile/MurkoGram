@@ -349,6 +349,7 @@
     <string name="AccessibilitySettings">Налаштування спеціальних можливостей</string>
 
     <!-- AI summary -->
+    <string name="ForkBuild">%1$s · збірка %2$d</string>
     <string name="AiSettings">AI</string>
     <string name="AiProvider">Провайдер</string>
     <string name="AiProviderOpenAiCompatible">OpenAI-сумісний</string>

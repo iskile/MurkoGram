@@ -33,6 +33,24 @@ public class Extra {
         return HELPER_BOT;
     }
 
+    // fork: the bot of the official app, whose cloud storage in the user's account holds the settings saved there.
+    // It is asked only for them, and only when the user restores them.
+    private static final UserHelper.BotInfo OFFICIAL_BOT = new UserHelper.BotInfo() {
+        @Override
+        public long getId() {
+            return 1190800416L;
+        }
+
+        @Override
+        public String getUsername() {
+            return "nekonotificationbot";
+        }
+    };
+
+    public static UserHelper.BotInfo getOfficialBot() {
+        return OFFICIAL_BOT;
+    }
+
     public static boolean isDirectApp() {
         return "release".equals(BuildConfig.BUILD_TYPE) || "debug".equals(BuildConfig.BUILD_TYPE);
     }

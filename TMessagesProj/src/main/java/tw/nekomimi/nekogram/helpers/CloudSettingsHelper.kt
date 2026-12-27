@@ -20,12 +20,14 @@ import org.telegram.messenger.R
 import org.telegram.messenger.UserConfig
 import org.telegram.ui.ActionBar.ActionBarMenuItem
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem
+import org.telegram.ui.ActionBar.AlertDialog
 import org.telegram.ui.ActionBar.BaseFragment
 import org.telegram.ui.ActionBar.Theme
 import org.telegram.ui.ActionBar.ThemeBind
 import org.telegram.ui.Components.Bulletin
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.LayoutHelper
+import tw.nekomimi.nekogram.Extra
 import tw.nekomimi.nekogram.NekoConfig
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -52,6 +54,12 @@ class CloudSettingsHelper {
         val currentAccount = parentFragment.currentAccount
         val bulletinFactory =
             BulletinFactory.of(Bulletin.BulletinWindow.make(context), resourcesProvider)
+
+        if (Extra.getHelperBot() == null) {
+            // without a bot of its own the fork has no cloud to sync to
+            addOfficialItem(parentFragment, item)
+            return
+        }
 
         item.apply {
             val syncOption = addSubItem(
@@ -147,8 +155,104 @@ class CloudSettingsHelper {
         }
     }
 
+    private fun addOfficialItem(parentFragment: BaseFragment, item: ActionBarMenuItem) {
+        val context = parentFragment.parentActivity ?: return
+        val resourcesProvider = parentFragment.resourceProvider
+        val option = item.addSubItem(
+            0,
+            R.drawable.cloud_download,
+            LocaleController.getString(R.string.CloudConfigOfficial)
+        )
+        var loading = false
+        option.setOnClickListener {
+            if (loading) return@setOnClickListener
+            loading = true
+            option.setSubtext(LocaleController.getString(R.string.CloudConfigOfficialLoading))
+            loadOfficial(parentFragment.currentAccount) { payload, date, error ->
+                loading = false
+                option.setSubtext(null)
+                item.closeSubMenu()
+                if (parentFragment.parentActivity == null) return@loadOfficial
+                when {
+                    error != null -> showBulletin(
+                        BulletinFactory.of(parentFragment),
+                        R.string.CloudConfigRestoreFailed,
+                        error
+                    )
+
+                    payload == null -> parentFragment.showDialog(
+                        AlertDialog.Builder(context, resourcesProvider)
+                            .setTitle(LocaleController.getString(R.string.CloudConfigOfficial))
+                            .setMessage(LocaleController.getString(R.string.CloudConfigOfficialEmpty))
+                            .setPositiveButton(LocaleController.getString(R.string.OK), null)
+                            .create()
+                    )
+
+                    else -> confirmOfficial(parentFragment, payload, date)
+                }
+            }
+        }
+        item.addColoredGap()
+        val textView = TextView(context).apply {
+            setTag(R.id.fit_width_tag, 1)
+            setPadding(dp(13f), dp(8f), dp(13f), dp(8f))
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+            ThemeBind.textColor(this, Theme.key_dialogTextBlack, resourcesProvider)
+            text = LocaleController.getString(R.string.CloudConfigOfficialAbout)
+        }
+        item.addSubItem(textView, LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT)
+    }
+
+    private fun loadOfficial(
+        accountIndex: Int,
+        callback: (payload: String?, date: Long, error: String?) -> Unit
+    ) {
+        getCloudStorageHelper(accountIndex).getItems(
+            Extra.getOfficialBot(),
+            arrayOf("neko_settings", "neko_settings_updated_at")
+        ) { values, error ->
+            callback(
+                values?.get("neko_settings")?.takeIf { it.isNotBlank() },
+                values?.get("neko_settings_updated_at")?.toLongOrNull() ?: -1L,
+                error
+            )
+        }
+    }
+
+    private fun confirmOfficial(parentFragment: BaseFragment, payload: String, date: Long) {
+        val savedAt = if (date > 0) {
+            LocaleController.formatDateTime(date / 1000, true)
+        } else {
+            LocaleController.getString(R.string.CloudConfigOfficialDateUnknown)
+        }
+        parentFragment.showDialog(
+            AlertDialog.Builder(parentFragment.parentActivity, parentFragment.resourceProvider)
+                .setTitle(LocaleController.getString(R.string.CloudConfigOfficial))
+                .setMessage(
+                    LocaleController.formatString(R.string.CloudConfigOfficialConfirm, savedAt)
+                )
+                .setPositiveButton(LocaleController.getString(R.string.CloudConfigRestoreShort)) { _, _ ->
+                    val error = applyConfig(payload)
+                    if (error == null) {
+                        BulletinFactory.of(parentFragment).createSimpleBulletin(
+                            R.raw.contact_check,
+                            LocaleController.getString(R.string.CloudConfigOfficialDone)
+                        ).setDuration(Bulletin.DURATION_PROLONG).show()
+                    } else {
+                        showBulletin(
+                            BulletinFactory.of(parentFragment),
+                            R.string.CloudConfigRestoreFailed,
+                            error
+                        )
+                    }
+                }
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .create()
+        )
+    }
+
     fun doAutoSync() {
-        if (!autoSync) return
+        if (!autoSync || Extra.getHelperBot() == null) return
 
         syncJob?.cancel()
         syncJob = scope.launch {
@@ -199,22 +303,25 @@ class CloudSettingsHelper {
                 return@getItem
             }
 
-            val config = decodeConfig(res)
-            if (config == null) {
-                callback(false, "DECODE_FAILED")
-                return@getItem
-            }
-
-            try {
-                NekoConfig.importConfigs(config)
+            val failure = applyConfig(res)
+            if (failure == null) {
                 val now = System.currentTimeMillis()
                 localSyncedDate = now
                 preferences.edit { putLong("updated_at", now) }
-                callback(true, null)
-            } catch (e: Exception) {
-                FileLog.e(e)
-                callback(false, e.localizedMessage)
             }
+            callback(failure == null, failure)
+        }
+    }
+
+    /** Returns what went wrong, or null. */
+    private fun applyConfig(payload: String): String? {
+        val config = decodeConfig(payload) ?: return "DECODE_FAILED"
+        return try {
+            NekoConfig.importConfigs(config)
+            null
+        } catch (e: Exception) {
+            FileLog.e(e)
+            e.localizedMessage ?: e.javaClass.simpleName
         }
     }
 

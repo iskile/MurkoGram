@@ -285,6 +285,13 @@
     <string name="CloudConfigAutoSyncDesc">Синхронізувати після зміни налаштувань Neko.</string>
     <string name="CloudConfigSyncFailed">Не вдалося зберегти налаштування до хмарного сховища.</string>
     <string name="CloudConfigRestoreFailed">Не вдалося відновити налаштування з хмарного сховища.</string>
+    <string name="CloudConfigOfficial">Відновити з офіційного Nekogram</string>
+    <string name="CloudConfigOfficialAbout">Бере налаштування, які офіційний застосунок зберіг через «Синхронізувати до хмари» в цьому акаунті Telegram. Там нічого не змінюється.</string>
+    <string name="CloudConfigOfficialLoading">Шукаю копію…</string>
+    <string name="CloudConfigOfficialEmpty">У цьому акаунті Telegram копії немає. В офіційному Nekogram відкрийте налаштування Neko, натисніть хмару вгорі та виберіть «Синхронізувати до хмари», а потім спробуйте тут ще раз.</string>
+    <string name="CloudConfigOfficialConfirm">Копію збережено: %1$s. Вона замінить налаштування Neko в цьому застосунку. Налаштування AI залишаться без змін.</string>
+    <string name="CloudConfigOfficialDateUnknown">дата невідома</string>
+    <string name="CloudConfigOfficialDone">Відновлено. Перезапустіть застосунок, щоб усе застосувалося.</string>
     <string name="ReducedColors">Приглушити кольори</string>
     <string name="MonoCode">Код</string>
     <string name="CreateCode">Створити код</string>

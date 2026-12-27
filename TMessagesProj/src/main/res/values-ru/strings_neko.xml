@@ -285,6 +285,13 @@
     <string name="CloudConfigAutoSyncDesc">Синхронизировать после изменения настроек Neko.</string>
     <string name="CloudConfigSyncFailed">Не удалось синхронизировать настройки с облаком.</string>
     <string name="CloudConfigRestoreFailed">Не удалось восстановить настройки из облака.</string>
+    <string name="CloudConfigOfficial">Восстановить из официального Nekogram</string>
+    <string name="CloudConfigOfficialAbout">Берёт настройки, которые официальное приложение сохранило через «Синхронизировать с облаком» в этом аккаунте Telegram. Там ничего не меняется.</string>
+    <string name="CloudConfigOfficialLoading">Ищу копию…</string>
+    <string name="CloudConfigOfficialEmpty">В этом аккаунте Telegram копии нет. В официальном Nekogram откройте настройки Neko, нажмите на облако вверху и выберите «Синхронизировать с облаком», а затем попробуйте здесь ещё раз.</string>
+    <string name="CloudConfigOfficialConfirm">Копия сохранена: %1$s. Она заменит настройки Neko в этом приложении. Настройки AI останутся без изменений.</string>
+    <string name="CloudConfigOfficialDateUnknown">дата неизвестна</string>
+    <string name="CloudConfigOfficialDone">Восстановлено. Перезапустите приложение, чтобы всё применилось.</string>
     <string name="ReducedColors">Уменьшить количество цветов</string>
     <string name="MonoCode">Код</string>
     <string name="CreateCode">Создать код</string>

@@ -289,6 +289,13 @@
     <string name="CloudConfigAutoSyncDesc">Sync after modifying Neko Settings.</string>
     <string name="CloudConfigSyncFailed">Failed to sync settings to cloud.</string>
     <string name="CloudConfigRestoreFailed">Failed to restore settings from cloud.</string>
+    <string name="CloudConfigOfficial">Restore from official Nekogram</string>
+    <string name="CloudConfigOfficialAbout">Takes the settings that the official app saved with “Sync to Cloud” in this Telegram account. Nothing is changed there.</string>
+    <string name="CloudConfigOfficialLoading">Looking for the copy…</string>
+    <string name="CloudConfigOfficialEmpty">There is no copy in this Telegram account. In the official Nekogram, open Neko Settings, tap the cloud at the top and choose “Sync to Cloud”, then try again here.</string>
+    <string name="CloudConfigOfficialConfirm">The copy was saved: %1$s. It will replace the Neko settings of this app. The AI settings stay as they are.</string>
+    <string name="CloudConfigOfficialDateUnknown">date unknown</string>
+    <string name="CloudConfigOfficialDone">Restored. Restart the app to apply everything.</string>
     <string name="ReducedColors">Reduce colors</string>
     <string name="MonoCode">Code</string>
     <string name="CreateCode">Create Code</string>

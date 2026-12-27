@@ -3,10 +3,12 @@ package tw.nekomimi.nekogram.helpers;
 import androidx.annotation.NonNull;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
 
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_bots;
@@ -44,11 +46,10 @@ public class CloudStorageHelper extends AccountInstance {
     }
 
     private void invokeWebViewCustomMethod(String method, String data, @NonNull BiConsumer<String, String> callback) {
-        invokeWebViewCustomMethod(method, data, true, callback);
+        invokeWebViewCustomMethod(Extra.getHelperBot(), method, data, true, callback);
     }
 
-    private void invokeWebViewCustomMethod(String method, String data, boolean searchUser, @NonNull BiConsumer<String, String> callback) {
-        var botInfo = Extra.getHelperBot();
+    private void invokeWebViewCustomMethod(UserHelper.BotInfo botInfo, String method, String data, boolean searchUser, @NonNull BiConsumer<String, String> callback) {
         if (botInfo == null) {
             callback.accept(null, "EMPTY_BOT_INFO");
             return;
@@ -56,7 +57,7 @@ public class CloudStorageHelper extends AccountInstance {
         var user = getMessagesController().getUser(botInfo.getId());
         if (user == null) {
             if (searchUser) {
-                getUserHelper().resolveUser(botInfo.getUsername(), botInfo.getId(), arg -> invokeWebViewCustomMethod(method, data, false, callback));
+                getUserHelper().resolveUser(botInfo.getUsername(), botInfo.getId(), arg -> invokeWebViewCustomMethod(botInfo, method, data, false, callback));
             } else {
                 callback.accept(null, "USER_NOT_FOUND");
             }
@@ -96,14 +97,26 @@ public class CloudStorageHelper extends AccountInstance {
     }
 
     public void getItems(String[] keys, @NonNull BiConsumer<Map<String, String>, String> callback) {
+        getItems(Extra.getHelperBot(), keys, callback);
+    }
+
+    public void getItems(UserHelper.BotInfo botInfo, String[] keys, @NonNull BiConsumer<Map<String, String>, String> callback) {
         Map<String, String[]> map = new HashMap<>();
         map.put("keys", keys);
-        invokeWebViewCustomMethod("getStorageValues", GSON.toJson(map), (res, error) -> {
-            if (error == null) {
-                callback.accept(GSON.fromJson(res, STRING_MAP_TYPE), null);
-            } else {
+        invokeWebViewCustomMethod(botInfo, "getStorageValues", GSON.toJson(map), true, (res, error) -> {
+            if (error != null) {
                 callback.accept(null, error);
+                return;
             }
+            Map<String, String> values;
+            try {
+                values = GSON.fromJson(res, STRING_MAP_TYPE);
+            } catch (JsonParseException e) {
+                FileLog.e(e);
+                callback.accept(null, "BAD_RESPONSE");
+                return;
+            }
+            callback.accept(values == null ? new HashMap<>() : values, null);
         });
     }
 

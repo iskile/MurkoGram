@@ -97,7 +97,11 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     }
 
     private static void refreshCoreModels() {
-        for (var model : getUsedCoreModels()) {
+        if (getUsedCoreModels().isEmpty()) {
+            return;
+        }
+        // all of them: the list of models shows which ones the phone has
+        for (var model : AiCoreModel.values()) {
             AiCoreClient.refresh(model);
         }
     }
@@ -120,7 +124,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private static CharSequence getModelName(int provider, String model) {
         return switch (provider) {
             case NekoConfig.AI_PROVIDER_DEVICE -> AiDeviceModel.byId(model).title;
-            case NekoConfig.AI_PROVIDER_AICORE -> AiCoreModel.byId(model).title;
+            case NekoConfig.AI_PROVIDER_AICORE -> AiCoreClient.resolve(AiCoreModel.byId(model)).title;
             default -> model;
         };
     }
@@ -161,23 +165,23 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         for (int chats : CHATS) {
             var target = AiClient.getTarget(chats);
             if (target.provider == NekoConfig.AI_PROVIDER_AICORE) {
-                used.add(AiCoreModel.byId(target.model));
+                used.add(AiCoreClient.resolve(AiCoreModel.byId(target.model)));
             }
         }
         if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_AICORE) {
-            used.add(AiCoreModel.byId(NekoConfig.aiCoreModel));
+            used.add(AiCoreClient.resolve(AiCoreModel.byId(NekoConfig.aiCoreModel)));
         }
         return used;
     }
 
-    private static CharSequence getCoreValue(AiCoreModel model) {
+    private static CharSequence getCoreValue(AiCoreModel model, boolean withName) {
         var state = AiCoreClient.getState(model);
         return switch (state.status) {
             case CHECKING -> LocaleController.getString(R.string.AiCoreChecking);
             case UNAVAILABLE -> LocaleController.getString(R.string.AiCoreNotOnPhone);
             case DOWNLOADABLE -> LocaleController.getString(R.string.AiCoreDownload);
             case DOWNLOADING -> state.percent < 0 ? LocaleController.getString(R.string.AiCoreDownloading) : LocaleController.formatString(R.string.AiDeviceDownloading, state.percent);
-            case READY -> state.name.isEmpty() ? LocaleController.getString(R.string.AiCoreReady) : LocaleController.formatString(R.string.AiDeviceReady, state.name);
+            case READY -> state.name.isEmpty() || !withName ? LocaleController.getString(R.string.AiCoreReady) : LocaleController.formatString(R.string.AiDeviceReady, state.name);
         };
     }
 
@@ -293,8 +297,17 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         }
         items.add(TextSettingsCellFactory.of(modelRows + NekoConfig.AI_PROVIDER_AICORE, LocaleController.getString(R.string.AiModel), getModelName(NekoConfig.AI_PROVIDER_AICORE, NekoConfig.aiCoreModel)).slug("aiModel" + NekoConfig.AI_PROVIDER_AICORE));
         var about = new StringBuilder();
-        for (var model : getUsedCoreModels()) {
-            items.add(TextSettingsCellFactory.of(coreRows + model.ordinal(), model.title, getCoreValue(model)).slug("aiCore" + model.ordinal()));
+        for (var model : AiCoreModel.values()) {
+            var real = AiCoreClient.resolve(model);
+            if (real != model) {
+                about.append(LocaleController.formatString(R.string.AiCoreOnlyFast, model.title, real.title)).append("\n\n");
+            }
+        }
+        var used = getUsedCoreModels();
+        // the only one is named in the row above
+        boolean single = used.size() == 1 && used.contains(AiCoreClient.resolve(AiCoreModel.byId(NekoConfig.aiCoreModel)));
+        for (var model : used) {
+            items.add(TextSettingsCellFactory.of(coreRows + model.ordinal(), single ? LocaleController.getString(R.string.AiCoreState) : model.title, getCoreValue(model, single)).slug("aiCore" + model.ordinal()));
             var error = AiCoreClient.getState(model).error;
             if (error != null) {
                 about.append(error).append("\n\n");
@@ -347,12 +360,16 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             listView.adapter.update(true);
         };
         if (provider == NekoConfig.AI_PROVIDER_AICORE) {
-            var models = AiCoreModel.values();
+            var models = new ArrayList<AiCoreModel>();
             var names = new ArrayList<CharSequence>();
-            for (var model : models) {
-                names.add(model.title);
+            for (var model : AiCoreModel.values()) {
+                if (AiCoreClient.resolve(model) == model) {
+                    models.add(model);
+                    boolean missing = AiCoreClient.getState(model).status == AiCoreClient.Status.UNAVAILABLE;
+                    names.add(missing ? model.title + " · " + LocaleController.getString(R.string.AiCoreNotOnPhone) : model.title);
+                }
             }
-            showPopup(names, AiCoreModel.byId(current).ordinal(), item, view, i -> save.accept(models[i].id));
+            showPopup(names, models.indexOf(AiCoreClient.resolve(AiCoreModel.byId(current))), item, view, i -> save.accept(models.get(i).id));
             return;
         }
         if (provider != NekoConfig.AI_PROVIDER_DEVICE) {

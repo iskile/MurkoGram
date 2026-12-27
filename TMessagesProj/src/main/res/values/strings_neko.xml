@@ -418,6 +418,8 @@
     <string name="AiDeviceEmpty">%1$s gave an empty answer. Try again.</string>
     <string name="AiCoreAbout">Gemini Nano belongs to the Android AICore system app: one copy of the model serves all apps, and the text of your chats does not leave the phone. It reads about 4,000 tokens at a time, so a long chat is summarized in parts. AICore works only while the app is open and limits battery use, so many summaries in a row can be refused. Preview models work after you join the preview in the AICore app.</string>
     <string name="AiCoreMissing">Android AICore is not on this phone. It comes with some newer phones with Android 8 or later. Choose another provider in the AI settings.</string>
+    <string name="AiCoreState">Status</string>
+    <string name="AiCoreOnlyFast">On this phone AICore runs %2$s in place of %1$s, so the list has only one of them.</string>
     <string name="AiCoreChecking">Checking…</string>
     <string name="AiCoreNotOnPhone">Not available</string>
     <string name="AiCoreDownload">Not downloaded</string>

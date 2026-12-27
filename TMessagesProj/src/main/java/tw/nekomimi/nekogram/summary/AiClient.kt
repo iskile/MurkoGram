@@ -80,7 +80,7 @@ object AiClient {
 
         /** The model on the device or the host the messages are sent to, to show it to the user. */
         val destination: String
-            get() = config?.let { AiProtocol.destination(it) } ?: if (isAiCore) AiCoreModel.byId(model).title else AiDeviceModel.byId(model).title
+            get() = config?.let { AiProtocol.destination(it) } ?: if (isAiCore) AiCoreClient.resolve(AiCoreModel.byId(model)).title else AiDeviceModel.byId(model).title
 
         /** [destination] with the model: one host can answer for two types of chats with different models. */
         val title: String
@@ -101,7 +101,7 @@ object AiClient {
         /** Longest question in tokens, 0 if only the volume from the settings limits it. */
         val maxPromptTokens: Int
             get() = when {
-                isAiCore -> AiCoreClient.maxPromptTokens
+                isAiCore -> AiCoreClient.getMaxPromptTokens(AiCoreModel.byId(model))
                 isDevice -> AiDeviceClient.contextTokens - AiDeviceClient.MAX_OUTPUT_TOKENS
                 else -> {
                     val context = if (isOpenAi) NekoConfig.aiOpenAiContext else 0

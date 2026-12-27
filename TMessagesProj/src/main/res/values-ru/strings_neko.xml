@@ -409,6 +409,8 @@
     <string name="AiDeviceEmpty">%1$s дала пустой ответ. Попробуйте ещё раз.</string>
     <string name="AiCoreAbout">Gemini Nano принадлежит системному приложению Android AICore: одна копия модели работает для всех приложений, а текст ваших чатов не покидает телефон. За раз она читает около 4000 токенов, поэтому длинный чат обобщается частями. AICore работает, только пока приложение открыто, и ограничивает расход батареи, поэтому много сводок подряд может быть отклонено. Модели Preview работают после присоединения к предварительному просмотру в приложении AICore.</string>
     <string name="AiCoreMissing">На этом телефоне нет Android AICore. Он есть на некоторых новых телефонах с Android 8 или новее. Выберите другого провайдера в настройках AI.</string>
+    <string name="AiCoreState">Состояние</string>
+    <string name="AiCoreOnlyFast">На этом телефоне AICore вместо %1$s запускает %2$s, поэтому в списке есть только одна из них.</string>
     <string name="AiCoreChecking">Проверка…</string>
     <string name="AiCoreNotOnPhone">Недоступна</string>
     <string name="AiCoreDownload">Не загружена</string>

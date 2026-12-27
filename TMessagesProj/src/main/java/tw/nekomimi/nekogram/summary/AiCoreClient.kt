@@ -33,6 +33,7 @@ import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
 import org.telegram.messenger.R
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Asks Gemini Nano, the model that Android AICore keeps for all apps. AICore downloads and runs it in a process of
@@ -71,17 +72,30 @@ object AiCoreClient {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    // all of these belong to the UI thread
-    private val states = HashMap<AiCoreModel, State>()
+    // changed on the UI thread
+    private val states = ConcurrentHashMap<AiCoreModel, State>()
+
+    // these belong to the UI thread
     private val downloads = HashMap<AiCoreModel, Job>()
     private val listeners = ArrayList<Runnable>()
 
-    @Volatile
-    private var contextTokens = DEFAULT_CONTEXT_TOKENS
+    private val contexts = ConcurrentHashMap<AiCoreModel, Int>()
+
+    private fun getContext(model: AiCoreModel): Int = contexts[model] ?: DEFAULT_CONTEXT_TOKENS
 
     /** Longest question in tokens. */
-    val maxPromptTokens: Int
-        get() = contextTokens - MAX_OUTPUT_TOKENS
+    fun getMaxPromptTokens(model: AiCoreModel): Int = getContext(model) - MAX_OUTPUT_TOKENS
+
+    /**
+     * The model that really answers. On phones that have only the fast model AICore gives it to those who ask for the
+     * full one, and only the name tells it.
+     */
+    @JvmStatic
+    fun resolve(model: AiCoreModel): AiCoreModel =
+        model.fastTwin?.takeIf { isSameModel(getState(model), getState(it)) } ?: model
+
+    internal fun isSameModel(full: State, fast: State): Boolean =
+        full.status == Status.READY && fast.status == Status.READY && full.name.isNotEmpty() && full.name == fast.name
 
     /** AICore is on this phone. Whether it has a model for the app is asked in [refresh]. */
     @JvmStatic
@@ -117,7 +131,7 @@ object AiCoreClient {
         }
         scope.launch {
             val state = try {
-                withTimeoutOrNull(STATUS_TIMEOUT_MS) { use(model) { readState(it) } } ?: State(Status.UNAVAILABLE)
+                withTimeoutOrNull(STATUS_TIMEOUT_MS) { use(model) { readState(it, model) } } ?: State(Status.UNAVAILABLE)
             } catch (e: Exception) {
                 FileLog.e(e)
                 State(Status.UNAVAILABLE, error = describe(model, e))
@@ -158,7 +172,7 @@ object AiCoreClient {
                         }
                     }
                     failure?.let { throw it }
-                    readState(client)
+                    readState(client, model)
                 }
             } catch (e: Exception) {
                 FileLog.e(e)
@@ -169,9 +183,9 @@ object AiCoreClient {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private suspend fun readState(client: GenerativeModel): State = when (client.checkStatus()) {
+    private suspend fun readState(client: GenerativeModel, model: AiCoreModel): State = when (client.checkStatus()) {
         FeatureStatus.AVAILABLE -> {
-            readContext(client)
+            readContext(client, model)
             State(Status.READY, name = runCatching { client.getBaseModelName() }.getOrDefault(""))
         }
         FeatureStatus.DOWNLOADABLE -> State(Status.DOWNLOADABLE)
@@ -179,18 +193,17 @@ object AiCoreClient {
         else -> State(Status.UNAVAILABLE)
     }
 
-    private suspend fun readContext(client: GenerativeModel): Int {
+    private suspend fun readContext(client: GenerativeModel, model: AiCoreModel) {
         try {
             val limit = client.getTokenLimit()
             if (limit > 2 * MAX_OUTPUT_TOKENS) {
-                contextTokens = limit
+                contexts[model] = limit
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             FileLog.e(e)
         }
-        return contextTokens
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -216,7 +229,7 @@ object AiCoreClient {
         }
         val request = scope.async {
             withTimeoutOrNull(TIMEOUT_MS) { use(model) { ask(it, model, system, user) } }
-                ?: throw IOException(LocaleController.formatString(R.string.AiDeviceTimeout, model.title))
+                ?: throw IOException(LocaleController.formatString(R.string.AiDeviceTimeout, resolve(model).title))
         }
         return runBlocking {
             while (withTimeoutOrNull(200L) { request.join() } == null) {
@@ -242,12 +255,12 @@ object AiCoreClient {
 
     @RequiresApi(Build.VERSION_CODES.O)
     private suspend fun ask(client: GenerativeModel, model: AiCoreModel, system: String, user: String): AiProtocol.Answer {
-        val state = readState(client)
+        val state = readState(client, model)
         setState(model, state)
         when (state.status) {
             Status.READY -> {}
-            Status.UNAVAILABLE -> throw RefusedException(LocaleController.formatString(R.string.AiCoreUnavailable, model.title))
-            else -> throw RefusedException(LocaleController.formatString(R.string.AiDeviceNotDownloaded, model.title))
+            Status.UNAVAILABLE -> throw RefusedException(LocaleController.formatString(R.string.AiCoreUnavailable, resolve(model).title))
+            else -> throw RefusedException(LocaleController.formatString(R.string.AiDeviceNotDownloaded, resolve(model).title))
         }
         // older versions of the model know no system instruction
         val instruction = try {
@@ -270,15 +283,15 @@ object AiCoreClient {
             }
         }
         // the length of the question was only estimated before
-        val room = contextTokens - client.countTokens(request(MAX_OUTPUT_TOKENS)).totalTokens
+        val room = getContext(model) - client.countTokens(request(MAX_OUTPUT_TOKENS)).totalTokens
         if (room < MIN_OUTPUT_TOKENS) {
-            throw IOException(LocaleController.formatString(R.string.AiCoreTooLong, model.title))
+            throw IOException(LocaleController.formatString(R.string.AiCoreTooLong, resolve(model).title))
         }
         val request = request(minOf(room, MAX_OUTPUT_TOKENS))
         val candidate = retryWhileBusy { client.generateContent(request) }.candidates.firstOrNull()
         val text = AiProtocol.cleanDeviceAnswer(candidate?.text.orEmpty())
         if (text.isEmpty()) {
-            throw IOException(LocaleController.formatString(R.string.AiDeviceEmpty, model.title))
+            throw IOException(LocaleController.formatString(R.string.AiDeviceEmpty, resolve(model).title))
         }
         return AiProtocol.Answer(text, candidate?.finishReason == Candidate.FinishReason.MAX_TOKENS)
     }
@@ -317,8 +330,8 @@ object AiCoreClient {
             GenAiException.ErrorCode.NEEDS_SYSTEM_UPDATE,
             GenAiException.ErrorCode.FEATURE_NOT_FOUND,
             GenAiException.ErrorCode.AICORE_INCOMPATIBLE -> R.string.AiCoreUnavailable
-            else -> return "${model.title}: ${(error.message ?: error.javaClass.simpleName).take(400)}"
+            else -> return "${resolve(model).title}: ${(error.message ?: error.javaClass.simpleName).take(400)}"
         }
-        return LocaleController.formatString(text, model.title)
+        return LocaleController.formatString(text, resolve(model).title)
     }
 }

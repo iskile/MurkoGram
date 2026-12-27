@@ -16,6 +16,10 @@ enum class AiCoreModel(
     PREVIEW_FULL("nano-preview", "Gemini Nano (Preview)", false, true),
     PREVIEW_FAST("nano-fast-preview", "Gemini Nano Fast (Preview)", true, true);
 
+    /** The fast one of the same release stage, null for the fast ones. */
+    val fastTwin: AiCoreModel?
+        get() = if (fast) null else entries.first { it.fast && it.preview == preview }
+
     companion object {
         @JvmField
         val DEFAULT = FULL

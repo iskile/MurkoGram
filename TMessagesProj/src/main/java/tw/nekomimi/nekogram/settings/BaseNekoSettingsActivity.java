@@ -332,6 +332,12 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         }
 
         @Override
+        public boolean equals(UItem a, UItem b) {
+            // the same row with another value changes in place: in another cell the value would animate from what that cell has shown before
+            return a.id != 0 ? a.id == b.id : super.equals(a, b);
+        }
+
+        @Override
         public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
             var textCell = (TextSettingsCell) view;
             textCell.setCanDisable(true);

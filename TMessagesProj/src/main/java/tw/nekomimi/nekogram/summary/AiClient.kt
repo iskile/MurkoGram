@@ -13,14 +13,15 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Sends one system + user prompt to a model: to an AI provider (OpenAI-compatible, Anthropic or Gemini)
- * with the user's own API key, or to the one on this device. The wire formats are in [AiProtocol].
+ * with the user's own API key, to ChatGPT with the user's plan, or to the one on this device. The wire formats are
+ * in [AiProtocol] and [ChatGptProtocol].
  */
 object AiClient {
 
     // an answer is a few kilobytes of text; a broken server must not fill the memory
     private const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
 
-    private val httpClient: OkHttpClient by lazy {
+    internal val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(30L, TimeUnit.SECONDS)
             .readTimeout(300L, TimeUnit.SECONDS)
@@ -80,8 +81,10 @@ object AiClient {
 
         private val isOpenAi = provider == NekoConfig.AI_PROVIDER_OPENAI
 
+        private val isChatGpt = provider == NekoConfig.AI_PROVIDER_CHATGPT
+
         private val config: AiProtocol.Config? = when (provider) {
-            NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE -> null
+            NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE, NekoConfig.AI_PROVIDER_CHATGPT -> null
             NekoConfig.AI_PROVIDER_ANTHROPIC -> AiProtocol.Config(AiProtocol.Provider.ANTHROPIC, "", NekoConfig.aiAnthropicKey, model)
             NekoConfig.AI_PROVIDER_GEMINI -> AiProtocol.Config(AiProtocol.Provider.GEMINI, "", NekoConfig.aiGeminiKey, model)
             else -> AiProtocol.Config(AiProtocol.Provider.OPENAI, NekoConfig.aiOpenAiBaseUrl, NekoConfig.aiOpenAiKey, model)
@@ -93,17 +96,28 @@ object AiClient {
 
         /** The model on the device or the host the messages are sent to, to show it to the user. */
         val destination: String
-            get() = config?.let { AiProtocol.destination(it) } ?: if (isAiCore) AiCoreClient.resolve(AiCoreModel.byId(model)).title else AiDeviceModel.byId(model).title
+            get() = config?.let { AiProtocol.destination(it) } ?: when {
+                isChatGpt -> "ChatGPT"
+                isAiCore -> AiCoreClient.resolve(AiCoreModel.byId(model)).title
+                else -> AiDeviceModel.byId(model).title
+            }
 
         /** [destination] with the model: one host can answer for two types of chats with different models. */
         val title: String
-            get() = if (isDevice) destination else "$destination, ${model.trim()}"
+            get() = when {
+                isDevice -> destination
+                isChatGpt -> "$destination, ${ChatGptClient.getModelTitle(model)}"
+                else -> "$destination, ${model.trim()}"
+            }
 
-        /** There is a key, or the model is downloaded. AICore tells the state of its model only when it is asked. */
+        /** There is a key or an account, or the model is downloaded. AICore tells the state of its model only when it is asked. */
         val isReady: Boolean
             get() {
                 if (isAiCore) {
                     return AiCoreClient.isInstalled
+                }
+                if (isChatGpt) {
+                    return ChatGptClient.isSignedIn
                 }
                 val config = config ?: return AiModelStore.isSupported && AiModelStore.isReady(AiDeviceModel.byId(model))
                 // local servers (Ollama, LM Studio, ...) accept requests without a key
@@ -117,7 +131,7 @@ object AiClient {
                 isAiCore -> AiCoreClient.getMaxPromptTokens(AiCoreModel.byId(model))
                 isDevice -> AiDeviceClient.getMaxPromptTokens(AiDeviceModel.byId(model))
                 else -> {
-                    val context = if (isOpenAi) NekoConfig.aiOpenAiContext else 0
+                    val context = if (isOpenAi) NekoConfig.aiOpenAiContext else if (isChatGpt) ChatGptClient.getContext(model) else 0
                     listOf(if (context > 0) AiProtocol.promptTokens(context) else 0, learnedPrompts[key] ?: 0).filter { it > 0 }.minOrNull() ?: 0
                 }
             }
@@ -158,15 +172,18 @@ object AiClient {
         val notReadyText: String
             get() = when {
                 isAiCore -> LocaleController.getString(R.string.AiCoreMissing)
+                isChatGpt -> LocaleController.getString(R.string.ChatGptSignedOut)
                 !isDevice -> LocaleController.formatString(R.string.AiSummaryNotConfigured, destination)
                 AiModelStore.isSupported -> LocaleController.formatString(R.string.AiDeviceNotDownloaded, destination)
                 else -> LocaleController.getString(R.string.AiDeviceUnsupported)
             }
 
         internal fun execute(handle: Task, system: String, user: String): AiProtocol.Answer {
-            return config?.let { execute(handle, it, system, user) }
-                ?: if (isAiCore) AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user)
-                else AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user)
+            return config?.let { execute(handle, it, system, user) } ?: when {
+                isChatGpt -> ChatGptClient.execute(handle, model, system, user)
+                isAiCore -> AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user)
+                else -> AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user)
+            }
         }
     }
 
@@ -177,7 +194,8 @@ object AiClient {
         if (own == NekoConfig.AI_PROVIDER_SAME) {
             return Target(NekoConfig.aiProvider, NekoConfig.getAiModel(NekoConfig.aiProvider))
         }
-        return Target(own, NekoConfig.aiChatsModel[chats].ifEmpty { NekoConfig.getAiModel(own) })
+        val model = NekoConfig.aiChatsModel[chats].ifEmpty { NekoConfig.getAiModel(own) }
+        return Target(own, if (own == NekoConfig.AI_PROVIDER_CHATGPT) ChatGptClient.resolveModel(model) else model)
     }
 
     /** The downloaded model for what the filter of AICore blocks: the messages stay on the phone. Null if there is none. */

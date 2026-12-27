@@ -21,6 +21,7 @@ import tw.nekomimi.nekogram.helpers.CloudSettingsHelper;
 import tw.nekomimi.nekogram.helpers.LensHelper;
 import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
+import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
 
@@ -154,6 +155,8 @@ public class NekoConfig {
     public static final int AI_PROVIDER_DEVICE = 3;
     /** Gemini Nano of Android AICore, also on the device. */
     public static final int AI_PROVIDER_AICORE = 4;
+    /** The ChatGPT plan of the user, see ChatGptClient. */
+    public static final int AI_PROVIDER_CHATGPT = 5;
     /** A type of chats without a choice of its own uses {@link #aiProvider}. */
     public static final int AI_PROVIDER_SAME = -1;
 
@@ -175,6 +178,8 @@ public class NekoConfig {
     public static String aiAnthropicModel = AI_ANTHROPIC_DEFAULT_MODEL;
     public static String aiGeminiKey = "";
     public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
+    /** Empty: the default one of the account. */
+    public static String aiChatGptModel = "";
     public static String aiDeviceModel = AiDeviceModel.DEFAULT.id;
     public static String aiCoreModel = AiCoreModel.DEFAULT.id;
     public static boolean aiDeviceGpu = true;
@@ -307,6 +312,7 @@ public class NekoConfig {
             aiAnthropicModel = preferences.getString("aiAnthropicModel", AI_ANTHROPIC_DEFAULT_MODEL);
             aiGeminiKey = preferences.getString("aiGeminiKey", "");
             aiGeminiModel = preferences.getString("aiGeminiModel", AI_GEMINI_DEFAULT_MODEL);
+            aiChatGptModel = preferences.getString("aiChatGptModel", "");
             aiDeviceModel = preferences.getString("aiDeviceModel", AiDeviceModel.DEFAULT.id);
             aiCoreModel = preferences.getString("aiCoreModel", AiCoreModel.DEFAULT.id);
             aiDeviceGpu = preferences.getBoolean("aiDeviceGpu", true);
@@ -1274,7 +1280,7 @@ public class NekoConfig {
         return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicKey;
             case AI_PROVIDER_GEMINI -> aiGeminiKey;
-            case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE -> "";
+            case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE, AI_PROVIDER_CHATGPT -> "";
             default -> aiOpenAiKey;
         };
     }
@@ -1289,7 +1295,7 @@ public class NekoConfig {
                 aiGeminiKey = value;
                 preferences.edit().putString("aiGeminiKey", value).apply();
             }
-            case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE -> {
+            case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE, AI_PROVIDER_CHATGPT -> {
             }
             default -> {
                 aiOpenAiKey = value;
@@ -1304,6 +1310,7 @@ public class NekoConfig {
             case AI_PROVIDER_GEMINI -> aiGeminiModel;
             case AI_PROVIDER_DEVICE -> aiDeviceModel;
             case AI_PROVIDER_AICORE -> aiCoreModel;
+            case AI_PROVIDER_CHATGPT -> ChatGptClient.resolveModel(aiChatGptModel);
             default -> aiOpenAiModel;
         };
     }
@@ -1314,6 +1321,7 @@ public class NekoConfig {
             case AI_PROVIDER_GEMINI -> AI_GEMINI_DEFAULT_MODEL;
             case AI_PROVIDER_DEVICE -> AiDeviceModel.DEFAULT.id;
             case AI_PROVIDER_AICORE -> AiCoreModel.DEFAULT.id;
+            case AI_PROVIDER_CHATGPT -> "";
             default -> AI_OPENAI_DEFAULT_MODEL;
         };
     }
@@ -1338,6 +1346,10 @@ public class NekoConfig {
             case AI_PROVIDER_AICORE -> {
                 aiCoreModel = value;
                 yield "aiCoreModel";
+            }
+            case AI_PROVIDER_CHATGPT -> {
+                aiChatGptModel = value;
+                yield "aiChatGptModel";
             }
             default -> {
                 aiOpenAiModel = value;

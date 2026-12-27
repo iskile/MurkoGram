@@ -11,6 +11,7 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextCheckCell;
@@ -34,6 +35,8 @@ import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.summary.AiModelStore;
 import tw.nekomimi.nekogram.summary.AiProtocol;
+import tw.nekomimi.nekogram.summary.ChatGptClient;
+import tw.nekomimi.nekogram.summary.ChatGptProtocol;
 import tw.nekomimi.nekogram.summary.SummaryPrompt;
 
 public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
@@ -42,13 +45,15 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private static final int MIN_CONTEXT = 2048;
     private static final int MAX_CONTEXT = 10000000;
 
-    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
+    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_CHATGPT, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS};
 
     private final int providerRow = rowId++;
     private final int baseUrlRow = rowId++;
     private final int contextRow = rowId++;
     private final int gpuRow = rowId++;
+    private final int accountRow = rowId++;
+    private final int usageRow = rowId++;
     // by provider
     private final int apiKeyRows = nextRows(PROVIDERS.length);
     private final int modelRows = nextRows(PROVIDERS.length);
@@ -73,6 +78,11 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         }
     };
 
+    private final Runnable accountListener = () -> {
+        downloadListener.run();
+        showSignInResult();
+    };
+
     private int nextRows(int count) {
         int first = rowId;
         rowId += count;
@@ -87,6 +97,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     public boolean onFragmentCreate() {
         AiModelStore.addListener(downloadListener);
         AiCoreClient.addListener(downloadListener);
+        ChatGptClient.addListener(accountListener);
         return super.onFragmentCreate();
     }
 
@@ -95,10 +106,39 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         super.onResume();
         // the model could be downloaded or removed in the meantime, also by another app
         refreshCoreModels();
+        ChatGptClient.refreshModels();
         if (listView != null) {
             // the language is chosen on a screen of its own
             listView.adapter.update(false);
         }
+        showSignInResult();
+    }
+
+    /** The user can still be in the browser, or on another screen. */
+    private void showSignInResult() {
+        if (isPaused || getParentActivity() == null) {
+            return;
+        }
+        var result = ChatGptClient.takeResult();
+        if (result == null) {
+            return;
+        }
+        if (result.error != null) {
+            BulletinFactory.of(this).createErrorBulletin(result.error).show();
+        } else if (!result.isFirst) {
+            BulletinFactory.of(this).createSuccessBulletin(LocaleController.getString(R.string.ChatGptWelcome)).show();
+        } else {
+            showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                    .setTitle(LocaleController.getString(R.string.ChatGptWelcome))
+                    .setMessage(LocaleController.getString(R.string.ChatGptWelcomeInfo))
+                    .setNegativeButton(LocaleController.getString(R.string.ChatGptUsage), (dialog, which) -> openUsage())
+                    .setPositiveButton(LocaleController.getString(R.string.OK), null)
+                    .create());
+        }
+    }
+
+    private void openUsage() {
+        Browser.openUrlInSystemBrowser(getParentActivity(), ChatGptProtocol.USAGE_URL);
     }
 
     private static void refreshCoreModels() {
@@ -115,6 +155,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     public void onFragmentDestroy() {
         AiModelStore.removeListener(downloadListener);
         AiCoreClient.removeListener(downloadListener);
+        ChatGptClient.removeListener(accountListener);
         super.onFragmentDestroy();
     }
 
@@ -130,6 +171,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         return switch (provider) {
             case NekoConfig.AI_PROVIDER_DEVICE -> AiDeviceModel.byId(model).title;
             case NekoConfig.AI_PROVIDER_AICORE -> AiCoreClient.resolve(AiCoreModel.byId(model)).title;
+            case NekoConfig.AI_PROVIDER_CHATGPT -> ChatGptClient.getModelTitle(ChatGptClient.resolveModel(model));
             default -> model;
         };
     }
@@ -210,6 +252,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             case NekoConfig.AI_PROVIDER_SAME -> LocaleController.getString(R.string.AiChatsSame);
             case NekoConfig.AI_PROVIDER_DEVICE -> LocaleController.getString(R.string.AiProviderDevice);
             case NekoConfig.AI_PROVIDER_AICORE -> "Gemini Nano (AICore)";
+            case NekoConfig.AI_PROVIDER_CHATGPT -> LocaleController.getString(R.string.ChatGptProvider);
             case NekoConfig.AI_PROVIDER_ANTHROPIC -> "Claude (Anthropic)";
             case NekoConfig.AI_PROVIDER_GEMINI -> "Gemini (Google)";
             default -> LocaleController.getString(R.string.AiProviderOpenAiCompatible);
@@ -254,6 +297,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             }
             if (provider == NekoConfig.AI_PROVIDER_AICORE) {
                 fillCoreItems(items);
+                continue;
+            }
+            if (provider == NekoConfig.AI_PROVIDER_CHATGPT) {
+                fillChatGptItems(items);
                 continue;
             }
             if (provider == NekoConfig.AI_PROVIDER_OPENAI) {
@@ -322,6 +369,55 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asShadow(about.append(LocaleController.getString(R.string.AiCoreAbout))));
     }
 
+    private void fillChatGptItems(ArrayList<UItem> items) {
+        var status = ChatGptClient.getStatus();
+        String name = LocaleController.getString(status == ChatGptClient.Status.SIGNED_OUT ? R.string.ChatGptContinue : R.string.ChatGptAccount);
+        String value = switch (status) {
+            case SIGNED_OUT -> "";
+            case SIGNED_IN -> ChatGptClient.getEmail();
+            case BROWSER -> LocaleController.getString(R.string.ChatGptInBrowser);
+            case CHECKING -> LocaleController.getString(R.string.AiCoreChecking);
+        };
+        items.add(TextSettingsCellFactory.of(accountRow, name, value).slug("aiChatGptAccount"));
+        if (status == ChatGptClient.Status.SIGNED_IN) {
+            items.add(TextSettingsCellFactory.of(modelRows + NekoConfig.AI_PROVIDER_CHATGPT, LocaleController.getString(R.string.AiModel), getModelName(NekoConfig.AI_PROVIDER_CHATGPT, NekoConfig.aiChatGptModel)).slug("aiModel" + NekoConfig.AI_PROVIDER_CHATGPT));
+            items.add(TextSettingsCellFactory.of(usageRow, LocaleController.getString(R.string.ChatGptUsage), "").slug("aiChatGptUsage"));
+        }
+        items.add(UItem.asShadow(LocaleController.getString(R.string.ChatGptAbout)));
+    }
+
+    private void onAccountClick(View view) {
+        var status = ChatGptClient.getStatus();
+        if (status == ChatGptClient.Status.CHECKING) {
+            return;
+        }
+        var known = ChatGptClient.getKnownAccounts();
+        if (status == ChatGptClient.Status.SIGNED_OUT && known.isEmpty()) {
+            ChatGptClient.signIn(getParentActivity(), null);
+            return;
+        }
+        var options = ItemOptions.makeOptions(this, view);
+        switch (status) {
+            case SIGNED_OUT -> {
+                for (var account : known) {
+                    options.add(R.drawable.msg_openin, LocaleController.formatString(R.string.ChatGptSignInAs, account.email.isEmpty() ? "ChatGPT" : account.email), () -> ChatGptClient.signIn(getParentActivity(), account));
+                }
+                options.add(R.drawable.msg_contact_add, LocaleController.getString(R.string.ChatGptOther), () -> ChatGptClient.signIn(getParentActivity(), null));
+            }
+            case BROWSER -> {
+                options.add(R.drawable.msg_openin, LocaleController.getString(R.string.ChatGptAgain), () -> ChatGptClient.repeatSignIn(getParentActivity()));
+                options.add(R.drawable.msg_cancel, LocaleController.getString(R.string.Cancel), ChatGptClient::cancelSignIn);
+            }
+            default -> {
+                if (ChatGptClient.getNeedsConsent()) {
+                    options.add(R.drawable.msg_openin, LocaleController.getString(R.string.ChatGptAllowPlan), () -> ChatGptClient.signIn(getParentActivity(), known.get(0)));
+                }
+                options.add(R.drawable.msg_leave, LocaleController.getString(R.string.ChatGptSignOut), true, ChatGptClient::signOut);
+            }
+        }
+        options.show();
+    }
+
     private void onCoreClick(AiCoreModel model) {
         var status = AiCoreClient.getState(model).status;
         if (status != AiCoreClient.Status.DOWNLOADABLE) {
@@ -376,6 +472,23 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 }
             }
             showPopup(names, models.indexOf(AiCoreClient.resolve(AiCoreModel.byId(current))), item, view, i -> save.accept(models.get(i).id));
+            return;
+        }
+        if (provider == NekoConfig.AI_PROVIDER_CHATGPT) {
+            var models = ChatGptClient.getModels();
+            if (models.isEmpty()) {
+                // for a type of chats the account can also be missing yet
+                ChatGptClient.refreshModels();
+                BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(ChatGptClient.isSignedIn() ? R.string.ChatGptLoadingModels : R.string.ChatGptSignedOut)).show();
+                return;
+            }
+            var names = new ArrayList<CharSequence>();
+            var ids = new ArrayList<String>();
+            for (var model : models) {
+                names.add(model.title);
+                ids.add(model.id);
+            }
+            showPopup(names, ids.indexOf(ChatGptClient.resolveModel(current)), item, view, i -> save.accept(ids.get(i)));
             return;
         }
         if (provider != NekoConfig.AI_PROVIDER_DEVICE) {
@@ -463,6 +576,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiDeviceGpu);
             }
+        } else if (id == accountRow) {
+            onAccountClick(view);
+        } else if (id == usageRow) {
+            openUsage();
         } else if (id == baseUrlRow) {
             showInput(LocaleController.getString(R.string.AiBaseUrl), NekoConfig.aiOpenAiBaseUrl, NekoConfig.AI_OPENAI_DEFAULT_BASE_URL, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false, null, value -> {
                 String oldHost = null, newHost;

@@ -259,7 +259,7 @@ object AiProtocol {
         "too long: (\\d+)", "resulted in (\\d+)", "requested:? (?:about )?(\\d+)", "token count \\((\\d+)\\)", "request \\((\\d+) tokens",
     ).map { Regex(it) }
 
-    private fun tooLong(code: Int, json: JSONObject?, details: String?, message: String): TooLongException? {
+    internal fun tooLong(code: Int, json: JSONObject?, details: String?, message: String): TooLongException? {
         val error = json?.optJSONObject("error")
         val text = listOfNotNull(details, error?.text("code"), error?.text("type")).joinToString("\n").lowercase()
             .take(MAX_RESPONSE_SCAN_CHARS).replace(Regex("(?<=\\d)[,_](?=\\d{3})"), "")

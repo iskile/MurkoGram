@@ -17,6 +17,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -698,6 +699,8 @@ public class UnreadSummaryHelper {
         private boolean recent;
         private String selfName = "";
         private String partError;
+        // the limit of the ChatGPT plan is used up
+        private boolean planLimit;
         // told by a note of its own if there is anything else to show
         private String blockedError;
         // how often a model has refused the text as too long, for this portion
@@ -1344,6 +1347,7 @@ public class UnreadSummaryHelper {
         private void requestSummary() {
             cancel();
             partError = null;
+            planLimit = false;
             blockedError = null;
             refused.clear();
             requestPart(0);
@@ -1375,7 +1379,8 @@ public class UnreadSummaryHelper {
                     return;
                 }
                 aiTask = null;
-                if (error instanceof AiCoreClient.RefusedException) {
+                planLimit |= error instanceof ChatGptClient.LimitException;
+                if (error instanceof AiCoreClient.RefusedException || error instanceof ChatGptClient.LimitException) {
                     refused.add(part.target.key);
                 }
                 if (error instanceof AiProtocol.TooLongException tooLong && !part.target.isDevice
@@ -1593,6 +1598,7 @@ public class UnreadSummaryHelper {
                 appendPortion(text, shown.get(i));
             }
             var notes = new SpannableStringBuilder(error == null ? note : LocaleController.formatString(R.string.AiSummaryMoreFailed, error));
+            appendPlanUsage(notes);
             if (error == null && limited != null && limited.getCanSaveLimit()) {
                 appendLimitHint(notes, limited);
             }
@@ -1774,6 +1780,14 @@ public class UnreadSummaryHelper {
             });
         }
 
+        /** After the text about the used up limit. */
+        private void appendPlanUsage(SpannableStringBuilder text) {
+            if (planLimit) {
+                text.append("\n");
+                appendAction(text, R.string.ChatGptUsage, () -> Browser.openUrlInSystemBrowser(fragment.getParentActivity(), ChatGptProtocol.USAGE_URL));
+            }
+        }
+
         private static void appendAction(SpannableStringBuilder text, int name, Runnable action) {
             int start = text.length();
             text.append(LocaleController.getString(name));
@@ -1785,7 +1799,9 @@ public class UnreadSummaryHelper {
                 message = LocaleController.getString(R.string.ErrorOccurred);
             }
             if (shown.isEmpty()) {
-                sheet.showError(message, retry);
+                var text = new SpannableStringBuilder(message);
+                appendPlanUsage(text);
+                sheet.showError(text, retry);
             } else {
                 // the summary of the newer messages stays
                 present(message, retry, -1);

@@ -98,6 +98,10 @@
         </intent>
         <package android:name="com.xiaomi.aiasst.vision"/>
         <package android:name="com.google.android.googlequicksearchbox"/>
+        <!-- the browser for the sign-in to ChatGPT -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="tg"/>
@@ -617,6 +621,10 @@
             android:exported="false" />
         <service
             android:name="tw.nekomimi.nekogram.summary.AiModelDownloadService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+        <service
+            android:name="tw.nekomimi.nekogram.summary.ChatGptLoginService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
         <!-- GPU drivers the on-device model loads itself; Android 12+ hides them from apps that do not ask. -->

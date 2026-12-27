@@ -37,6 +37,8 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
 
     public static final int TYPE_RESTRICTED = 0;
     public static final int TYPE_TARGET = 1;
+    /** The language of AI summaries: any one, whatever the translator can do. */
+    public static final int TYPE_SUMMARY = 2;
 
     private static final List<String> RESTRICTED_LIST = Arrays.asList(
             "af", "am", "ar", "az", "be", "bg", "bn", "bs", "ca", "ceb",
@@ -143,6 +145,14 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
         }, 300);
     }
 
+    /** A language for a list: empty is the one of the translator, "app" the one of the app. */
+    static CharSequence getName(String code) {
+        if (code.isEmpty()) {
+            return LocaleController.getString(R.string.AiSummaryLanguageTranslator);
+        }
+        return code.equals("app") ? LocaleController.getString(R.string.TranslationTargetApp) : Locale.forLanguageTag(code).getDisplayName();
+    }
+
     private String getCurrentTargetLanguage() {
         var language = Translator.getCurrentTargetLanguage();
         if (currentType == TYPE_RESTRICTED) {
@@ -157,7 +167,7 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
         }
         allLanguages.clear();
         Locale localeEn = Locale.forLanguageTag("en");
-        for (String languageCode : currentType == TYPE_RESTRICTED ? RESTRICTED_LIST : Translator.getCurrentTargetLanguages()) {
+        for (String languageCode : currentType != TYPE_TARGET ? RESTRICTED_LIST : Translator.getCurrentTargetLanguages()) {
             var localeInfo = new LocaleInfo(languageCode);
             Locale locale = Locale.forLanguageTag(languageCode);
             if (!TextUtils.isEmpty(locale.getScript())) {
@@ -173,6 +183,20 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
         }
         sortedLanguages.clear();
         sortedLanguages.addAll(allLanguages);
+        if (currentType == TYPE_SUMMARY) {
+            var first = new ArrayList<LocaleInfo>();
+            first.add(new LocaleInfo(""));
+            first.add(new LocaleInfo("app"));
+            for (var language : allLanguages) {
+                if (language.langCode.equals(NekoConfig.aiSummaryLanguage)) {
+                    first.add(language);
+                }
+            }
+            sortedLanguages.removeAll(first);
+            first.add(new LocaleInfo("shadow"));
+            sortedLanguages.addAll(0, first);
+            return;
+        }
         if (currentType == TYPE_TARGET) {
             sortedLanguages.add(0, new LocaleInfo("app"));
         }
@@ -209,7 +233,7 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        var factory = currentType == TYPE_TARGET ? TextRadioCellFactory.class : TextCheckbox2CellFactory.class;
+        var factory = currentType != TYPE_RESTRICTED ? TextRadioCellFactory.class : TextCheckbox2CellFactory.class;
         for (var locale : (searchWas ? searchResult : sortedLanguages)) {
             if (locale.langCode.equals("shadow")) {
                 items.add(UItem.asShadow(null));
@@ -217,13 +241,13 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
             }
             var item = UItem.ofFactory(factory);
             item.id = sortedLanguages.indexOf(locale);
-            if (locale.langCode.equals("app")) {
-                item.text = LocaleController.getString(R.string.TranslationTargetApp);
+            if (locale.langCode.isEmpty() || locale.langCode.equals("app")) {
+                item.text = getName(locale.langCode);
             } else {
                 item.text = locale.name;
                 item.subtext = locale.nameLocalized;
             }
-            item.checked = currentType == TYPE_RESTRICTED ? restrictedLanguages.contains(locale.langCode) : NekoConfig.translationTarget.equals(locale.langCode);
+            item.checked = currentType == TYPE_RESTRICTED ? restrictedLanguages.contains(locale.langCode) : (currentType == TYPE_SUMMARY ? NekoConfig.aiSummaryLanguage : NekoConfig.translationTarget).equals(locale.langCode);
             items.add(item);
         }
         items.add(UItem.asShadow(null));
@@ -253,6 +277,9 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
                 item.setChecked(!remove);
                 cell.setChecked(!remove);
                 getMessagesController().getTranslateController().checkRestrictedLanguagesUpdate();
+            } else if (currentType == TYPE_SUMMARY) {
+                NekoConfig.setAiSummaryLanguage(localeInfo.langCode);
+                finishFragment();
             } else {
                 NekoConfig.setTranslationTarget(localeInfo.langCode);
                 finishFragment();
@@ -277,7 +304,7 @@ public class NekoLanguagesSelectActivity extends BaseNekoSettingsActivity {
 
     @Override
     protected String getActionBarTitle() {
-        return currentType == TYPE_RESTRICTED ? LocaleController.getString(R.string.DoNotTranslate) : LocaleController.getString(R.string.TranslationTarget);
+        return currentType == TYPE_RESTRICTED ? LocaleController.getString(R.string.DoNotTranslate) : currentType == TYPE_SUMMARY ? LocaleController.getString(R.string.AiSummaryLanguage) : LocaleController.getString(R.string.TranslationTarget);
     }
 
     protected static class TextRadioCellFactory extends UItem.UItemFactory<TextRadioCell> {

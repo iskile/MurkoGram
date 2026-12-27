@@ -25,9 +25,6 @@ import java.util.concurrent.locks.ReentrantLock
 /** Asks the on-device model in [AiEngineService]. One question at a time. */
 internal object AiDeviceClient {
 
-    /** Longest answer in tokens. */
-    const val MAX_OUTPUT_TOKENS = 2048
-
     // a second summary soon after the first one does not load the model again
     private const val IDLE_MS = 60_000L
     // without any news from the model. Building the cache of the weights at the first start is slow
@@ -91,8 +88,13 @@ internal object AiDeviceClient {
     private var lastId = 0
 
     /** Tokens for the question and the answer together. More of them need more memory. */
-    val contextTokens: Int
-        get() = if (AiModelStore.memoryGb >= 10) 16384 else 8192
+    fun getContextTokens(model: AiDeviceModel): Int {
+        val room = if (AiModelStore.memoryGb >= 10) 16384 else 8192
+        return if (model.maxContextTokens > 0) minOf(room, model.maxContextTokens) else room
+    }
+
+    /** Longest question in tokens. */
+    fun getMaxPromptTokens(model: AiDeviceModel): Int = getContextTokens(model) - model.maxOutputTokens
 
     /** Ends the process of the model. UI thread. */
     fun stop() {
@@ -180,8 +182,8 @@ internal object AiDeviceClient {
                     message.data = Bundle().apply {
                         putString(AiEngineService.KEY_MODEL, AiModelStore.file(model).path)
                         putString(AiEngineService.KEY_CACHE, AiModelStore.cacheDirectory(model).path)
-                        putInt(AiEngineService.KEY_CONTEXT, contextTokens)
-                        putInt(AiEngineService.KEY_MAX_OUTPUT, MAX_OUTPUT_TOKENS)
+                        putInt(AiEngineService.KEY_CONTEXT, getContextTokens(model))
+                        putInt(AiEngineService.KEY_MAX_OUTPUT, model.maxOutputTokens)
                         putBoolean(AiEngineService.KEY_GPU, gpu)
                         putString(AiEngineService.KEY_SYSTEM, system)
                         putString(AiEngineService.KEY_USER, user)

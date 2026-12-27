@@ -70,6 +70,9 @@ object AiCoreClient {
     /** AICore takes no more questions for now, whatever they are. */
     class RefusedException internal constructor(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+    /** The content filter of AICore has stopped this question or its answer. Another question can pass. */
+    class BlockedException internal constructor(message: String, cause: Throwable? = null) : IOException(message, cause)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     // changed on the UI thread
@@ -247,6 +250,9 @@ object AiCoreClient {
                     GenAiException.ErrorCode.BUSY,
                     GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED,
                     GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> RefusedException(describe(model, e), e)
+                    GenAiException.ErrorCode.REQUEST_PROCESSING_ERROR,
+                    GenAiException.ErrorCode.RESPONSE_PROCESSING_ERROR,
+                    GenAiException.ErrorCode.RESPONSE_GENERATION_ERROR -> BlockedException(describe(model, e), e)
                     else -> IOException(describe(model, e), e)
                 }
             }

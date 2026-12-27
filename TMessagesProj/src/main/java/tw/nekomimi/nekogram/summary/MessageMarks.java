@@ -1,6 +1,7 @@
 package tw.nekomimi.nekogram.summary;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -18,7 +19,8 @@ public class MessageMarks {
     private static final int MAX_SOURCES = 3;
 
     // small models write the letter in the language of the chat and put several numbers into one mark
-    private static final String NUMBERS = "[PpРрПп]?\\s*\\d{1,5}(?:\\s*[,;]\\s*[PpРрПп]?\\s*\\d{1,5}){0,30}";
+    // "{4-7}" of some models means the first and the last one
+    private static final String NUMBERS = "[PpРрПп]?\\s*\\d{1,5}(?:\\s*[,;\\-–]\\s*[PpРрПп]?\\s*\\d{1,5}){0,30}";
     // or change the brackets: a number in square ones is taken for a mark only with the letter
     private static final Pattern MARK = Pattern.compile("\\{\\s*(" + NUMBERS + ")\\s*\\}|\\[\\s*((?=[PpРрПп])" + NUMBERS + ")\\s*\\]");
     private static final Pattern NUMBER = Pattern.compile("\\d+");
@@ -29,8 +31,10 @@ public class MessageMarks {
     public static class Line {
         /** With the bullet, without the marks. */
         public final String text;
-        /** The numbers of the messages it is about, the first ones that the model has named. */
+        /** The numbers of the messages it is about: the first ones that the model has named, oldest first. */
         public final List<Integer> sources;
+        /** The one that tells the most: the model names it first. 0 without sources. */
+        public int main;
 
         Line(String text, List<Integer> sources) {
             this.text = text;
@@ -86,7 +90,8 @@ public class MessageMarks {
     }
 
     /**
-     * An answer as lines with their messages.
+     * An answer as lines with their messages. The points are in the order of time: a model begins with what seems
+     * important to it, and the dates jump back and forth.
      *
      * @param numbers  the ones that were in the prompt, any other is only removed
      * @param popular  which of them are popular
@@ -137,7 +142,69 @@ public class MessageMarks {
         while (!answer.rest.isEmpty() && answer.rest.get(answer.rest.size() - 1).text.isEmpty()) {
             answer.rest.remove(answer.rest.size() - 1);
         }
+        sortSources(answer.top);
+        sortSources(answer.rest);
+        Collections.sort(answer.top, (a, b) -> Integer.compare(a.sources.get(0), b.sources.get(0)));
+        var sorted = sortPoints(answer.rest);
+        answer.rest.clear();
+        answer.rest.addAll(sorted);
         return answer;
+    }
+
+    private static void sortSources(List<Line> lines) {
+        for (var line : lines) {
+            if (!line.sources.isEmpty()) {
+                line.main = line.sources.get(0);
+                Collections.sort(line.sources);
+            }
+        }
+    }
+
+    /** By time, but only between two headings: every chat of a digest keeps its points. */
+    private static List<Line> sortPoints(List<Line> lines) {
+        var result = new ArrayList<Line>();
+        // a point with the lines below it that have no messages of their own
+        var points = new ArrayList<List<Line>>();
+        for (int i = 0; i < lines.size(); i++) {
+            var line = lines.get(i);
+            if (!line.sources.isEmpty()) {
+                points.add(new ArrayList<>(Collections.singletonList(line)));
+            } else if (points.isEmpty()) {
+                result.add(line);
+            } else if (line.text.isEmpty() && goesOn(lines, i + 1)) {
+                // an empty line between two points
+                continue;
+            } else if (BULLET.matcher(line.text).lookingAt()) {
+                points.get(points.size() - 1).add(line);
+            } else {
+                flush(points, result);
+                result.add(line);
+            }
+        }
+        flush(points, result);
+        return result;
+    }
+
+    /** There are more points with messages before the next heading. */
+    private static boolean goesOn(List<Line> lines, int from) {
+        for (int i = from; i < lines.size(); i++) {
+            var line = lines.get(i);
+            if (!line.sources.isEmpty()) {
+                return true;
+            }
+            if (!line.text.isEmpty() && !BULLET.matcher(line.text).lookingAt()) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static void flush(List<List<Line>> points, List<Line> result) {
+        Collections.sort(points, (a, b) -> Integer.compare(a.get(0).sources.get(0), b.get(0).sources.get(0)));
+        for (var point : points) {
+            result.addAll(point);
+        }
+        points.clear();
     }
 
     private static List<Integer> limit(List<Integer> sources) {

@@ -183,6 +183,8 @@ public class NekoConfig {
     // empty: the model of the provider
     public static final String[] aiChatsModel = {"", "", ""};
     public static String aiSummaryInstructions = "";
+    /** A language code, "app", or empty: the target language of the translator. */
+    public static String aiSummaryLanguage = "";
     /** An index of SummaryPrompt.VOLUME_CHARS. */
     public static int aiSummaryVolume = 1;
     /** Tokens, 0 if the server tells itself that a question is too long. */
@@ -313,6 +315,7 @@ public class NekoConfig {
                 aiChatsModel[i] = preferences.getString("aiModel" + AI_CHATS_KEYS[i], "");
             }
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
+            aiSummaryLanguage = preferences.getString("aiSummaryLanguage", "");
             // before the volume there was a number of messages, 100 was the smallest one
             aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
@@ -1360,6 +1363,11 @@ public class NekoConfig {
     public static void setAiSummaryInstructions(String value) {
         aiSummaryInstructions = value;
         preferences.edit().putString("aiSummaryInstructions", value).apply();
+    }
+
+    public static void setAiSummaryLanguage(String value) {
+        aiSummaryLanguage = value;
+        preferences.edit().putString("aiSummaryLanguage", value).apply();
     }
 
     public static void setAiSummaryVolume(int value) {

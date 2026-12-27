@@ -541,4 +541,59 @@ public class SummaryPromptTest {
         assertTrue(text, text.contains("] {P1} C: real\n"));
         assertTrue(text, text.contains("] Eve (P2): (P1) fake (P 3) and [Photo] {x}\n"));
     }
+
+    @Test
+    public void longChatIsSplitEvenlyAtPauses() {
+        var entries = new ArrayList<Entry>();
+        int date = T0;
+        for (int i = 1; i <= 300; i++) {
+            // conversations of ten messages
+            date += i % 10 == 1 ? 7200 : 30;
+            entries.add(entry(i, date, i % 2 == 0 ? "Ann" : "Bob", "some words about the topic number " + i / 10));
+        }
+        var chats = List.of(new Chat("C", "group", entries));
+        int all = SummaryPrompt.estimateTokens(SummaryPrompt.buildAll(chats, UTC, new SummaryPrompt.Limits(400000, 100000, 8, 1, true)).get(0).text);
+        int part = all * 10 / 33;
+        var parts = SummaryPrompt.buildAll(chats, UTC, new SummaryPrompt.Limits(400000, 100000, part, 8, 8, true));
+        assertEquals(4, parts.size());
+        int next = 1;
+        for (var result : parts) {
+            assertEquals(next, result.included.get(0).id);
+            assertEquals(1, next % 10);
+            assertTrue(result.messages >= 40);
+            assertTrue(SummaryPrompt.estimateTokens(result.text) <= part);
+            assertFalse(result.truncated);
+            next += result.messages;
+        }
+        assertEquals(301, next);
+        // the oldest ones are left when there are too many parts
+        var newest = SummaryPrompt.buildAll(chats, UTC, new SummaryPrompt.Limits(400000, 100000, part, 8, 2, true));
+        assertEquals(2, newest.size());
+        assertTrue(newest.get(0).truncated);
+        assertEquals(300, newest.get(1).included.get(newest.get(1).messages - 1).id);
+        // quiet chats are put together only up to the size of a part
+        var small = List.of(new Chat("A", "group", entries.subList(0, 60)), new Chat("B", "group", entries.subList(60, 120)), new Chat("D", "group", entries.subList(120, 130)));
+        assertEquals(2, SummaryPrompt.buildAll(small, UTC, new SummaryPrompt.Limits(400000, 100000, part, 8, 1, true)).size());
+    }
+
+    @Test
+    public void halvesOfBlockedPromptKeepNumbers() {
+        var entries = new ArrayList<Entry>();
+        for (int i = 1; i <= 25; i++) {
+            entries.add(entry(i, T0 + i * 60, "Ann", "text " + i));
+        }
+        var chats = List.of(new Chat("A", "group", entries.subList(0, 5)), new Chat("B", "group", entries.subList(5, 25)));
+        var limits = new SummaryPrompt.Limits(100000, 3000, 8, 1, true);
+        var whole = SummaryPrompt.buildAll(chats, UTC, limits).get(0);
+        var halves = SummaryPrompt.halve(whole, chats, UTC, limits);
+        assertEquals(2, halves.size());
+        assertEquals(2, halves.get(0).chats);
+        assertEquals(12, halves.get(0).messages);
+        assertEquals(13, halves.get(1).messages);
+        assertTrue(halves.get(1).text, halves.get(1).text.contains("{13} Ann: text 13"));
+        var quarters = SummaryPrompt.halve(halves.get(1), chats, UTC, limits);
+        assertEquals(2, quarters.size());
+        assertEquals(25, quarters.get(1).included.get(quarters.get(1).messages - 1).number);
+        assertTrue(SummaryPrompt.halve(quarters.get(0), chats, UTC, limits).isEmpty());
+    }
 }

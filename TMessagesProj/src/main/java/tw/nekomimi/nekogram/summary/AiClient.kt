@@ -53,6 +53,19 @@ object AiClient {
     }
 
     // by Target.key, until the app is closed: how long a question may be, in estimated tokens, and the context the model has
+    // a model on the device gets a long chat in parts of about a hundred messages
+    private const val DEVICE_PART_TOKENS = 3000
+    // of the instructions and the template of a question, about
+    private const val DEVICE_SYSTEM_TOKENS = 800
+    // of all the parts, by NekoConfig.aiSummaryVolume: small, medium, large
+    private val DEVICE_VOLUME_TOKENS = intArrayOf(9000, 15000, 24000)
+
+    /** A model with a small context gets as many messages as the others, in more parts. */
+    internal fun getDeviceParts(volume: Int, maxPromptTokens: Int): Int {
+        val part = minOf(DEVICE_PART_TOKENS, maxPromptTokens - DEVICE_SYSTEM_TOKENS)
+        return (DEVICE_VOLUME_TOKENS[volume] + part - 1) / part
+    }
+
     private val learnedPrompts = ConcurrentHashMap<String, Int>()
     private val learnedContexts = ConcurrentHashMap<String, Int>()
 
@@ -102,7 +115,7 @@ object AiClient {
         val maxPromptTokens: Int
             get() = when {
                 isAiCore -> AiCoreClient.getMaxPromptTokens(AiCoreModel.byId(model))
-                isDevice -> AiDeviceClient.contextTokens - AiDeviceClient.MAX_OUTPUT_TOKENS
+                isDevice -> AiDeviceClient.getMaxPromptTokens(AiDeviceModel.byId(model))
                 else -> {
                     val context = if (isOpenAi) NekoConfig.aiOpenAiContext else 0
                     listOf(if (context > 0) AiProtocol.promptTokens(context) else 0, learnedPrompts[key] ?: 0).filter { it > 0 }.minOrNull() ?: 0
@@ -128,9 +141,18 @@ object AiClient {
             }
         }
 
-        /** How many questions one long chat may take: the context of AICore holds only about a hundred messages. */
+        /** How many questions one long chat may take. */
         @JvmField
-        val maxParts = if (isAiCore) 6 else 1
+        val maxParts = when {
+            // more of them in a row can be refused to save the battery
+            isAiCore -> 6
+            isDevice -> getDeviceParts(NekoConfig.aiSummaryVolume, maxPromptTokens)
+            else -> 1
+        }
+
+        /** Longest part of a chat in tokens, 0 if it takes the whole prompt, see [SummaryPrompt.Limits]. */
+        @JvmField
+        val partTokens = if (isDevice && !isAiCore) DEVICE_PART_TOKENS else 0
 
         /** Why [isReady] is false. */
         val notReadyText: String
@@ -156,6 +178,17 @@ object AiClient {
             return Target(NekoConfig.aiProvider, NekoConfig.getAiModel(NekoConfig.aiProvider))
         }
         return Target(own, NekoConfig.aiChatsModel[chats].ifEmpty { NekoConfig.getAiModel(own) })
+    }
+
+    /** The downloaded model for what the filter of AICore blocks: the messages stay on the phone. Null if there is none. */
+    @JvmStatic
+    fun getUnfilteredDeviceTarget(): Target? {
+        if (!AiModelStore.isSupported) {
+            return null
+        }
+        val chosen = AiDeviceModel.byId(NekoConfig.aiDeviceModel)
+        val model = (listOf(chosen) + AiDeviceModel.entries).firstOrNull { AiModelStore.isReady(it) } ?: return null
+        return Target(NekoConfig.AI_PROVIDER_DEVICE, model.id)
     }
 
     @JvmStatic

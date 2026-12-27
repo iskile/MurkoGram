@@ -367,6 +367,10 @@
     <string name="AiProviderAbout">Requests go straight from your device to the selected provider with your own API key.</string>
     <string name="AiSummary">AI summary</string>
     <string name="AiSummaryUnread">Summarize unread</string>
+    <string name="AiSummaryLanguage">Language</string>
+    <string name="AiSummaryLanguageTranslator">Same as the translator</string>
+    <string name="AiSummaryBlockedOther">Content filter of %1$s blocked messages: %2$d. %3$s summarized them on the phone.</string>
+    <string name="AiSummaryBlocked">Content filter of %1$s blocked messages: %2$d, they are not in the summary. Download Gemma in the AI settings, and it will summarize such messages.</string>
     <string name="AiSummaryInstructions">Extra instructions</string>
     <string name="AiSummaryInstructionsHint">For example: keep it under 5 points</string>
     <string name="AiSummarySkipMuted">Skip muted chats in folder summaries</string>
@@ -395,7 +399,7 @@
     <string name="AiChatsChannels">Channels</string>
     <string name="AiChatsModel">%1$s: model</string>
     <string name="AiChatsAbout">A provider of its own for every type of chats. In folder summaries each model gets only the chats of its types. Bots and Saved Messages count as private chats.</string>
-    <string name="AiDeviceAbout">The model answers without the internet, and the text of your chats does not leave the phone. It is less accurate than cloud models and uses more battery. E4B answers better than E2B, but is slower and needs more memory. The model is downloaded once from huggingface.co.</string>
+    <string name="AiDeviceAbout">The model answers without the internet, and the text of your chats does not leave the phone. It is less accurate than cloud models and uses more battery. Gemma 4 E4B answers better than E2B, but is slower and needs more memory. Qwen3.5 4B is about as good as E4B, also in Ukrainian, and groups the topics better, but reads the chat in shorter parts and is made for the GPU. The model is downloaded once from huggingface.co.</string>
     <string name="AiDeviceUnsupported">On-device models need a 64-bit device with Android 7 or newer.</string>
     <string name="AiDeviceGpu">Use the GPU</string>
     <string name="AiDeviceDownload">Not downloaded, %1$s</string>
@@ -430,7 +434,7 @@
     <string name="AiCoreBusy">%1$s is busy now. Try again in a few minutes.</string>
     <string name="AiCoreQuota">Android has paused %1$s for this app to save the battery. Try again later, or choose another model.</string>
     <string name="AiCoreBackground">%1$s works only while the app is open on the screen. Try again and do not leave the app.</string>
-    <string name="AiCoreRefused">%1$s refused to summarize these messages: its content filter did not let them through. Choose another model for this type of chats.</string>
+    <string name="AiCoreRefused">%1$s refused to summarize these messages: its content filter did not let them through. Download Gemma in the AI settings: it has no such filter and will summarize such messages, also on the phone.</string>
     <string name="AiCoreTooLong">The messages are too long for %1$s. Choose a smaller volume or another model.</string>
     <string name="AiCoreNoSpace">There is not enough free space for %1$s.</string>
     <string name="AiSummaryConfirmDevice">Chats summarized on this device: %1$d. Their text is not sent anywhere.</string>

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -33,6 +34,8 @@ public class SummaryPrompt {
     private static final int MAX_INSTRUCTIONS_CHARS = 2000;
     private static final int MAX_TOLD_CHARS = 6000;
 
+    /** See {@link #halve}. */
+    private static final int MIN_HALF_MESSAGES = 5;
     /** The sender of the user's own messages. */
     private static final String USER = "THE USER";
     /** Stands for the user in the lists of people with one name. */
@@ -81,11 +84,16 @@ public class SummaryPrompt {
     /**
      * @param maxChars   of all the chats together, or of one prompt if there is maxTokens
      * @param maxTokens  of one prompt, 0 if only maxChars limits it
+     * @param partTokens a longer chat is split into prompts of this size, and chats are put together only up to it: a
+     *                   small model names every topic of a short text and says something vague about a long one
      * @param maxChats   in one prompt
      * @param maxParts   how many prompts one long chat may take
      * @param basicPlane see {@link #basicPlane}
      */
-    public record Limits(int maxChars, int maxTokens, int maxChats, int maxParts, boolean basicPlane) {
+    public record Limits(int maxChars, int maxTokens, int partTokens, int maxChats, int maxParts, boolean basicPlane) {
+        public Limits(int maxChars, int maxTokens, int maxChats, int maxParts, boolean basicPlane) {
+            this(maxChars, maxTokens, maxTokens, maxChats, maxParts, basicPlane);
+        }
     }
 
     public static class Chat {
@@ -250,6 +258,45 @@ public class SummaryPrompt {
         return fill(chats, timeZone, limits);
     }
 
+    /**
+     * The messages of a prompt as two prompts, the older half first: a content filter that stops the whole one can let
+     * a half through. The messages keep their numbers. Empty if there are too few of them.
+     *
+     * @param chats the ones that the prompt was made of
+     */
+    public static List<Result> halve(Result prompt, List<Chat> chats, TimeZone timeZone, Limits limits) {
+        var included = new HashSet<>(prompt.included);
+        if (included.size() < 2 * MIN_HALF_MESSAGES) {
+            return Collections.emptyList();
+        }
+        var halves = new ArrayList<List<Chat>>();
+        halves.add(new ArrayList<>());
+        halves.add(new ArrayList<>());
+        int position = 0;
+        for (var chat : chats) {
+            var entries = new ArrayList<Entry>();
+            for (var entry : chat.entries) {
+                if (included.contains(entry)) {
+                    entries.add(entry);
+                }
+            }
+            Collections.sort(entries, (a, b) -> Integer.compare(a.id, b.id));
+            int middle = Math.max(0, Math.min(entries.size(), included.size() / 2 - position));
+            position += entries.size();
+            if (middle > 0) {
+                halves.get(0).add(new Chat(chat.title, chat.type, new ArrayList<>(entries.subList(0, middle)), chat.selfName));
+            }
+            if (middle < entries.size()) {
+                halves.get(1).add(new Chat(chat.title, chat.type, new ArrayList<>(entries.subList(middle, entries.size())), chat.selfName));
+            }
+        }
+        var results = new ArrayList<Result>();
+        for (var half : halves) {
+            results.addAll(fill(half, timeZone, limits));
+        }
+        return results;
+    }
+
     /** Every message has a number of its own, whatever prompt it gets into. */
     private static void setNumbers(List<Chat> chats) {
         int number = 0;
@@ -273,14 +320,36 @@ public class SummaryPrompt {
         var rest = new ArrayList<>(chat.entries);
         Collections.sort(rest, (a, b) -> Integer.compare(a.id, b.id));
         int position = pieces.size();
+        int maxTokens = Math.min(limits.maxTokens, limits.partTokens);
+        int tokens = finish(build(Collections.singletonList(chat), timeZone, Integer.MAX_VALUE), limits);
+        int count = (tokens + maxTokens - 1) / maxTokens;
+        if (count > 1 && count <= limits.maxParts) {
+            // equal parts, not full ones and a few messages in the last
+            maxTokens = Math.min(maxTokens, tokens / count * 6 / 5 + 100);
+        }
+        var partLimits = new Limits(limits.maxChars, maxTokens, limits.maxChats, 1, limits.basicPlane);
         for (int part = 0; part < limits.maxParts && !rest.isEmpty(); part++) {
-            var results = fill(Collections.singletonList(new Chat(chat.title, chat.type, rest, chat.selfName)), timeZone, limits);
+            var results = fill(Collections.singletonList(new Chat(chat.title, chat.type, rest, chat.selfName)), timeZone, partLimits);
             // the newest ones that fit
-            int first = rest.size() - results.get(0).messages;
+            int first = getPause(rest, rest.size() - results.get(0).messages);
             pieces.add(position, new Chat(chat.title, chat.type, new ArrayList<>(rest.subList(first, rest.size())), chat.selfName));
             rest.subList(first, rest.size()).clear();
         }
         return !rest.isEmpty();
+    }
+
+    /** The longest pause among the oldest messages of a part: a conversation is rather not torn in two. */
+    private static int getPause(List<Entry> entries, int first) {
+        if (first == 0) {
+            return 0;
+        }
+        int best = first;
+        for (int i = first + 1; i <= first + (entries.size() - first) / 6; i++) {
+            if (entries.get(i).date - entries.get(i - 1).date > entries.get(best).date - entries.get(best - 1).date) {
+                best = i;
+            }
+        }
+        return best;
     }
 
     private static List<Result> fill(List<Chat> chats, TimeZone timeZone, Limits limits) {
@@ -314,7 +383,7 @@ public class SummaryPrompt {
                     break;
                 }
             }
-            if (last != null && last.chats < limits.maxChats && lastTokens + tokens + 1 <= maxTokens) {
+            if (last != null && last.chats < limits.maxChats && lastTokens + tokens + 1 <= Math.min(maxTokens, limits.partTokens)) {
                 last.text += "\n" + result.text;
                 last.chats += result.chats;
                 last.messages += result.messages;

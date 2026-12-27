@@ -360,6 +360,10 @@
     <string name="AiProviderAbout">Запити надсилаються напряму з вашого пристрою до обраного провайдера з вашим API-ключем.</string>
     <string name="AiSummary">AI-підсумок</string>
     <string name="AiSummaryUnread">Підсумувати непрочитане</string>
+    <string name="AiSummaryLanguage">Мова</string>
+    <string name="AiSummaryLanguageTranslator">Як у перекладачі</string>
+    <string name="AiSummaryBlockedOther">Фільтр вмісту %1$s заблокував повідомлень: %2$d. Їх підсумувала %3$s на телефоні.</string>
+    <string name="AiSummaryBlocked">Фільтр вмісту %1$s заблокував повідомлень: %2$d, у підсумку їх немає. Завантажте Gemma в налаштуваннях AI — вона підсумує такі повідомлення.</string>
     <string name="AiSummaryInstructions">Додаткові інструкції</string>
     <string name="AiSummaryInstructionsHint">Наприклад: не більше 5 пунктів</string>
     <string name="AiSummarySkipMuted">Пропускати чати без звуку в підсумках папок</string>
@@ -388,7 +392,7 @@
     <string name="AiChatsChannels">Канали</string>
     <string name="AiChatsModel">%1$s: модель</string>
     <string name="AiChatsAbout">Для кожного типу чатів можна обрати свого провайдера. У підсумку папки кожна модель отримує лише чати своїх типів. Боти й «Збережене» вважаються особистими чатами.</string>
-    <string name="AiDeviceAbout">Модель відповідає без інтернету, і текст чатів не покидає телефон. Вона менш точна за хмарні та більше витрачає батарею. E4B відповідає краще за E2B, але повільніша й потребує більше пам’яті. Модель завантажується один раз із huggingface.co.</string>
+    <string name="AiDeviceAbout">Модель відповідає без інтернету, і текст чатів не покидає телефон. Вона менш точна за хмарні та більше витрачає батарею. Gemma 4 E4B відповідає краще за E2B, але повільніша й потребує більше пам’яті. Qwen3.5 4B приблизно така ж добра, як E4B, зокрема українською, і краще групує теми, але читає чат коротшими частинами й розрахована на GPU. Модель завантажується один раз із huggingface.co.</string>
     <string name="AiDeviceUnsupported">Моделі на пристрої потребують 64-бітного пристрою з Android 7 або новішим.</string>
     <string name="AiDeviceGpu">Використовувати GPU</string>
     <string name="AiDeviceDownload">Не завантажено, %1$s</string>
@@ -423,7 +427,7 @@
     <string name="AiCoreBusy">%1$s зараз зайнята. Спробуйте за кілька хвилин.</string>
     <string name="AiCoreQuota">Android призупинив %1$s для цього застосунку, щоб заощадити батарею. Спробуйте пізніше або виберіть іншу модель.</string>
     <string name="AiCoreBackground">%1$s працює, лише поки застосунок відкрито на екрані. Спробуйте ще раз і не виходьте з нього.</string>
-    <string name="AiCoreRefused">%1$s відмовилася підсумовувати ці повідомлення: їх не пропустив її фільтр вмісту. Виберіть іншу модель для цього типу чатів.</string>
+    <string name="AiCoreRefused">%1$s відмовилася підсумовувати ці повідомлення: їх не пропустив її фільтр вмісту. Завантажте Gemma в налаштуваннях AI: вона не має такого фільтра й підсумує їх теж на телефоні.</string>
     <string name="AiCoreTooLong">Повідомлення задовгі для %1$s. Виберіть менший обсяг або іншу модель.</string>
     <string name="AiCoreNoSpace">Недостатньо вільного місця для %1$s.</string>
     <string name="AiSummaryConfirmDevice">Чатів, які підсумує модель на пристрої: %1$d. Їхній текст нікуди не надсилається.</string>

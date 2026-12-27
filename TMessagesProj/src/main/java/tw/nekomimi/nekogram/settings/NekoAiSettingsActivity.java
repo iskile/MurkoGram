@@ -61,6 +61,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int coreRows = nextRows(AiCoreModel.values().length);
 
     private final int volumeRow = rowId++;
+    private final int languageRow = rowId++;
     private final int instructionsRow = rowId++;
     private final int skipMutedRow = rowId++;
     private final int skipPostsRow = rowId++;
@@ -94,6 +95,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         super.onResume();
         // the model could be downloaded or removed in the meantime, also by another app
         refreshCoreModels();
+        if (listView != null) {
+            // the language is chosen on a screen of its own
+            listView.adapter.update(false);
+        }
     }
 
     private static void refreshCoreModels() {
@@ -264,6 +269,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiSummary)));
         items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
+        items.add(TextSettingsCellFactory.of(languageRow, LocaleController.getString(R.string.AiSummaryLanguage), NekoLanguagesSelectActivity.getName(NekoConfig.aiSummaryLanguage)).slug("aiSummaryLanguage"));
         items.add(TextSettingsCellFactory.of(instructionsRow, LocaleController.getString(R.string.AiSummaryInstructions), getInstructionsValue()).slug("aiSummaryInstructions"));
         items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
         items.add(UItem.asCheck(skipPostsRow, LocaleController.getString(R.string.AiSummarySkipPosts)).slug("aiSummarySkipPosts").setChecked(NekoConfig.aiSummarySkipPosts));
@@ -518,6 +524,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 item.textValue = LocaleController.getString(VOLUMES[i]);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
+        } else if (id == languageRow) {
+            presentFragment(new NekoLanguagesSelectActivity(NekoLanguagesSelectActivity.TYPE_SUMMARY));
         } else if (id == instructionsRow) {
             showInput(LocaleController.getString(R.string.AiSummaryInstructions), NekoConfig.aiSummaryInstructions, LocaleController.getString(R.string.AiSummaryInstructionsHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE, true, null, value -> {
                 NekoConfig.setAiSummaryInstructions(value);

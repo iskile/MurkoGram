@@ -64,6 +64,8 @@ public class UnreadSummaryHelper {
 
     // a small model mixes up the chats when there are many of them in one prompt
     private static final int DEVICE_CHATS_PER_PROMPT = 8;
+    // how many questions of a summary are asked again in halves: AICore limits the number of questions
+    private static final int MAX_HALVED = 8;
     // the marks of the turns that the model's template adds
     private static final int PROMPT_TEMPLATE_TOKENS = 100;
     private static final int MIN_PROMPT_TOKENS = 500;
@@ -221,7 +223,18 @@ public class UnreadSummaryHelper {
 
     private static String getKey(int account, String key) {
         // another user can log in on the place of this one
-        return UserConfig.getInstance(account).getClientUserId() + "|" + key;
+        return UserConfig.getInstance(account).getClientUserId() + "|" + getLanguage() + "|" + key;
+    }
+
+    /** English name of the language of the summaries. */
+    private static String getLanguage() {
+        String code = NekoConfig.aiSummaryLanguage.isEmpty() ? NekoConfig.translationTarget : NekoConfig.aiSummaryLanguage;
+        if (!TextUtils.isEmpty(code) && !"app".equals(code)) {
+            // with the country or the script: they tell apart the kinds of Portuguese and Chinese
+            return Locale.forLanguageTag(code.replace('_', '-')).getDisplayName(Locale.ENGLISH);
+        }
+        var locale = LocaleController.getInstance().getCurrentLocale();
+        return locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
     }
 
     private static String getChatKey(long dialogId, long topicId) {
@@ -590,14 +603,61 @@ public class UnreadSummaryHelper {
         // null when it is not needed any more
         String user;
         final SummaryPrompt.Result prompt;
+        private final String told;
+        // what the prompt was made of, null when it is not needed any more
+        private List<SummaryPrompt.Chat> chats;
+        // the model whose content filter has not let these messages through
+        AiClient.Target blockedBy;
         String answer;
         boolean cut;
 
-        Part(AiClient.Target target, String system, String told, SummaryPrompt.Result prompt) {
+        Part(AiClient.Target target, String system, String told, SummaryPrompt.Result prompt, List<SummaryPrompt.Chat> chats) {
             this.target = target;
             this.system = system;
+            this.told = told;
             this.user = told + prompt.text;
             this.prompt = prompt;
+            this.chats = chats;
+        }
+
+        /** The same question to another model on the phone, in halves if it is too long for that one. */
+        ArrayList<Part> to(AiClient.Target other) {
+            int room = getRoom(other);
+            var parts = new ArrayList<Part>();
+            if (SummaryPrompt.estimateTokens(prompt.text) > room) {
+                parts = halve(other, room);
+            }
+            if (parts.isEmpty()) {
+                parts.add(new Part(other, system, told, prompt, chats));
+            }
+            for (var part : parts) {
+                part.blockedBy = target;
+            }
+            return parts;
+        }
+
+        /** Empty if there are too few messages. */
+        ArrayList<Part> halve() {
+            return halve(target, getRoom(target));
+        }
+
+        private int getRoom(AiClient.Target target) {
+            return Math.max(MIN_PROMPT_TOKENS, target.getMaxPromptTokens() - SummaryPrompt.estimateTokens(system) - SummaryPrompt.estimateTokens(told) - PROMPT_TEMPLATE_TOKENS);
+        }
+
+        private ArrayList<Part> halve(AiClient.Target target, int maxTokens) {
+            var limits = new SummaryPrompt.Limits(Integer.MAX_VALUE, maxTokens, DEVICE_CHATS_PER_PROMPT, 1, true);
+            var parts = new ArrayList<Part>();
+            for (var half : SummaryPrompt.halve(prompt, chats, TimeZone.getDefault(), limits)) {
+                parts.add(new Part(target, system, told, half, chats));
+            }
+            return parts;
+        }
+
+        void release() {
+            user = null;
+            chats = null;
+            prompt.text = null;
         }
     }
 
@@ -638,8 +698,12 @@ public class UnreadSummaryHelper {
         private boolean recent;
         private String selfName = "";
         private String partError;
+        // told by a note of its own if there is anything else to show
+        private String blockedError;
         // how often a model has refused the text as too long, for this portion
         private final HashMap<String, Integer> shortened = new HashMap<>();
+        // more questions than planned because of a content filter, for this portion
+        private int halved;
         // its limit can be saved in the settings
         private AiClient.Target limited;
         // models that take no more questions for now
@@ -917,6 +981,9 @@ public class UnreadSummaryHelper {
         private int getMaxChars(AiClient.Target target) {
             int volume = SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume];
             int tokens = target.getMaxPromptTokens();
+            if (kind == KIND_CHAT && target.partTokens > 0) {
+                tokens = Math.min(tokens, target.partTokens);
+            }
             // a token is about three letters of English and less of the other languages
             return tokens == 0 ? volume : (int) Math.min(volume, 3L * tokens * target.maxParts);
         }
@@ -1065,6 +1132,7 @@ public class UnreadSummaryHelper {
         private void summarize() {
             portion = new Portion();
             shortened.clear();
+            halved = 0;
             var self = UserConfig.getInstance(account).getCurrentUser();
             selfName = self == null ? "" : UserObject.getUserName(self);
             for (var source : sources) {
@@ -1124,14 +1192,14 @@ public class UnreadSummaryHelper {
                     posts |= entry.context;
                 }
             }
-            var locale = LocaleController.getInstance().getCurrentLocale();
-            String language = locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
+            String language = getLanguage();
             int maxTokens = target.getMaxPromptTokens();
             String told = getTold(target, maxTokens);
             String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, personal, false, posts, !told.isEmpty(), NekoConfig.aiSummaryInstructions);
             String systemMarked = kind != KIND_CHAT ? system : SummaryPrompt.system(language, selfName, false, personal, true, posts, !told.isEmpty(), NekoConfig.aiSummaryInstructions);
             int room = maxTokens == 0 ? 0 : Math.max(MIN_PROMPT_TOKENS, maxTokens - SummaryPrompt.estimateTokens(systemMarked) - SummaryPrompt.estimateTokens(told) - PROMPT_TEMPLATE_TOKENS);
-            var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume], room,
+            int partTokens = target.partTokens > 0 ? Math.min(target.partTokens, room) : room;
+            var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume], room, partTokens,
                     target.isDevice ? DEVICE_CHATS_PER_PROMPT : DIGEST_MAX_CHATS, kind == KIND_CHAT ? target.maxParts : 1, target.isDevice);
             var prompts = SummaryPrompt.buildAll(chats, TimeZone.getDefault(), limits);
             if (kind == KIND_CHAT) {
@@ -1146,7 +1214,7 @@ public class UnreadSummaryHelper {
             var parts = new ArrayList<Part>();
             for (var prompt : prompts) {
                 if (prompt.chats > 0) {
-                    parts.add(new Part(target, getPopular(prompt).isEmpty() ? system : systemMarked, told, prompt));
+                    parts.add(new Part(target, getPopular(prompt).isEmpty() ? system : systemMarked, told, prompt, chats));
                 }
             }
             return parts;
@@ -1276,6 +1344,7 @@ public class UnreadSummaryHelper {
         private void requestSummary() {
             cancel();
             partError = null;
+            blockedError = null;
             refused.clear();
             requestPart(0);
         }
@@ -1318,10 +1387,19 @@ public class UnreadSummaryHelper {
                     requestPart(0);
                     return;
                 }
+                if (error instanceof AiCoreClient.BlockedException && replaceBlocked(current)) {
+                    requestPart(current);
+                    return;
+                }
                 if (error != null || answer == null) {
                     // the other models can still answer
                     String message = error == null ? null : error.getLocalizedMessage();
-                    partError = TextUtils.isEmpty(message) ? LocaleController.getString(R.string.ErrorOccurred) : message;
+                    message = TextUtils.isEmpty(message) ? LocaleController.getString(R.string.ErrorOccurred) : message;
+                    if (error instanceof AiCoreClient.BlockedException) {
+                        blockedError = message;
+                    } else {
+                        partError = message;
+                    }
                 } else {
                     part.answer = SummaryPrompt.nameUser(answer.getText(), selfName);
                     part.cut = answer.getCut();
@@ -1332,6 +1410,56 @@ public class UnreadSummaryHelper {
                 }
                 requestPart(current + 1);
             });
+        }
+
+        /**
+         * The content filter of AICore stops a whole question because of a few messages, and news about a war at all.
+         * The downloaded model has no such filter and gets the question instead, also on the phone. Without it the
+         * question is asked in halves, so that only the messages around the stopped ones are lost.
+         */
+        private boolean replaceBlocked(int index) {
+            var part = portion.parts.get(index);
+            var other = AiClient.getUnfilteredDeviceTarget();
+            if (other != null) {
+                portion.parts.remove(index);
+                portion.parts.addAll(index, part.to(other));
+                return true;
+            }
+            var halves = halved < MAX_HALVED ? part.halve() : new ArrayList<Part>();
+            if (halves.isEmpty()) {
+                part.blockedBy = part.target;
+                return false;
+            }
+            halved++;
+            portion.parts.remove(index);
+            portion.parts.addAll(index, halves);
+            return true;
+        }
+
+        private void addBlockedNotes() {
+            var lost = new HashSet<SummaryPrompt.Entry>();
+            var replaced = new HashSet<SummaryPrompt.Entry>();
+            AiClient.Target by = null;
+            AiClient.Target other = null;
+            for (var part : portion.parts) {
+                if (part.blockedBy == null) {
+                    continue;
+                }
+                if (part.blockedBy == part.target && part.answer == null) {
+                    by = part.blockedBy;
+                    lost.addAll(part.prompt.included);
+                } else if (part.blockedBy != part.target && part.answer != null) {
+                    by = part.blockedBy;
+                    other = part.target;
+                    replaced.addAll(part.prompt.included);
+                }
+            }
+            if (!replaced.isEmpty()) {
+                addNote(LocaleController.formatString(R.string.AiSummaryBlockedOther, by.getDestination(), replaced.size(), other.getDestination()));
+            }
+            if (!lost.isEmpty()) {
+                addNote(LocaleController.formatString(R.string.AiSummaryBlocked, by.getDestination(), lost.size()));
+            }
         }
 
         /** The questions to a model again, with the limit that it has told. */
@@ -1370,12 +1498,13 @@ public class UnreadSummaryHelper {
                 cut |= part.cut;
             }
             if (!answered) {
-                fail(partError, this::requestSummary);
+                fail(partError != null ? partError : blockedError, this::requestSummary);
                 return;
             }
             if (cut) {
                 addNote(LocaleController.getString(R.string.AiSummaryCut));
             }
+            addBlockedNotes();
             if (partError != null) {
                 addNote(LocaleController.formatString(kind == KIND_CHAT ? R.string.AiSummaryPartFailedChat : R.string.AiSummaryPartFailed, partError));
             }
@@ -1383,8 +1512,7 @@ public class UnreadSummaryHelper {
             shown.add(portion);
             for (var part : portion.parts) {
                 // only the messages that the answer leads to are needed from now on
-                part.user = null;
-                part.prompt.text = null;
+                part.release();
                 for (var entry : part.prompt.included) {
                     entry.body = null;
                 }
@@ -1503,8 +1631,8 @@ public class UnreadSummaryHelper {
                     appendLine(text, line, entries, popular);
                 }
                 for (var line : answer.rest) {
-                    // the parts of a long chat follow one another with an empty line
-                    rest.append(rest.length() == 0 ? "" : line == answer.rest.get(0) ? "\n\n" : "\n");
+                    // the parts of one chat go on in time, the others are about other chats
+                    rest.append(rest.length() == 0 ? "" : kind != KIND_CHAT && line == answer.rest.get(0) ? "\n\n" : "\n");
                     appendLine(rest, line, entries, Collections.emptySet());
                 }
             }
@@ -1518,7 +1646,7 @@ public class UnreadSummaryHelper {
             }
         }
 
-        /** A point with the figures of the popular message and with links to its messages; a tap on it opens the first one. */
+        /** A point with the figures of the popular message and with links to its messages; a tap on it opens the main one. */
         private void appendLine(SpannableStringBuilder text, MessageMarks.Line line, Map<Integer, SummaryPrompt.Entry> entries, Set<Integer> popular) {
             int start = text.length();
             text.append(line.text);
@@ -1539,28 +1667,25 @@ public class UnreadSummaryHelper {
                 text.append(" · ").append(figures);
             }
             var seen = new HashSet<String>();
+            // a day is shown where it changes, today at first
+            String lastDay = LocaleController.formatSmallDateChat(ConnectionsManager.getInstance(account).getCurrentTime());
             for (int source : line.sources) {
                 var entry = entries.get(source);
-                String time = formatSource(entry);
-                if (!seen.add(entry.dialogId + time)) {
+                String time = LocaleController.getInstance().getFormatterDay().format(entry.date * 1000L);
+                String day = LocaleController.formatSmallDateChat(entry.date);
+                if (!seen.add(entry.dialogId + day + time)) {
                     continue;
                 }
+                // it does not break across lines
+                time = (day.equals(lastDay) ? time : day + " " + time).replace(' ', '\u00A0');
+                lastDay = day;
                 text.append(seen.size() == 1 ? "  " : ", ");
                 int from = text.length();
                 text.append(time);
                 text.setSpan(new SummaryBottomSheet.ActionSpan(true, () -> openMessage(entry)), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            var first = entries.get(line.sources.get(0));
+            var first = entries.get(line.main);
             text.setSpan(new SummaryBottomSheet.ActionSpan(false, () -> openMessage(first)), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-
-        /** The time of a message, with the day if it is not from today. */
-        private String formatSource(SummaryPrompt.Entry entry) {
-            String time = LocaleController.getInstance().getFormatterDay().format(entry.date * 1000L);
-            String day = LocaleController.formatSmallDateChat(entry.date);
-            boolean today = day.equals(LocaleController.formatSmallDateChat(ConnectionsManager.getInstance(account).getCurrentTime()));
-            // it does not break across lines
-            return (today ? time : day + " " + time).replace(' ', '\u00A0');
         }
 
         private void appendHeading(SpannableStringBuilder text, String heading, boolean period) {

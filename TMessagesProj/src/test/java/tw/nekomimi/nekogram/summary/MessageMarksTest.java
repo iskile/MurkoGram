@@ -5,6 +5,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -30,10 +31,49 @@ public class MessageMarksTest {
     }
 
     @Test
+    public void lineWithoutMessagesDoesNotStopTheOrder() {
+        assertEquals(List.of("• a [1]", "• b [4]", "• none", "• c [6]"), show(parse("• c {6}\n• b {4}\n\n• none\n• a {1}", Set.of()).rest));
+        assertEquals(List.of("• a [1]", "• b [4]", "", "• none"), show(parse("• b {4}\n• a {1}\n\n• none", Set.of()).rest));
+    }
+
+    @Test
+    public void rangesOfNumbers() {
+        var answer = parse("• **one:** a. {1-3, 5–6}\n• two {4-4}", Set.of());
+        assertEquals(List.of("• **one:** a. [1, 3, 5]", "• two [4]"), show(answer.rest));
+    }
+
+    @Test
+    public void pointsAreInTheOrderOfTime() {
+        var numbers = new HashSet<Integer>();
+        for (int i = 1; i <= 30; i++) {
+            numbers.add(i);
+        }
+        var answer = MessageMarks.parse("• late {P20}\n• early {P3}\n\n• c {9} {7} {8} {1}\n\n• a {2}\n  - more about a\n• b {5}", numbers, Set.of(3, 20), "Main", "Other");
+        assertEquals("• early", answer.top.get(0).text);
+        assertEquals("• late", answer.top.get(1).text);
+        var texts = new ArrayList<String>();
+        for (var line : answer.rest) {
+            texts.add(line.text.trim());
+        }
+        assertEquals(List.of("• a", "- more about a", "• b", "• c"), texts);
+        // the first three of the model by time, a tap opens the one it has named first
+        assertEquals(List.of(7, 8, 9), answer.rest.get(3).sources);
+        assertEquals(9, answer.rest.get(3).main);
+
+        // the chats of a digest keep their order and their points
+        var digest = MessageMarks.parse("=== Chat: B (group) ===\n• b2 {12}\n• b1 {11}\n\nA\n• a2 {2}\n• a1 {1}\n\nThe end", numbers, Set.of(), "Main", "Other");
+        var lines = new ArrayList<String>();
+        for (var line : digest.rest) {
+            lines.add(line.text);
+        }
+        assertEquals(List.of("B (group)", "• b1", "• b2", "", "A", "• a1", "• a2", "", "The end"), lines);
+    }
+
+    @Test
     public void pointsHaveTheirMessages() {
         var answer = parse("• Міст відкрито. {3}\n• Вода {1} {2}\n• Ярмарок {4, 5}.\n\n• Без джерела", Set.of());
         assertTrue(answer.top.isEmpty());
-        assertEquals(List.of("• Міст відкрито. [3]", "• Вода [1, 2]", "• Ярмарок. [4, 5]", "", "• Без джерела"), show(answer.rest));
+        assertEquals(List.of("• Вода [1, 2]", "• Міст відкрито. [3]", "• Ярмарок. [4, 5]", "", "• Без джерела"), show(answer.rest));
     }
 
     @Test
@@ -45,15 +85,15 @@ public class MessageMarksTest {
     @Test
     public void popularLinesGoFirst() {
         var answer = parse("• Перше {4}\n• Міст відкрито. {P2}\n• Нова станція {P1} {5}\n\n• Друге {6}", Set.of(1, 2));
-        assertEquals(List.of("• Міст відкрито. [2]", "• Нова станція [1, 5]"), show(answer.top));
-        assertEquals(List.of("• Перше [4]", "", "• Друге [6]"), show(answer.rest));
+        assertEquals(List.of("• Нова станція [1, 5]", "• Міст відкрито. [2]"), show(answer.top));
+        assertEquals(List.of("• Перше [4]", "• Друге [6]"), show(answer.rest));
     }
 
     @Test
     public void popularMessageAmongOthersDoesNotTakeTheirPoint() {
         var answer = parse("• many {4} {5} {P1}\n• popular {P1}\n• again {P1}", Set.of(1));
         assertEquals(List.of("• popular [1]"), show(answer.top));
-        assertEquals(List.of("• many [4, 5, 1]", "• again [1]"), show(answer.rest));
+        assertEquals(List.of("• many [1, 4, 5]", "• again [1]"), show(answer.rest));
     }
 
     @Test
@@ -61,7 +101,7 @@ public class MessageMarksTest {
         var answer = parse("Головне:\n- [P1]: one {P1}.\n* {п2} two {2}\nІнше\n• {P3, P4} both\n• {5}: three\n• four ({6})\n• five\n{7}\n• {P5}", Set.of(1, 2, 3, 4));
         assertEquals(List.of("• one. [1]", "• two [2]", "• both [3, 4]"), show(answer.top));
         // a mark alone belongs to the line above
-        assertEquals(List.of("• three [5]", "• four [6]", "• five [7, 5]"), show(answer.rest));
+        assertEquals(List.of("• three [5]", "• five [5, 7]", "• four [6]"), show(answer.rest));
     }
 
     @Test

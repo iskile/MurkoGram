@@ -47,9 +47,12 @@ public final class SealedFile {
     private SealedFile() {
     }
 
-    /** The app holds this key and not the password, which stays unknown to those who take the app apart. */
-    static byte[] deriveKey(String password, String repository) throws GeneralSecurityException {
-        var spec = new PBEKeySpec(password.toCharArray(), ("update:" + repository).getBytes(StandardCharsets.UTF_8), ITERATIONS, KEY_SIZE * 8);
+    /**
+     * The app holds this key and not the password, which stays unknown to those who take the app apart.
+     * The name tells apart forks with the same password; it is set in the workflow and never changes.
+     */
+    static byte[] deriveKey(String password, String name) throws GeneralSecurityException {
+        var spec = new PBEKeySpec(password.toCharArray(), ("update:" + name).getBytes(StandardCharsets.UTF_8), ITERATIONS, KEY_SIZE * 8);
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
     }
 
@@ -165,36 +168,58 @@ public final class SealedFile {
         return bytes;
     }
 
+    private static byte[] getKey() {
+        var key = parseKey(System.getenv("UPDATE_KEY"));
+        if (key == null) {
+            throw new IllegalArgumentException("No UPDATE_KEY");
+        }
+        return key;
+    }
+
+    /** Reads the file as the app will, with the same code, and keeps nothing. */
+    private static void check(File file, byte[] key, int build) throws IOException, GeneralSecurityException {
+        open(file, new OutputStream() {
+            @Override
+            public void write(int b) {
+            }
+
+            @Override
+            public void write(byte[] bytes, int offset, int count) {
+            }
+        }, key, build);
+    }
+
     /**
      * For the build on GitHub, the secrets come in the environment:
-     * {@code key} prints the key for APK_PASSWORD and GITHUB_REPOSITORY;
-     * {@code seal <apk> <file> <build>} makes the file with UPDATE_KEY.
+     * {@code key} prints the key for APK_PASSWORD and UPDATE_KEY_NAME;
+     * {@code seal <apk> <file> <build>} makes the file with UPDATE_KEY;
+     * {@code check <file> <build>} ends with 1 if UPDATE_KEY does not open the file.
      */
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && args[0].equals("key")) {
-            System.out.println(toHex(deriveKey(System.getenv("APK_PASSWORD"), System.getenv("GITHUB_REPOSITORY"))));
-        } else if (args.length == 4 && args[0].equals("seal")) {
-            var key = parseKey(System.getenv("UPDATE_KEY"));
-            if (key == null) {
-                throw new IllegalArgumentException("No UPDATE_KEY");
+            var name = System.getenv("UPDATE_KEY_NAME");
+            if (name == null || name.isEmpty()) {
+                // "update:null" makes a key too, one that no installed build holds
+                throw new IllegalArgumentException("No UPDATE_KEY_NAME");
             }
+            System.out.println(toHex(deriveKey(System.getenv("APK_PASSWORD"), name)));
+        } else if (args.length == 4 && args[0].equals("seal")) {
+            var key = getKey();
             int build = Integer.parseInt(args[3]);
             var file = new File(args[2]);
             try (var input = new FileInputStream(args[1]); var output = new FileOutputStream(file)) {
                 seal(input, output, key, build);
             }
-            // the app will read it with the same code
-            open(file, new OutputStream() {
-                @Override
-                public void write(int b) {
-                }
-
-                @Override
-                public void write(byte[] bytes, int offset, int count) {
-                }
-            }, key, build);
+            check(file, key, build);
+        } else if (args.length == 3 && args[0].equals("check")) {
+            try {
+                check(new File(args[1]), getKey(), Integer.parseInt(args[2]));
+            } catch (DamagedException e) {
+                System.out.println(e.getMessage());
+                System.exit(1);
+            }
         } else {
-            throw new IllegalArgumentException("key | seal <apk> <file> <build>");
+            throw new IllegalArgumentException("key | seal <apk> <file> <build> | check <file> <build>");
         }
     }
 }

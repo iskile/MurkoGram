@@ -2,16 +2,21 @@
 """Puts a build into the releases of the fork, where the app finds it (tw.nekomimi.nekogram.update.AppUpdater).
 
 release.py describe <sealed file> <build> <abi>  writes update.json next to the file, without the changes
+release.py previous <directory>                  downloads the latest published build, prints its file and its number
 release.py publish <directory> <build>           adds the changes, makes the release, deletes the old ones
 
-publish needs the gh tool with GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. Both use nothing but the standard library.
+previous needs GITHUB_REPOSITORY, publish also the gh tool with GH_TOKEN and GITHUB_SHA. All use nothing but the
+standard library.
 """
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 # the app may still be downloading the previous one
@@ -79,6 +84,27 @@ def gh(*args, check=True):
     return result.stdout
 
 
+def fetch_previous(directory):
+    """Prints nothing if no build is published yet. The addresses are those the app uses, see UpdateInfo."""
+    releases = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases"
+    try:
+        with urllib.request.urlopen(f"{releases}/latest/download/update.json", timeout=60) as response:
+            info = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return
+        raise
+    build, name = int(info["build"]), info["file"]
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.sealed", name):
+        raise SystemExit(f"Not a name of a build: {name!r}")
+    directory.mkdir(parents=True, exist_ok=True)
+    file = directory / name
+    with urllib.request.urlopen(f"{releases}/download/build-{build}/{name}", timeout=60) as response, file.open("wb") as output:
+        shutil.copyfileobj(response, output)
+    print(file)
+    print(build)
+
+
 def publish(directory, build):
     repository = os.environ["GITHUB_REPOSITORY"]
     commit = os.environ["GITHUB_SHA"]
@@ -136,6 +162,8 @@ def main(args):
         file = Path(args[1])
         info = describe(file, int(args[2]), args[3])
         (file.parent / "update.json").write_text(json.dumps(info, indent=1))
+    elif len(args) == 2 and args[0] == "previous":
+        fetch_previous(Path(args[1]))
     elif len(args) == 3 and args[0] == "publish":
         publish(Path(args[1]), int(args[2]))
     else:

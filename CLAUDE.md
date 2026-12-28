@@ -45,7 +45,8 @@ A shallow clone may need `git fetch --unshallow origin` first: without a common 
 The name is the string `Nekogram` in `values/strings_neko.xml` (`NekogramBeta` is the label of the debug build, the one that gets installed); Telegram's `AppName` leads to it. Left with the old name on purpose:
 
 - the application id `tw.nekomimi.nekogram.beta`: another id is another app for Android, without the session and the settings;
-- packages and names of resources, which would conflict with upstream, and the repository, because the key of the updates is made from its name;
+- packages and names of resources, which would conflict with upstream;
+- `UPDATE_KEY_NAME` in the workflow, the first name of the repository: the installed builds hold a key made from it. Builds from before the renaming also look for updates at the old address, which GitHub redirects until another repository takes that name;
 - the folders of saved media (`Pictures/Nekogram` and others): what was saved before would be left behind;
 - texts about upstream itself: its translation, donations, the invitation with a link to its site, "Restore from official Nekogram", and "Based on Nekogram" in the version line.
 

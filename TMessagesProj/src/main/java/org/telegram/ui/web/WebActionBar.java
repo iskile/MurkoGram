@@ -217,8 +217,9 @@ public class WebActionBar extends FrameLayout {
                 o.add(R.drawable.msg_openin, getString(R.string.OpenInExternalApp), click.run(open_item));
                 o.add(R.drawable.msg_search, getString(R.string.Search), click.run(search_item));
                 o.addIf(!isLocal, R.drawable.msg_share, getString(R.string.ShareFile), click.run(share_item));
-                o.add(R.drawable.msg_translate, getString(isTranslated() ? R.string.ShowOriginalButton : R.string.TranslateMessage), click.run(translate_item));
-                o.add(R.drawable.ai_summary, getString(R.string.AiArticle), click.run(summary_item));
+                // a file can be from a secret chat
+                o.addIf(!isLocal, R.drawable.msg_translate, getString(isTranslated() ? R.string.ShowOriginalButton : R.string.TranslateMessage), click.run(translate_item));
+                o.addIf(!isLocal, R.drawable.ai_summary, getString(R.string.AiArticle), click.run(summary_item));
                 o.add(R.drawable.msg_settings_old, getString(R.string.Settings), click.run(settings_item));
             } else if (menuType == ArticleViewer.PageLayout.TYPE_WEB) {
                 if (!isTonsite) {

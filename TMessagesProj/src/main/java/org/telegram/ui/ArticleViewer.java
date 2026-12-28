@@ -4989,7 +4989,9 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             } else if (id == WebActionBar.translate_item) {
                 translateArticle(pages[0].adapter.currentPage);
             } else if (id == WebActionBar.summary_item) {
-                MessageExplainer.summarize(sheet != null ? sheet.fragment : LaunchActivity.getSafeLastFragment(), pages[0].adapter.currentPage);
+                if (!pages[0].isLocal()) {
+                    MessageExplainer.summarize(sheet != null ? sheet.fragment : LaunchActivity.getSafeLastFragment(), pages[0].adapter.currentPage);
+                }
             } else if (id == WebActionBar.reload_item) {
                 if (pages[0].isWeb() && pages[0].getWebView() != null) {
                     pages[0].getWebView().reload();
@@ -5703,6 +5705,14 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                             return;
                         }
 
+                        final Translation translation = pagesStack.isEmpty() ? null : translations.get(pagesStack.get(0));
+                        final boolean translated = translation != null && translation.original == webPageFinal;
+                        if (translated) {
+                            // only a part of the article has been translated
+                            translations.remove(pagesStack.get(0));
+                            translation.translator.restore();
+                            pagesStack.set(0, webPageFinal);
+                        }
                         if (!pagesStack.isEmpty() && pagesStack.get(0) == webPageFinal) {
                             if (messageObject != null) {
                                 messageObject.messageOwner.media.webpage = webPage;
@@ -5722,6 +5732,9 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                                     scrollToAnchor(anchorFinal, false);
                                 }
                             }
+                        }
+                        if (translated) {
+                            translateArticle(webPage);
                         }
 
                         LongSparseArray<TLRPC.WebPage> webpages = new LongSparseArray<>(1);
@@ -5873,6 +5886,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
 
     private void showProgressView(boolean useLine, final boolean show) {
         if (useLine) {
+            isTranslationLine = false;
             AndroidUtilities.cancelRunOnUIThread(lineProgressTickRunnable);
             if (show) {
                 actionBar.lineProgressView.setProgress(0.0f, false);
@@ -5940,67 +5954,154 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
         }
     }
 
-    // the articles that are translated in their place
-    private final HashMap<TLRPC.WebPage, ArticleTranslator> translations = new HashMap<>();
+    private static class Translation {
+        final TLRPC.WebPage original;
+        ArticleTranslator translator;
+        // the user has not seen it: another page was open
+        Throwable error;
+        boolean waiting;
+
+        Translation(TLRPC.WebPage original) {
+            this.original = original;
+        }
+    }
+
+    // the articles that are translated, by the page that is shown instead of the original
+    private final HashMap<Object, Translation> translations = new HashMap<>();
+    // the line under the header is about a translation and not about the loading of a page
+    private boolean isTranslationLine;
 
     /** Translates the article, or brings the original back. */
     private void translateArticle(TLRPC.WebPage page) {
-        if (page == null || page.cached_page == null) {
+        if (page == null || page.cached_page == null || page.cached_page.local != null) {
             return;
         }
-        final ArticleTranslator old = translations.remove(page);
+        final Translation old = translations.remove(page);
         if (old != null) {
-            old.restore();
-            refreshArticle(page);
+            old.translator.restore();
+            showTranslationProgress(page, 1f);
+            replacePage(page, old.original);
             return;
         }
-        final ArticleTranslator translator = new ArticleTranslator(page.cached_page, new ArticleTranslator.Listener() {
+        final Translation translation = new Translation(page);
+        final TLRPC.WebPage shown = ArticleTranslator.copy(page);
+        translation.translator = new ArticleTranslator(shown.cached_page, new ArticleTranslator.Listener() {
             @Override
             public void onProgress(int done, int total) {
-                refreshArticle(page);
+                showTranslated(shown);
+                showTranslationProgress(shown, Math.max(0.05f, (float) done / total));
             }
 
             @Override
             public void onDone() {
+                if (showTranslationProgress(shown, 1f)) {
+                    BulletinFactory.of(pages[0], getResourcesProvider()).createSimpleBulletin(R.raw.contact_check, getString(R.string.AiArticleTranslated)).show();
+                }
             }
 
             @Override
             public void onFailed(Throwable error) {
-                if (isVisible && pages[0].adapter.currentPage == page) {
-                    Translator.handleTranslationError(parentActivity, error, () -> {
-                        final ArticleTranslator failed = translations.get(page);
-                        if (failed != null) {
-                            failed.start();
-                        }
-                    }, getResourcesProvider());
-                }
+                showTranslationProgress(shown, 1f);
+                translation.error = error;
+                showTranslationError();
             }
         });
-        if (translator.isEmpty()) {
+        if (translation.translator.isEmpty()) {
+            BulletinFactory.of(pages[0], getResourcesProvider()).createErrorBulletin(getString(R.string.AiArticleNothing)).show();
             return;
         }
-        translations.put(page, translator);
+        translations.put(shown, translation);
+        replacePage(page, shown);
         BulletinFactory.of(pages[0], getResourcesProvider()).createSimpleBulletin(R.raw.msg_translate, getString(R.string.AiArticleTranslating)).show();
-        translator.start();
+        actionBar.lineProgressView.setProgress(0f, false);
+        showTranslationProgress(shown, 0.05f);
+        translation.translator.start();
     }
 
-    /** The texts of the page are others now, the place where the user reads stays. */
-    private void refreshArticle(TLRPC.WebPage page) {
-        if (pages == null || pages[0].isWeb() || pages[0].adapter.currentPage != page || pageSwitchAnimation != null) {
+    /** @return false if another page is on the screen */
+    private boolean showTranslationProgress(TLRPC.WebPage page, float progress) {
+        if (pages == null || !isVisible || pages[0].isWeb() || pages[0].adapter.currentPage != page) {
+            return false;
+        }
+        if (progress < 1f || isTranslationLine) {
+            actionBar.lineProgressView.setProgress(progress, true);
+        }
+        isTranslationLine = progress < 1f;
+        return true;
+    }
+
+    private void hideTranslationProgress() {
+        if (isTranslationLine && actionBar != null) {
+            isTranslationLine = false;
+            actionBar.lineProgressView.setProgress(1f, true);
+        }
+    }
+
+    private void showTranslationState() {
+        if (pages != null && !translations.containsKey(pages[0].adapter.currentPage)) {
+            hideTranslationProgress();
+        }
+        showTranslationError();
+    }
+
+    private void showTranslationError() {
+        final Translation translation = pages == null || !isVisible ? null : translations.get(pages[0].adapter.currentPage);
+        if (translation == null || translation.error == null) {
             return;
         }
+        final Throwable error = translation.error;
+        translation.error = null;
+        Translator.handleTranslationError(parentActivity, error, () -> {
+            if (translations.containsValue(translation)) {
+                translation.translator.start();
+            }
+        }, getResourcesProvider());
+    }
+
+    /** Some more of the page is translated. */
+    private void showTranslated(TLRPC.WebPage page) {
+        final Translation translation = translations.get(page);
+        if (translation == null || translation.waiting || pages == null || pages[0].adapter.currentPage != page) {
+            return;
+        }
+        if (pageSwitchAnimation != null || textSelectionHelper.isInSelectionMode() || actionBar.isSearching()) {
+            // the selected or found words must not go away
+            translation.waiting = true;
+            AndroidUtilities.runOnUIThread(() -> {
+                translation.waiting = false;
+                showTranslated(page);
+            }, 500);
+            return;
+        }
+        refreshArticle(page);
+    }
+
+    private void replacePage(TLRPC.WebPage from, TLRPC.WebPage to) {
+        final int index = pagesStack.indexOf(from);
+        if (index >= 0) {
+            pagesStack.set(index, to);
+        }
+        if (pages != null && !pages[0].isWeb() && pages[0].adapter.currentPage == from) {
+            refreshArticle(to);
+        }
+    }
+
+    /** The texts of the page on the screen are others now, the place where the user reads stays. */
+    private void refreshArticle(TLRPC.WebPage page) {
         final int position = pages[0].layoutManager.findFirstVisibleItemPosition();
         final View view = position == RecyclerView.NO_POSITION ? null : pages[0].layoutManager.findViewByPosition(position);
         final int offset = view == null ? 0 : view.getTop() - pages[0].listView.getPaddingTop();
         updateInterfaceForCurrentPage(page, false, 0);
+        pages[0].adapter.resetCachedHeights();
         if (view != null) {
             pages[0].layoutManager.scrollToPositionWithOffset(position, offset);
         }
     }
 
     private void restoreArticles() {
-        for (ArticleTranslator translator : translations.values()) {
-            translator.restore();
+        hideTranslationProgress();
+        for (Translation translation : translations.values()) {
+            translation.translator.restore();
         }
         translations.clear();
     }
@@ -15052,6 +15153,10 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
     public void updatePages() {
         if (actionBar == null || pages[0] == null || pages[1] == null) {
             return;
+        }
+        if (!translations.isEmpty()) {
+            // after the switch of the pages
+            AndroidUtilities.runOnUIThread(this::showTranslationState);
         }
 
         final float page0Alpha = pages[0].getVisibility() != View.VISIBLE ? 0 : 1f - pages[0].getTranslationX() / pages[0].getWidth();

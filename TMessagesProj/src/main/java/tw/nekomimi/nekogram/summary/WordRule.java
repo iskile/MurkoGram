@@ -1,5 +1,6 @@
 package tw.nekomimi.nekogram.summary;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -29,13 +30,18 @@ final class WordRule {
 
     // of nouns and adjectives: Ukrainian, Russian and English
     private static final Set<String> ENDINGS = new HashSet<>(Arrays.asList(("а я о е є у ю и і ї ь й ы э "
-            + "ом ем єм ям ам им їм ым ою ею єю ам ах ях их їх ых ів їв ов ев єв ей ій їй ий ый ой ую юю ая яя ое ее ої ие ые ії ию ия ии ия ья ьи ью "
-            + "ами ями ими їми ыми ого ього его ому ьому ему ові еві єві ьої ьою ією иям иях иями s es 's ’s").split(" ")));
+            + "ом ем єм ям ам им їм ым ою ею єю ам ах ях их їх ых ів їв ов ев єв ей ій їй ий ый ой ую юю ая яя ое ее ої ие ые ья ьи ью "
+            + "ами ями ими їми ыми ого ього его ому ьому ему ові еві єві ьої ьою іх ім іми s es 's ’s").split(" ")));
     private static final Set<String> VERB_ENDINGS = new HashSet<>(Arrays.asList(("в ла ло ли ти ть й є ю "
             + "ив ила ило или ити ить ять ють уть ать єть еть ишь ит ят ют ут ат ет ают яют ает яет ають яють ає ує ують ємо имо емо ите ете єте йте іть еш иш єш "
-            + "ав ала ало али ати ал ял ял ил ел ять ять ають то но ed ing").split(" ")));
+            + "ав ала ало али ати ал ял ял ил ел ять ають то но ено ув ула уло ули ути ет ем ed ing").split(" ")));
+    // from "вода" to "від", from "почта" to "почти": they are in every post
+    private static final Set<String> SMALL = new HashSet<>(Arrays.asList(("від він між під біля мене мені мен меня мне вас ваш нас наш кого але лише лиш лишь при про почти пока коли був була було були буде был была было были").split(" ")));
     private static final Pattern DOUBLE = Pattern.compile("([нтдлсзцчш])\\1(?=(?:я|ю|і|ям|ях|ями)$)");
-    private static final Pattern WORD = Pattern.compile("#?[\\p{L}\\p{N}\\p{M}'’ʼ`]+");
+    private static final String APOSTROPHES = "'’ʼ`‘´′";
+    // 3.1 is the number of a queue and not two numbers
+    private static final Pattern WORD = Pattern.compile("#?(?:\\p{N}+(?:\\.\\p{N}+)+(?![\\p{L}\\p{N}])|[\\p{L}\\p{N}\\p{M}" + APOSTROPHES + "]+)");
+    private static final Pattern RULE_WORD = Pattern.compile("\\p{N}+(?:\\.\\p{N}+)+(?![\\p{L}\\p{N}*])|[\\p{L}\\p{N}\\p{M}*" + APOSTROPHES + "]+");
     private static final Pattern TAG = Pattern.compile("#[\\p{L}\\p{N}\\p{M}_]+");
 
     /** A text that several rules are tried on. */
@@ -46,6 +52,7 @@ final class WordRule {
         final Set<String> tags = new HashSet<>();
 
         Text(String text) {
+            text = clean(text);
             var matcher = WORD.matcher(text);
             while (matcher.find()) {
                 String word = matcher.group().startsWith("#") ? matcher.group().substring(1) : matcher.group();
@@ -59,7 +66,27 @@ final class WordRule {
                 tags.add(normalize(tag.group()));
             }
         }
+
+        /** Without the places that something comes from: rockets "з боку Одеси" are not in Одеса. */
+        Text withoutOrigins() {
+            var text = new Text("");
+            for (int i = 0; i < words.size(); i++) {
+                int before = i - 1;
+                while (before > 0 && SIDES.contains(words.get(before))) {
+                    before--;
+                }
+                if (before < 0 || !FROM.contains(words.get(before))) {
+                    text.words.add(words.get(i));
+                    text.shown.add(shown.get(i));
+                }
+            }
+            text.tags.addAll(tags);
+            return text;
+        }
     }
+
+    private static final Set<String> FROM = new HashSet<>(Arrays.asList("з із зі від через повз с со из от мимо".split(" ")));
+    private static final Set<String> SIDES = new HashSet<>(Arrays.asList("боку напрямку сторони району стороны направления района".split(" ")));
 
     /** As the user has written it. */
     final String source;
@@ -69,10 +96,11 @@ final class WordRule {
 
     WordRule(String source) {
         this.source = source.trim();
+        source = clean(this.source);
         exact = this.source.length() > 2 && isQuote(this.source.charAt(0)) && isQuote(this.source.charAt(this.source.length() - 1));
-        tag = TAG.matcher(this.source).matches() ? normalize(this.source) : null;
-        for (var part : this.source.split("[^\\p{L}\\p{N}\\p{M}'’ʼ`*]+")) {
-            var word = normalize(part);
+        tag = TAG.matcher(source).matches() ? normalize(source) : null;
+        for (var matcher = RULE_WORD.matcher(source); matcher.find(); ) {
+            var word = normalize(matcher.group());
             if (!word.replace("*", "").isEmpty()) {
                 words.add(word);
             }
@@ -84,7 +112,35 @@ final class WordRule {
     }
 
     static String normalize(String text) {
-        return text.toLowerCase(Locale.ROOT).replaceAll("['’ʼ`]", "").replace('ё', 'е').replace('ґ', 'г');
+        text = Normalizer.normalize(text, Normalizer.Form.NFC).toLowerCase(Locale.ROOT).replaceAll("[\\p{M}" + APOSTROPHES + "]", "").replace('ё', 'е').replace('ґ', 'г');
+        return withoutLatin(text);
+    }
+
+    /** "❗️Київ": the sign after the emoji is a mark for \\p{M} and must not become a part of the word. */
+    private static String clean(String text) {
+        return Normalizer.normalize(SummaryPrompt.withoutHidden(text), Normalizer.Form.NFC).replaceAll("[\uFE00-\uFE0F\u20E3]", " ");
+    }
+
+    private static final Pattern LETTERS = Pattern.compile("\\p{L}+");
+    private static final String LATIN = "abcehikmoptxy";
+    private static final String CYRILLIC = "авсенікмортху";
+
+    /** "Киiв", "свiтло": Latin letters in a Cyrillic word look the same. */
+    private static String withoutLatin(String text) {
+        var result = new StringBuilder(text);
+        for (var words = LETTERS.matcher(text); words.find(); ) {
+            int latin = 0;
+            for (int i = words.start(); i < words.end(); i++) {
+                latin += text.charAt(i) <= 'z' ? 1 : 0;
+            }
+            for (int i = words.start(); i < words.end() && latin * 2 <= words.end() - words.start(); i++) {
+                int at = LATIN.indexOf(text.charAt(i));
+                if (at >= 0) {
+                    result.setCharAt(i, CYRILLIC.charAt(at));
+                }
+            }
+        }
+        return result.toString();
     }
 
     static List<WordRule> of(Collection<String> sources) {
@@ -205,16 +261,22 @@ final class WordRule {
         if (word.equals(other)) {
             return true;
         }
-        if (word.length() < MIN_STEM || other.length() < MIN_STEM || word.chars().anyMatch(Character::isDigit) || other.chars().anyMatch(Character::isDigit)) {
+        // all the forms begin with the same letter
+        if (word.length() < MIN_STEM || other.length() < MIN_STEM || word.charAt(0) != other.charAt(0) || SMALL.contains(word) || SMALL.contains(other) || word.chars().anyMatch(Character::isDigit) || other.chars().anyMatch(Character::isDigit)) {
             return false;
         }
-        return isSameStem(word, other) || isSameStem(withoutReflexive(word), withoutReflexive(other)) || isSameStem(withoutDouble(word), withoutDouble(other))
+        return isSameStem(word, other) || isSameStem(withoutReflexive(word), withoutReflexive(other)) || isSameStem(withoutDouble(word), withoutDouble(other)) || isSameStem(withoutGiven(word), withoutGiven(other))
                 || isChangedStem(word, other) || isChangedStem(other, word);
     }
 
     /** відключення - відключень */
     private static String withoutDouble(String word) {
         return DOUBLE.matcher(word).replaceFirst("$1");
+    }
+
+    /** продам, здам, сдам - продаю, здається, сдаю */
+    private static String withoutGiven(String word) {
+        return word.endsWith("дам") ? word.substring(0, word.length() - 1) + "ю" : withoutReflexive(word);
     }
 
     private static String withoutReflexive(String word) {
@@ -231,9 +293,14 @@ final class WordRule {
                 return true;
             }
         }
+        // дія - дії, бої - боїв
+        if (common >= 2 && VOWELS.indexOf(word.charAt(1)) >= 0 && word.length() > 2 && other.length() > 2 && "яїєюй".indexOf(word.charAt(2)) >= 0 && "яїєюй".indexOf(other.charAt(2)) >= 0
+                && ENDINGS.contains(word.substring(2)) && ENDINGS.contains(other.substring(2))) {
+            return true;
+        }
         // тривога - тривозі, рука - руці
         return common >= MIN_STEM - 1 && common < word.length() && common < other.length() && areAlike(word.charAt(common), other.charAt(common))
-                && areEndings(word.substring(common + 1), other.substring(common + 1));
+                && areAlternated(word.charAt(common), word.substring(common + 1), other.charAt(common), other.substring(common + 1));
     }
 
     private static boolean areEndings(String one, String two) {
@@ -241,6 +308,12 @@ final class WordRule {
                 || VERB_ENDINGS.contains(one) && VERB_ENDINGS.contains(two)
                 // attack - attacked, the other languages have an ending in every form: порт is no form of портал
                 || (one.isEmpty() || two.isEmpty()) && (one + two).matches("ed|ing");
+    }
+
+    /** Of nouns only before "і" (дорога - дорозі), of verbs anywhere (оголосили - оголошують). */
+    private static boolean areAlternated(char one, String ending, char two, String other) {
+        return VERB_ENDINGS.contains(ending) && VERB_ENDINGS.contains(other)
+                || areEndings(ending, other) && ("зцс".indexOf(one) >= 0 && ending.equals("і") || "зцс".indexOf(two) >= 0 && other.equals("і"));
     }
 
     private static boolean areAlike(char one, char two) {
@@ -271,6 +344,12 @@ final class WordRule {
             case 'і' -> {
                 stems.add(before + "о" + after);
                 stems.add(before + "е" + after);
+                // приліт - прильоту, колір - кольору
+                stems.add(before + "ьо" + after);
+                if (after.equals("й")) {
+                    // відбій - відбоєм
+                    stems.add(before + "о");
+                }
             }
             case 'ї' -> stems.add(before + "є" + after);
             case 'о', 'е', 'є' -> {

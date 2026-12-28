@@ -18873,7 +18873,9 @@ public class ChatActivity extends BaseFragment implements
         final CharSequence title = getUnreadSummaryTitle();
         if (afterId > 0) {
             // what the user has read since the summary is left out, unless there is nothing else
-            final int minId = unreadSummaryInitialCount > 0 ? Math.max(afterId, unreadSummaryStartId) : afterId;
+            final TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
+            final boolean unread = unreadSummaryInitialCount > 0 && (isTopic || dialog == null || unreadSummaryStartId < dialog.top_message);
+            final int minId = unread ? Math.max(afterId, unreadSummaryStartId) : afterId;
             UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, minId, 0, this::startUnreadSummary, again);
             return;
         }
@@ -23955,6 +23957,10 @@ public class ChatActivity extends BaseFragment implements
             }
         } else if (id == NotificationCenter.updateInterfaces) {
             int updateMask = (Integer) args[0];
+            if ((updateMask & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) != 0) {
+                // the number of the messages after the summary
+                updateUnreadSummaryButton(true);
+            }
             if ((updateMask & MessagesController.UPDATE_MASK_NAME) != 0 || (updateMask & MessagesController.UPDATE_MASK_CHAT_NAME) != 0 || (updateMask & MessagesController.UPDATE_MASK_EMOJI_STATUS) != 0) {
                 if (currentChat != null) {
                     TLRPC.Chat chat = getMessagesController().getChat(currentChat.id);

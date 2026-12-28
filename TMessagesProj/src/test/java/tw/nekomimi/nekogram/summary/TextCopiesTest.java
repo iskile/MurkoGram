@@ -58,5 +58,7 @@ public class TextCopiesTest {
     public void copiesAreGrouped() {
         assertEquals(List.of(List.of(0, 2), List.of(1), List.of(3)), TextCopies.group(List.of(POST, "Опалення вмикають 15 жовтня у всіх районах", POST + " Деталі тут", "🔥")));
         assertTrue(TextCopies.group(List.of()).isEmpty());
+        // the second one says more
+        assertEquals(2, TextCopies.group(List.of(POST, POST + " " + "Рух відкрили після двох років ремонту, на урочистостях були будівельники й мешканці району, а перший автобус пройшов уже опівдні. Вантажівкам поки що їхати не можна, про це попереджають знаки з обох боків річки. ".repeat(2))).size());
     }
 }

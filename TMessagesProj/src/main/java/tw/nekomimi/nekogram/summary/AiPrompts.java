@@ -194,7 +194,7 @@ public class AiPrompts {
      */
     public static String explained(Message message, List<String> before, int maxChars) {
         var prompt = new StringBuilder();
-        prompt.append("=== Chat: ").append(SummaryPrompt.singleLine(message.chat, MAX_TITLE_CHARS)).append(" (").append(message.type).append(") ===\n");
+        prompt.append("=== Chat: ").append(quote(SummaryPrompt.singleLine(message.chat, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" (").append(message.type).append(") ===\n");
         if (!before.isEmpty()) {
             prompt.append("=== The conversation before it, only to understand it ===\n");
             for (var line : before) {
@@ -204,14 +204,14 @@ public class AiPrompts {
         var text = quote(message.text, maxChars);
         if (message.isArticle()) {
             prompt.setLength(0);
-            prompt.append("=== The article: ").append(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS)).append(" ===\n");
+            prompt.append("=== The article: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" ===\n");
             return prompt.append(quote(message.article, maxChars)).append("\n=== End ===").toString();
         }
         prompt.append("=== The message to explain").append(message.voice ? ", a transcribed voice message" : "");
-        prompt.append(", from ").append(SummaryPrompt.singleLine(message.sender, MAX_NAME_CHARS)).append(" ===\n");
+        prompt.append(", from ").append(quote(SummaryPrompt.singleLine(message.sender, MAX_NAME_CHARS), MAX_NAME_CHARS)).append(" ===\n");
         prompt.append(text).append('\n');
         if (!message.article.isEmpty() && text.length() < maxChars) {
-            prompt.append("=== The article that the message links to: ").append(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS)).append(" ===\n");
+            prompt.append("=== The article that the message links to: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" ===\n");
             prompt.append(quote(message.article, maxChars - text.length())).append('\n');
         }
         if (!message.pictures.isEmpty()) {

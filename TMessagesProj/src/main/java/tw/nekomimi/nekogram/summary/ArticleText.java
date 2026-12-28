@@ -116,6 +116,16 @@ final class ArticleText {
             }
         } else if (block instanceof TL_iv.pageBlockRelatedArticles related) {
             add(texts, related.title, text -> related.title = text);
+        } else if (isHeading(block)) {
+            // links inside of the article lead to the words of the heading
+            var anchor = new TL_iv.textAnchor();
+            anchor.name = RichMessageText.plain(block.text).toLowerCase().replaceAll("[\\[\\](){}]", "").replace(' ', '-');
+            anchor.text = new TL_iv.textEmpty();
+            int count = texts.size();
+            add(texts, block.text, text -> block.text = text);
+            if (texts.size() > count) {
+                texts.get(count).hidden.add(anchor);
+            }
         } else {
             if (block instanceof TL_iv.pageBlockEmbedPost post) {
                 addBlocks(texts, post.blocks);
@@ -128,6 +138,11 @@ final class ArticleText {
             }
             addCaption(texts, block.caption);
         }
+    }
+
+    private static boolean isHeading(TL_iv.PageBlock block) {
+        return block instanceof TL_iv.pageBlockTitle || block instanceof TL_iv.pageBlockHeader || block instanceof TL_iv.pageBlockHeading1 || block instanceof TL_iv.pageBlockHeading2
+                || block instanceof TL_iv.pageBlockHeading3 || block instanceof TL_iv.pageBlockHeading4 || block instanceof TL_iv.pageBlockHeading5 || block instanceof TL_iv.pageBlockHeading6;
     }
 
     private void read(TL_iv.RichText text, List<TL_iv.RichText> styles) {
@@ -237,6 +252,8 @@ final class ArticleText {
         }
         Collections.sort(entities, (a, b) -> Integer.compare(a.offset, b.offset));
         var used = new ArrayList<Leaf>();
+        // of every part of the result
+        var anchors = new ArrayList<TL_iv.textAnchor>(Collections.nCopies(result.texts.size(), null));
         int end = 0;
         for (var entity : entities) {
             var leaf = getLeaf(entity);
@@ -244,8 +261,12 @@ final class ArticleText {
             if (entity.offset < end || to <= entity.offset || leaf.object != null && used.contains(leaf)) {
                 continue;
             }
-            addPlain(result, translation.text.substring(end, entity.offset));
+            if (entity.offset > end) {
+                addPlain(result, translation.text.substring(end, entity.offset));
+                anchors.add(null);
+            }
             result.texts.add(style(leaf, translation.text.substring(entity.offset, to)));
+            anchors.add(getAnchor(leaf));
             used.add(leaf);
             end = to;
         }
@@ -254,13 +275,64 @@ final class ArticleText {
             // a translator that loses the marks must not lose a picture; the words of the others are there
             if (leaf.object != null && !used.contains(leaf) && leaf.text.equals(OBJECT)) {
                 result.texts.add(style(leaf, leaf.text));
+                anchors.add(getAnchor(leaf));
             }
         }
+        while (anchors.size() < result.texts.size()) {
+            anchors.add(null);
+        }
+        joinAnchors(result.texts, anchors);
         setter.accept(result);
     }
 
+    /** A footnote is found by its anchor: its parts, with what is between them, have to be in one and the same. */
+    private static void joinAnchors(List<TL_iv.RichText> texts, List<TL_iv.textAnchor> anchors) {
+        for (int i = 0; i < texts.size(); i++) {
+            var anchor = anchors.get(i);
+            if (anchor == null) {
+                continue;
+            }
+            int last = i;
+            for (int j = i + 1; j < texts.size() && (anchors.get(j) == null || anchors.get(j) == anchor); j++) {
+                if (anchors.get(j) == anchor) {
+                    last = j;
+                }
+            }
+            var joined = new TL_iv.textAnchor();
+            joined.name = anchor.name;
+            if (last == i) {
+                joined.text = texts.get(i);
+            } else {
+                joined.text = new TL_iv.textConcat();
+                joined.text.texts.addAll(texts.subList(i, last + 1));
+            }
+            texts.subList(i + 1, last + 1).clear();
+            anchors.subList(i + 1, last + 1).clear();
+            texts.set(i, joined);
+            for (int j = i + 1; j < texts.size(); j++) {
+                if (anchors.get(j) == anchor) {
+                    // the first one counts
+                    anchors.set(j, null);
+                }
+            }
+        }
+    }
+
+    private static TL_iv.textAnchor getAnchor(Leaf leaf) {
+        for (var style : leaf.styles) {
+            if (style instanceof TL_iv.textAnchor anchor) {
+                return anchor;
+            }
+        }
+        return null;
+    }
+
+    static boolean isMark(TLRPC.MessageEntity entity) {
+        return entity.url != null && entity.url.startsWith(LINK);
+    }
+
     private Leaf getLeaf(TLRPC.MessageEntity entity) {
-        if (entity.url == null || !entity.url.startsWith(LINK)) {
+        if (!isMark(entity)) {
             return null;
         }
         try {
@@ -278,8 +350,11 @@ final class ArticleText {
             plain.text = text;
             result = plain;
         }
+        var anchor = getAnchor(leaf);
         for (int i = leaf.styles.size() - 1; i >= 0; i--) {
-            result = copyStyle(leaf.styles.get(i), result);
+            if (leaf.styles.get(i) != anchor) {
+                result = copyStyle(leaf.styles.get(i), result);
+            }
         }
         return result;
     }

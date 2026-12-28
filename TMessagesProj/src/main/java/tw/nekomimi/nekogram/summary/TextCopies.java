@@ -79,7 +79,7 @@ final class TextCopies {
     }
 
     /**
-     * Puts the copies together.
+     * Puts the copies together. A short post and an article that begins with it are two: the article says more.
      *
      * @return the positions of the texts, in the order of the first one of every group
      */
@@ -89,7 +89,7 @@ final class TextCopies {
         for (int i = 0; i < texts.size(); i++) {
             var words = new Words(texts.get(i));
             int group = 0;
-            while (group < groups.size() && !isCopy(firsts.get(group), words)) {
+            while (group < groups.size() && !(isAsLong(firsts.get(group), words) && isCopy(firsts.get(group), words))) {
                 group++;
             }
             if (group == groups.size()) {
@@ -99,6 +99,10 @@ final class TextCopies {
             groups.get(group).add(i);
         }
         return groups;
+    }
+
+    private static boolean isAsLong(Words words, Words others) {
+        return Math.min(words.words.size(), others.words.size()) * 2 >= Math.max(words.words.size(), others.words.size());
     }
 
     /** A text that is compared with many others. */

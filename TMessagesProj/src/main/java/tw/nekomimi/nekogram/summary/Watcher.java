@@ -88,6 +88,9 @@ public final class Watcher {
     // some messages of a channel are deleted before they come; more missing ones have been lost on the way
     private static final int MAX_GAP = 20;
     private static final int PAUSE_MS = 150;
+    private static final int REQUEST_TIMEOUT_MS = 30 * 1000;
+    // otherwise the connection of an app in the background is closed after ten seconds
+    private static final int KEEP_NETWORK_MS = 5000;
 
     // the same news from another channel
     private static final int COPY_SECONDS = 10 * 60;
@@ -103,6 +106,8 @@ public final class Watcher {
     private static final int TEST_SEARCHES = 4;
     private static final int TEST_FOUND = 50;
     private static final int TEST_REJECTED = 20;
+
+    private static final int MAX_TITLE = 40;
 
     private static final int OPEN_TRIES = 60;
     private static final int OPEN_DELAY_MS = 200;
@@ -177,6 +182,14 @@ public final class Watcher {
         update();
     }
 
+    /** After a change of the chats: what the new ones had before does not count. */
+    public static void saveChats(int account, Watch watch) {
+        if (watch.on) {
+            watch.since = ConnectionsManager.getInstance(account).getCurrentTime();
+        }
+        save(watch);
+    }
+
     /** What comes from now on counts. */
     public static void turnOn(int account, Watch watch) {
         watch.on = true;
@@ -201,8 +214,17 @@ public final class Watcher {
         }
     }
 
+    /** The name, or what tells it from the others. */
     public static String getTitle(Watch watch) {
-        return watch.name.isEmpty() ? LocaleController.getString(R.string.AiWatch) : watch.name;
+        if (!watch.name.isEmpty()) {
+            return watch.name;
+        }
+        String title = !watch.interest.isEmpty() ? watch.interest : !watch.words.isEmpty() ? String.join(", ", watch.words.get(0)) : String.join(", ", watch.files);
+        title = title.trim().replaceAll("\\s+", " ");
+        if (title.isEmpty()) {
+            return LocaleController.getString(R.string.AiWatch);
+        }
+        return title.codePointCount(0, title.length()) <= MAX_TITLE ? title : title.substring(0, title.offsetByCodePoints(0, MAX_TITLE)).trim() + "…";
     }
 
     /** The user of the subscriptions leaves: nothing about the chats stays on the phone. */
@@ -268,8 +290,15 @@ public final class Watcher {
         AndroidUtilities.runOnUIThread(Watcher::update);
     }
 
+    /** The app is on the screen: now the system lets the service start, it does not always do so in the background. */
+    public static void onResume() {
+        if (needsConnection() && !WatchService.isRunning()) {
+            onAppStart();
+        }
+    }
+
     /** Listens, checks and stays connected as the subscriptions need it. */
-    private static void update() {
+    public static void update() {
         int minutes = Integer.MAX_VALUE;
         for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
             var active = getActive(account);
@@ -280,6 +309,11 @@ public final class Watcher {
                 NotificationCenter.getInstance(account).addObserver(listener, NotificationCenter.didReceiveNewMessages);
             } else if (active.isEmpty() && observed.remove(account)) {
                 NotificationCenter.getInstance(account).removeObserver(listener, NotificationCenter.didReceiveNewMessages);
+            }
+            if (PasscodeHelper.isAccountHidden(account)) {
+                for (var watch : getWatches(account)) {
+                    cancelNotifications(watch);
+                }
             }
         }
         boolean needed = needsConnection();
@@ -403,7 +437,7 @@ public final class Watcher {
             chat = channel.title();
         }
         String shown = file.isEmpty() ? text : text.isEmpty() ? file : file + "\n" + text;
-        return new WatchPosts.Post(dialogId, getTopicId(account, dialogId, message), message.getId(), message.messageOwner.date, chat, channel == null ? "" : channel.username(), shown, words, true);
+        return new WatchPosts.Post(dialogId, getTopicId(account, dialogId, message), message.getId(), message.messageOwner.date, chat, channel == null ? "" : channel.username(), shown, words, WatchPosts.State.FITS);
     }
 
     private static long getTopicId(int account, long dialogId, MessageObject message) {
@@ -455,7 +489,8 @@ public final class Watcher {
             if (other.isSame(post.dialogId(), post.id())) {
                 return true;
             }
-            if (other.dialogId() != post.dialogId() && Math.abs(other.date() - post.date()) < COPY_SECONDS && !post.text().isEmpty() && TextCopies.isCopy(other.text(), post.text())) {
+            // an all-clear can have nearly the same text as the alarm before it, but not the same words
+            if (other.dialogId() != post.dialogId() && other.state() != WatchPosts.State.REJECTED && other.words().equalsIgnoreCase(post.words()) && Math.abs(other.date() - post.date()) < COPY_SECONDS && !post.text().isEmpty() && TextCopies.isCopy(other.text(), post.text())) {
                 return true;
             }
         }
@@ -469,6 +504,7 @@ public final class Watcher {
 
     private static final ArrayDeque<Batch> waiting = new ArrayDeque<>();
     private static AiClient.Task checking;
+    private static Batch checkingBatch;
     private static final Runnable checkNext = Watcher::checkNext;
 
     /** Null if no model can do it now. */
@@ -486,7 +522,8 @@ public final class Watcher {
             var target = getTarget(account, watch, post.dialogId());
             Batch batch = null;
             for (var other : waiting) {
-                if (other.watch == watch && other.posts.size() < MAX_CHECKED && (target == null ? other.target == null : other.target != null && other.target.key.equals(target.key))) {
+                // a post must not be able to talk the model out of the posts of other chats
+                if (other.watch == watch && other.posts.size() < MAX_CHECKED && other.posts.get(0).dialogId() == post.dialogId() && (target == null ? other.target == null : other.target != null && other.target.key.equals(target.key))) {
                     batch = other;
                 }
             }
@@ -505,6 +542,21 @@ public final class Watcher {
         return checking != null || !waiting.isEmpty();
     }
 
+    /** The app can be closed before the model answers, and these posts are not read again. */
+    private static void tellUnchecked() {
+        if (checking != null) {
+            checking.cancel();
+            checking = null;
+            waiting.addFirst(checkingBatch);
+            checkingBatch = null;
+        }
+        AndroidUtilities.cancelRunOnUIThread(checkNext);
+        while (!waiting.isEmpty()) {
+            var batch = waiting.poll();
+            tell(batch.account, batch.watch, getUnchecked(batch.posts));
+        }
+    }
+
     private static void checkNext() {
         if (checking != null) {
             return;
@@ -518,10 +570,21 @@ public final class Watcher {
             checkNext();
             return;
         }
+        checkingBatch = batch;
         checking = check(batch.watch, batch.target, batch.posts, checked -> {
             checking = null;
+            checkingBatch = null;
             if (!checked.isEmpty()) {
                 tell(batch.account, batch.watch, checked);
+            }
+            var rejected = new ArrayList<WatchPosts.Post>();
+            for (var post : batch.posts) {
+                if (checked.stream().noneMatch(other -> other.isSame(post.dialogId(), post.id()))) {
+                    rejected.add(post.with(WatchPosts.State.REJECTED));
+                }
+            }
+            if (!rejected.isEmpty() && find(batch.watch.id) == batch.watch) {
+                WatchPosts.add(batch.watch.id, rejected);
             }
             checkNext();
         });
@@ -536,13 +599,15 @@ public final class Watcher {
         }
         var questions = new ArrayList<WatchPlan.Post>();
         for (var post : posts) {
-            questions.add(new WatchPlan.Post(post.chat(), post.text(), watch.local.contains(post.dialogId())));
+            questions.add(new WatchPlan.Post(post.chat(), post.text(), post.words(), watch.local.contains(post.dialogId())));
         }
         String prompt = WatchPlan.checkUser(watch, questions);
         return AiClient.complete(target, WatchPlan.checkSystem(), target.isDevice ? SummaryPrompt.basicPlane(prompt) : prompt, (answer, error) -> {
             var numbers = answer == null ? null : WatchPlan.parseCheck(answer.getText(), posts.size());
             if (numbers == null) {
-                FileLog.e(error);
+                if (error != null) {
+                    FileLog.e(error);
+                }
                 callback.run(getUnchecked(posts));
                 return;
             }
@@ -557,7 +622,7 @@ public final class Watcher {
     private static List<WatchPosts.Post> getUnchecked(List<WatchPosts.Post> posts) {
         var unchecked = new ArrayList<WatchPosts.Post>();
         for (var post : posts) {
-            unchecked.add(new WatchPosts.Post(post.dialogId(), post.topicId(), post.id(), post.date(), post.chat(), post.username(), post.text(), post.words(), false));
+            unchecked.add(post.with(WatchPosts.State.UNCHECKED));
         }
         return unchecked;
     }
@@ -615,6 +680,7 @@ public final class Watcher {
         private final Runnable onDone;
         private final LinkedHashMap<Long, TLRPC.InputPeer> chats = new LinkedHashMap<>();
         private int token;
+        private int request;
         private boolean stopped;
 
         Check(int account, List<Watch> about, Runnable onDone) {
@@ -666,17 +732,34 @@ public final class Watcher {
         }
 
         private void load(long dialogId, TLRPC.InputPeer peer, int read, int offsetId, ArrayList<MessageObject> loaded, int page) {
+            int current = ++request;
+            Runnable timeout = () -> {
+                if (current == request && !stopped) {
+                    ConnectionsManager.getInstance(account).cancelRequest(token, true);
+                    token = 0;
+                    request++;
+                    next();
+                }
+            };
+            AndroidUtilities.runOnUIThread(timeout, REQUEST_TIMEOUT_MS);
             token = loadHistory(account, peer, read, offsetId, messages -> {
-                token = 0;
-                if (stopped) {
+                AndroidUtilities.cancelRunOnUIThread(timeout);
+                if (current != request || stopped) {
                     return;
+                }
+                token = 0;
+                // all of them: after that the chat is read for the ones too whose time has not come yet
+                var controller = MessagesController.getInstance(account);
+                var interested = new ArrayList<Watch>();
+                int since = Integer.MAX_VALUE;
+                for (var watch : getActive(account)) {
+                    if (isAbout(controller, watch, dialogId)) {
+                        interested.add(watch);
+                        since = Math.min(since, watch.since);
+                    }
                 }
                 if (messages != null) {
                     loaded.addAll(messages);
-                    int since = Integer.MAX_VALUE;
-                    for (var watch : about) {
-                        since = Math.min(since, watch.since);
-                    }
                     var oldest = messages.isEmpty() ? null : messages.get(messages.size() - 1);
                     if (messages.size() >= PAGE && page + 1 < MAX_PAGES && oldest.messageOwner.date >= since) {
                         load(dialogId, peer, read, oldest.getId(), loaded, page + 1);
@@ -687,13 +770,6 @@ public final class Watcher {
                     int newest = loaded.get(0).getId();
                     // in the order they were written
                     Collections.reverse(loaded);
-                    var controller = MessagesController.getInstance(account);
-                    var interested = new ArrayList<Watch>();
-                    for (var watch : about) {
-                        if (isAbout(controller, watch, dialogId)) {
-                            interested.add(watch);
-                        }
-                    }
                     look(account, interested, dialogId, loaded);
                     if (messages != null) {
                         WatchPosts.setReadId(user, dialogId, newest);
@@ -719,6 +795,7 @@ public final class Watcher {
         private final boolean onlyInstant;
         private final Runnable onDone;
         private final Runnable tick = this::tick;
+        private final Runnable keepNetwork = this::keepNetwork;
         private int account = -1;
         private List<Watch> due = new ArrayList<>();
         private int ticks;
@@ -733,7 +810,17 @@ public final class Watcher {
         }
 
         void start() {
+            keepNetwork();
             nextAccount();
+        }
+
+        private void keepNetwork() {
+            for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+                if (UserConfig.getInstance(i).isClientActivated()) {
+                    ConnectionsManager.getInstance(i).resumeNetworkMaybe();
+                }
+            }
+            AndroidUtilities.runOnUIThread(keepNetwork, KEEP_NETWORK_MS);
         }
 
         private void nextAccount() {
@@ -764,7 +851,9 @@ public final class Watcher {
                 return;
             }
             if (!isChecking() || waited > READY_TICKS * 4) {
+                tellUnchecked();
                 stopped = true;
+                AndroidUtilities.cancelRunOnUIThread(keepNetwork);
                 onDone.run();
                 return;
             }
@@ -778,9 +867,6 @@ public final class Watcher {
             var controller = MessagesController.getInstance(account);
             if (!controller.dialogsLoaded && ticks == 0) {
                 controller.loadDialogs(0, 0, 500, true);
-            }
-            if (ticks % 20 == 0) {
-                ConnectionsManager.getInstance(account).resumeNetworkMaybe();
             }
             int state = ConnectionsManager.getInstance(account).getConnectionState();
             boolean connected = state == ConnectionsManager.ConnectionStateConnected || state == ConnectionsManager.ConnectionStateUpdating;
@@ -815,6 +901,7 @@ public final class Watcher {
         void stop() {
             stopped = true;
             AndroidUtilities.cancelRunOnUIThread(tick);
+            AndroidUtilities.cancelRunOnUIThread(keepNetwork);
             if (check != null) {
                 check.stop();
             }
@@ -841,6 +928,7 @@ public final class Watcher {
                 run.stop();
                 run = null;
             }
+            tellUnchecked();
             // it comes again anyway
             return false;
         }
@@ -906,6 +994,10 @@ public final class Watcher {
 
     /** @param posts the oldest first */
     private static void tell(int account, Watch watch, List<WatchPosts.Post> posts) {
+        if (find(watch.id) != watch || !watch.on) {
+            // it has been deleted or turned off meanwhile
+            return;
+        }
         WatchPosts.add(watch.id, posts);
         var shown = new ArrayList<WatchPosts.Post>();
         for (var post : posts) {
@@ -935,7 +1027,7 @@ public final class Watcher {
             var post = posts.get(i);
             // as with the messages themselves
             boolean hidden = locked || DailyDigest.hidesPreview(account, post.dialogId());
-            String text = post.checked() ? post.text() : post.text() + "\n" + LocaleController.getString(R.string.AiWatchUnchecked);
+            String text = post.state() == WatchPosts.State.FITS ? post.getShownText() : post.getShownText() + "\n" + LocaleController.getString(R.string.AiWatchUnchecked);
             var builder = new NotificationCompat.Builder(context, channel)
                     .setSmallIcon(R.drawable.notification)
                     .setColor(NekoConfig.getNotificationColor())
@@ -1050,23 +1142,27 @@ public final class Watcher {
                 openWhenReady(account, watch, post, tries - 1);
             } else if (post == null) {
                 showFound(fragment, watch);
-            } else {
-                open(fragment, post);
+            } else if (!open(fragment, post)) {
+                showFound(fragment, watch);
             }
         }, OPEN_DELAY_MS);
     }
 
-    private static void open(BaseFragment fragment, WatchPosts.Post post) {
+    /** @return false if there is no way to the chat */
+    private static boolean open(BaseFragment fragment, WatchPosts.Post post) {
         var chat = post.dialogId() < 0 ? fragment.getMessagesController().getChat(-post.dialogId()) : null;
         if (!post.username().isEmpty() && (chat == null || ChatObject.isNotInChat(chat))) {
             Browser.openUrl(fragment.getParentActivity(), "https://t.me/" + post.username() + "/" + post.id());
         } else if (UnreadSummaryHelper.hasProfile(fragment, post.dialogId())) {
             UnreadSummaryHelper.openMessage(fragment, post.dialogId(), post.topicId(), post.id());
+        } else {
+            return false;
         }
+        return true;
     }
 
     public static int getFoundCount(Watch watch) {
-        return WatchPosts.get(watch.id).size();
+        return (int) WatchPosts.get(watch.id).stream().filter(post -> post.state() != WatchPosts.State.REJECTED).count();
     }
 
     /** The last posts that the subscription has told about. */
@@ -1074,7 +1170,11 @@ public final class Watcher {
         cancelNotifications(watch);
         var sources = new ArrayList<SourcesBottomSheet.Source>();
         for (var post : WatchPosts.get(watch.id)) {
-            sources.add(createSource(fragment, post, post.checked() ? "" : LocaleController.getString(R.string.AiWatchUnchecked)));
+            sources.add(createSource(fragment, post, switch (post.state()) {
+                case FITS -> "";
+                case UNCHECKED -> LocaleController.getString(R.string.AiWatchUnchecked);
+                case REJECTED -> LocaleController.getString(R.string.AiWatchByModel);
+            }));
         }
         if (sources.isEmpty()) {
             BulletinFactory.of(fragment).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.AiWatchNothing)).show();
@@ -1095,7 +1195,7 @@ public final class Watcher {
 
     /** @param note why it does not count, or empty */
     private static SourcesBottomSheet.Source createSource(BaseFragment fragment, WatchPosts.Post post, String note) {
-        String text = note.isEmpty() ? post.text() : note + "\n" + post.text();
+        String text = note.isEmpty() ? post.getShownText() : note + "\n" + post.getShownText();
         return new SourcesBottomSheet.Source(post.chat(), 0, LocaleController.formatDateAudio(post.date(), true), text, () -> open(fragment, post));
     }
 
@@ -1263,7 +1363,7 @@ public final class Watcher {
             }
             var sources = new ArrayList<SourcesBottomSheet.Source>();
             for (var post : checked) {
-                sources.add(createSource(fragment, post, LocaleController.formatString(R.string.AiWatchHit, post.words()) + (post.checked() ? "" : "\n" + LocaleController.getString(R.string.AiWatchUnchecked))));
+                sources.add(createSource(fragment, post, LocaleController.formatString(R.string.AiWatchHit, post.words()) + (post.state() == WatchPosts.State.FITS ? "" : "\n" + LocaleController.getString(R.string.AiWatchUnchecked))));
             }
             for (var post : posts) {
                 if (checked.stream().noneMatch(other -> other.isSame(post.dialogId(), post.id()))) {

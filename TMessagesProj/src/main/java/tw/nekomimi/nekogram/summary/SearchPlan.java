@@ -183,6 +183,13 @@ final class SearchPlan {
         }
     }
 
+    /** A day alone is not enough to look in all the channels. */
+    void addWordsOf(String question) {
+        boolean newest = latest;
+        readQuestion(question);
+        latest = newest;
+    }
+
     private void readQuestion(String question) {
         for (var word : question.split("[^\\p{L}\\p{N}_'’-]+")) {
             if (word.length() > 4 && words.size() < MAX_WORDS && !contains(words, word)) {

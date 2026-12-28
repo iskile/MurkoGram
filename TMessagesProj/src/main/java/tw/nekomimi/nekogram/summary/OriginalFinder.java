@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Looks for the post that a message was copied from: in the chats of the user and, if they want it, in all public
+ * Looks for the post that a message was copied from: in the chats of the user and, if it is not there, in all public
  * channels. The second search belongs to Telegram Premium and has a few free tries a day; stars are never spent.
  */
 public final class OriginalFinder {
@@ -50,6 +50,8 @@ public final class OriginalFinder {
     private int shownScroll;
     private int requestToken;
     private boolean searched;
+    // at least one of the searches
+    private boolean answered;
     // the next query for all the public channels
     private int publicIndex;
     private String note = "";
@@ -154,6 +156,7 @@ public final class OriginalFinder {
         request.limit = LIMIT;
         send(request, (response, error) -> {
             if (response instanceof TLRPC.messages_Messages found) {
+                answered = true;
                 add(found);
             } else if (error != null) {
                 FileLog.e("cannot search for the original: " + error.text);
@@ -179,7 +182,7 @@ public final class OriginalFinder {
         check.query = query;
         send(check, (response, error) -> {
             if (!(response instanceof TLRPC.SearchPostsFlood flood)) {
-                note = error == null ? LocaleController.getString(R.string.ErrorOccurred) : error.text;
+                note = LocaleController.getString(R.string.FindOriginalFailed);
                 present();
                 return;
             }
@@ -195,13 +198,14 @@ public final class OriginalFinder {
             request.offset_peer = new TLRPC.TL_inputPeerEmpty();
             request.limit = LIMIT;
             send(request, (posts, failure) -> {
-                publicIndex++;
                 if (posts instanceof TLRPC.messages_Messages found) {
+                    publicIndex++;
+                    answered = true;
                     add(found);
                     int left = found.search_flood != null ? found.search_flood.remains : flood.query_is_free ? flood.remains : flood.remains - 1;
                     note = LocaleController.formatString(R.string.FindOriginalTries, Math.max(0, left));
                 } else {
-                    note = failure == null ? LocaleController.getString(R.string.ErrorOccurred) : failure.text;
+                    note = LocaleController.getString(R.string.FindOriginalFailed);
                 }
                 present();
             });
@@ -253,21 +257,27 @@ public final class OriginalFinder {
         // the message itself can be the first one
         boolean isFirst = sorted.isEmpty() || sorted.get(0).date > message.messageOwner.date;
         if (sorted.isEmpty()) {
-            result.append(LocaleController.getString(R.string.FindOriginalNothing));
+            result.append(LocaleController.getString(answered ? R.string.FindOriginalNothing : R.string.FindOriginalFailed));
         } else if (isFirst) {
             result.append(LocaleController.getString(R.string.FindOriginalFirst));
         }
         for (int i = 0; i < sorted.size() && i < MAX_SHOWN; i++) {
             if (i == 0 && !isFirst || i == (isFirst ? 0 : 1)) {
-                result.append(result.length() == 0 ? "" : "\n\n");
+                result.append(result.length() == 0 ? "" : i == 0 ? "\n\n" : "\n");
                 appendBold(result, LocaleController.getString(i == 0 && !isFirst ? R.string.FindOriginalEarliest : R.string.FindOriginalOthers));
             }
+            result.append("\n");
             append(result, sorted.get(i));
+        }
+        if (!sorted.isEmpty()) {
+            result.delete(result.length() - 1, result.length());
         }
         boolean isPremium = UserConfig.getInstance(account).isPremium();
         String more = isPremium && publicIndex < queries.size() ? LocaleController.getString(publicIndex == 0 ? R.string.FindOriginalPublicButton : R.string.FindOriginalPublicMore) : null;
         sheet.setCopyable(false);
-        sheet.showResult(result, isPremium ? note : LocaleController.getString(R.string.FindOriginalPremium), more, this::searchPublic, -1);
+        String failed = LocaleController.getString(R.string.FindOriginalFailed);
+        String about = isPremium ? note : LocaleController.getString(R.string.FindOriginalPremium);
+        sheet.showResult(result, !answered && (!isPremium || note.equals(failed)) ? "" : about, more, this::searchPublic, -1);
     }
 
     private static void appendBold(SpannableStringBuilder result, String heading) {
@@ -277,8 +287,8 @@ public final class OriginalFinder {
     }
 
     private void append(SpannableStringBuilder result, Copy copy) {
-        String title = UnreadSummaryHelper.getDialogTitle(MessagesController.getInstance(account), copy.dialogId);
-        result.append("\n");
+        // a forwarded message can be from a channel that the user has never opened
+        boolean isKnown = UnreadSummaryHelper.hasProfile(fragment, copy.dialogId);
         int start = result.length();
         Runnable open = () -> {
             var from = fragment;
@@ -288,10 +298,14 @@ public final class OriginalFinder {
                 UnreadSummaryHelper.openMessage(from, copy.dialogId, 0, copy.id);
             }
         };
-        result.append(TextUtils.isEmpty(title) ? LocaleController.getString(R.string.FindOriginalUnknown) : title);
-        result.setSpan(new SummaryBottomSheet.ActionSpan(true, open), start, result.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (isKnown) {
+            result.append(UnreadSummaryHelper.getDialogTitle(MessagesController.getInstance(account), copy.dialogId));
+            result.setSpan(new SummaryBottomSheet.ActionSpan(true, open), start, result.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        } else {
+            result.append(LocaleController.getString(R.string.FindOriginalUnknown));
+        }
         result.append(" · ").append(LocaleController.formatDateTime(copy.date, true)).append("\n");
-        SummaryBottomSheet.appendGray(result, getSnippet(copy.text), 14, fragment.getResourceProvider());
-        result.append("\n");
+        // the line break is as small as the text, otherwise the last line is higher than the others
+        SummaryBottomSheet.appendGray(result, getSnippet(copy.text) + "\n", 14, fragment.getResourceProvider());
     }
 }

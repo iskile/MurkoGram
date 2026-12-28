@@ -120,6 +120,34 @@ public class ArticleTextTest {
     }
 
     @Test
+    public void partsOfFootnoteHaveOneAnchor() {
+        var italic = new TL_iv.textItalic();
+        italic.text = plain("Nature");
+        var anchor = new TL_iv.textAnchor();
+        anchor.name = "note1";
+        anchor.text = concat(plain("Smith, "), italic, plain(", 2019"));
+        var block = paragraph(concat(plain("See "), anchor, plain(" and others.")));
+        var texts = ArticleText.of(page(block));
+        assertTrue(ArticleText.setAll(texts, translate(ArticleText.join(texts), "See ", "Див. ", "Smith", "Сміт", " and others", " та інші")));
+        assertEquals("Див. Сміт, Nature, 2019 та інші.", RichMessageText.plain(block.text));
+        var anchors = block.text.texts.stream().filter(text -> text instanceof TL_iv.textAnchor).toList();
+        assertEquals(1, anchors.size());
+        assertEquals("note1", ((TL_iv.textAnchor) anchors.get(0)).name);
+        assertEquals("Сміт, Nature, 2019", RichMessageText.plain(anchors.get(0)));
+        assertTrue(anchors.get(0).text.texts.get(1) instanceof TL_iv.textItalic);
+    }
+
+    @Test
+    public void linksToHeadingsStillWork() {
+        var heading = new TL_iv.pageBlockHeader();
+        heading.text = plain("How to install (short)");
+        var texts = ArticleText.of(page(heading));
+        assertTrue(ArticleText.setAll(texts, translate(ArticleText.join(texts), "How to install (short)", "Як установити")));
+        assertEquals("Як установити", RichMessageText.plain(heading.text));
+        assertEquals("how-to-install-short", ((TL_iv.textAnchor) heading.text.texts.get(0)).name);
+    }
+
+    @Test
     public void severalTextsAreTranslatedTogether() {
         var first = paragraph(concat(plain("One "), bold(plain("two"))));
         var item = new TL_iv.TL_pageListItemText();

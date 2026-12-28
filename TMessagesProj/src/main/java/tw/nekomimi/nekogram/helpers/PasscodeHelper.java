@@ -15,6 +15,8 @@ import org.telegram.ui.LaunchActivity;
 
 import java.nio.charset.StandardCharsets;
 
+import tw.nekomimi.nekogram.summary.Watcher;
+
 public class PasscodeHelper {
     private static final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("nekopasscode", Context.MODE_PRIVATE);
 
@@ -93,6 +95,7 @@ public class PasscodeHelper {
         preferences.edit()
                 .putBoolean("hide" + account, hide)
                 .apply();
+        Watcher.update();
     }
 
     public static void setPasscodeForAccount(String firstPassword, int account) {

@@ -99,7 +99,7 @@ public final class Watch {
             places = WordRule.of(watch.places);
             otherPlaces = WordRule.of(watch.otherPlaces);
             for (var file : watch.files) {
-                var mask = WordRule.normalize(file.trim());
+                var mask = WordRule.normalize(file.replace("\"", "").trim()).replaceAll("[\\s_-]+", "*");
                 if (!mask.replace("*", "").isEmpty()) {
                     files.add("*" + mask + "*");
                 }
@@ -136,6 +136,15 @@ public final class Watch {
     }
 
     /** There is something to look for. */
+    /** This chat and no other, it does not matter how it is read. */
+    public boolean isAboutOnly(long dialogId, long topicId) {
+        if (own == OWN_CHOSEN) {
+            Long topic = topics.get(dialogId);
+            return channels.isEmpty() && chats.size() == 1 && chats.contains(dialogId) && (topic == null ? 0 : topic) == topicId;
+        }
+        return own == OWN_NONE && channels.size() == 1 && channels.get(0).getDialogId() == dialogId;
+    }
+
     public boolean hasRules() {
         var rules = getRules();
         return !rules.words.isEmpty() || !rules.files.isEmpty() || !rules.places.isEmpty();
@@ -172,8 +181,9 @@ public final class Watch {
             if (place != null) {
                 hits.add(place);
             } else {
-                var other = WordRule.find(rules.otherPlaces, text);
-                if (other != null) {
+                var other = WordRule.find(rules.otherPlaces, isLocal ? text.withoutOrigins() : text);
+                // in a chat about the place a model understands better which of the two it is about
+                if (other != null && !(isLocal && ai)) {
                     return new Match(Verdict.OTHER_PLACE, other);
                 }
                 if (!isLocal) {
@@ -211,7 +221,8 @@ public final class Watch {
         for (int i = 0; i <= text.length(); i++) {
             char c = i == text.length() ? '\n' : text.charAt(i);
             if ("\"“”„«»".indexOf(c) >= 0) {
-                quoted = !quoted;
+                // inside of a word it is an apostrophe or inches: м"ясо, 14"
+                quoted = !quoted && one.toString().trim().isEmpty();
                 one.append('"');
             } else if (c == '\n' || c == '\r' || (c == ',' || c == ';') && !quoted) {
                 quoted = false;

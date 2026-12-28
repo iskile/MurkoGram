@@ -160,6 +160,10 @@ public class UnreadSummaryHelper {
         final int maxMessages;
         // only newer messages are unread, 0 if unknown
         int minId;
+        // the same for "everything again": the first one can be given up for the latest messages
+        final int startId;
+        // the oldest message of all the portions
+        int oldestId = Integer.MAX_VALUE;
         int limit;
         // number of unread messages, 0 if unknown
         final int total;
@@ -202,10 +206,16 @@ public class UnreadSummaryHelper {
             this.title = title;
             this.type = type;
             this.minId = Math.max(0, minId);
+            startId = this.minId;
             this.maxMessages = Math.max(1, limit);
             this.limit = maxMessages;
             this.total = Math.max(0, total);
             this.limitIsCount = limitIsCount;
+        }
+
+        /** After this message everything is in the summary, 0 if unknown. */
+        int getStart() {
+            return startId > 0 && !recentFallback ? startId : oldestId == Integer.MAX_VALUE ? 0 : Math.max(0, oldestId - 1);
         }
 
         void startPortion() {
@@ -514,6 +524,9 @@ public class UnreadSummaryHelper {
         }
         var sources = new ArrayList<Source>();
         sources.add(source);
+        if (again) {
+            addSummarized(fragment, getChatKey(dialogId, topicId), sources);
+        }
         new Job(fragment, getChatKey(dialogId, topicId), sources, title, KIND_CHAT, false).start(starter, again);
     }
 
@@ -551,7 +564,7 @@ public class UnreadSummaryHelper {
                 }
             }
         }
-        if (topics.isEmpty()) {
+        if (topics.isEmpty() && !(again && getKept(fragment.getCurrentAccount(), getChatKey(dialogId, 0)) != null)) {
             return false;
         }
         String name = title == null ? "" : title.toString();
@@ -569,8 +582,49 @@ public class UnreadSummaryHelper {
                 sources.add(new Source(target, dialogId, topic.topicId, name + " / " + topic.title, "forum topic", 0, DIGEST_MESSAGES_PER_CHAT, topic.unreadCount, true));
             }
         }
+        if (again) {
+            skipped |= addSummarized(fragment, getChatKey(dialogId, 0), sources);
+        }
         new Job(fragment, getChatKey(dialogId, 0), sources, title, KIND_TOPICS, skipped).start(starter, again);
         return true;
+    }
+
+    /**
+     * "Everything again" is also about the messages that are in the last summary: they are read by now.
+     *
+     * @return some chats of the last summary are left out, there are too many
+     */
+    private static boolean addSummarized(BaseFragment fragment, String key, ArrayList<Source> sources) {
+        var last = getKept(fragment.getCurrentAccount(), key);
+        if (last == null) {
+            return false;
+        }
+        boolean skipped = false;
+        for (var old : last.sources) {
+            int start = old.getStart();
+            if (start == 0 || !canSummarize(old.dialogId)) {
+                continue;
+            }
+            int index = 0;
+            while (index < sources.size() && (sources.get(index).dialogId != old.dialogId || sources.get(index).topicId != old.topicId)) {
+                index++;
+            }
+            if (index == sources.size() && index >= DIGEST_MAX_CHATS) {
+                skipped = true;
+                continue;
+            }
+            var now = index < sources.size() ? sources.get(index) : null;
+            if (now != null && now.minId > 0 && !now.recentFallback) {
+                start = Math.min(start, now.minId);
+            }
+            var source = new Source(getTarget(fragment.getMessagesController(), old.dialogId), old.dialogId, old.topicId, old.title, old.type, start, old.maxMessages, 0, false);
+            if (now == null) {
+                sources.add(source);
+            } else {
+                sources.set(index, source);
+            }
+        }
+        return skipped;
     }
 
     public static void summarizeDialogs(BaseFragment fragment, String list, List<TLRPC.Dialog> dialogs, CharSequence title, Starter starter, boolean again) {
@@ -588,6 +642,9 @@ public class UnreadSummaryHelper {
         }
         var collector = new Collector(fragment.getMessagesController(), false, digest, false);
         collector.addAll(dialogs);
+        if (again) {
+            collector.skipped |= addSummarized(fragment, getListKey(list), collector.sources);
+        }
         if (collector.sources.isEmpty()) {
             int message = collector.muted > 0 ? R.string.AiSummaryOnlyMuted : R.string.AiSummaryNoUnread;
             BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(message)).show();
@@ -1796,6 +1853,7 @@ public class UnreadSummaryHelper {
                     source.chars += page.chars;
                     source.ids.addAll(page.ids);
                     source.lowestId = Math.min(source.lowestId, page.lowestId);
+                    source.oldestId = Math.min(source.oldestId, page.lowestId);
                     // the server has older unread messages; a page can be shorter than requested before the end
                     boolean hasMore = page.received > 0 && page.lowestId != Integer.MAX_VALUE && page.lowestId > source.minId + 1
                             && (page.received >= limit || source.loaded < source.total);

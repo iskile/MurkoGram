@@ -113,7 +113,7 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
-                if (id == -1) {
+                if (id == -1 && canLeave()) {
                     finishFragment();
                 }
             }
@@ -148,6 +148,11 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
 
     protected boolean isSearchFieldVisible() {
         return searchItem != null && searchItem.isSearchFieldVisible2();
+    }
+
+    /** @return false if the user is asked about something first */
+    protected boolean canLeave() {
+        return true;
     }
 
     @Override

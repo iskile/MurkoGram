@@ -3,7 +3,9 @@ package tw.nekomimi.nekogram.summary;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
@@ -34,7 +36,8 @@ final class WatchPlan {
                 + "NAME: a title of up to four words in the language of the user\n"
                 + "WORDS: ways to write about the subject, separated by commas, as the authors of such posts do. One of them has to be in a post. "
                 + "Give this line again, at most two times more, only for something else that has to be in the same post too.\n"
-                + "WITHOUT: words that show that a post is about something else, only if they are clear; when in doubt \"-\"\n"
+                + "WITHOUT: words that show that a post is about something else, only if they are clear; when in doubt \"-\". "
+                + "Not the ones that channels put under every post, like advertising or subscribe\n"
                 + "PLACES: only if the user names a place: its names, with the region or the district if a post about them concerns the place too\n"
                 + "OTHER PLACES: only if there are PLACES: the big towns and the regions around that posts are often about instead\n"
                 + "FILES: only if the user looks for files: parts of their names\n\n"
@@ -42,7 +45,7 @@ final class WatchPlan {
                 + "- a word is found in all its cases and numbers. If its stem changes, give the other stems too: Ірпінь, Ірпеня. Adjectives and verbs of it are other words;\n"
                 + "- two or three words are found close to each other in any order: повітряна тривога;\n"
                 + "- * stands for any letters: київськ*;\n"
-                + "- words in quotes are found only as they are written: \"відбій\";\n"
+                + "- words in quotes are found only as they are written: \"відбій\". Names of places that look like a common word go in quotes, in all their cases: \"Рівне\", \"Рівного\", \"Рівному\";\n"
                 + "- # finds a hashtag: #тривога.\n"
                 + "Short common words find too much: put them together with another word. "
                 + "Think of the short, official and spoken names, and of the languages that such posts are written in, for Ukraine also Russian. "
@@ -62,7 +65,7 @@ final class WatchPlan {
             if (value.matches("(?i)[-–—\\s.]*|none|no|n/a")) {
                 continue;
             }
-            switch (matcher.group(1).toUpperCase(java.util.Locale.ROOT)) {
+            switch (matcher.group(1).toUpperCase(Locale.ROOT)) {
                 case "NAME" -> plan.name = SummaryPrompt.singleLine(value, 64).replaceAll("^[\"«*]+|[\"»*.]+$", "").trim();
                 case "WORDS" -> plan.words.addAll(Watch.parseGroups(value));
                 case "WITHOUT" -> plan.without.addAll(Watch.parseList(value));
@@ -73,7 +76,8 @@ final class WatchPlan {
         }
         // a post about the place itself must not be left out
         plan.otherPlaces.removeAll(plan.places);
-        plan.without.removeIf(word -> plan.words.stream().anyMatch(group -> group.contains(word)));
+        // "відбій" would hide what "відбій тривоги" finds
+        plan.without.removeIf(word -> plan.words.stream().anyMatch(group -> group.stream().anyMatch(own -> new WordRule(word).find(new WordRule.Text(own)) != null)));
         return plan.words.isEmpty() && plan.files.isEmpty() && plan.places.isEmpty() ? null : plan;
     }
 
@@ -102,11 +106,16 @@ final class WatchPlan {
                 + "Reply only with the numbers of the posts that count, separated by commas, or with 0 if none does.";
     }
 
-    record Post(String chat, String text, boolean isLocal) {
+    /** @param words what the program has found in it, with commas between them */
+    record Post(String chat, String text, String words, boolean isLocal) {
     }
 
     static String checkUser(Watch watch, List<Post> posts) {
-        var prompt = new StringBuilder(user(watch.interest.isEmpty() ? watch.name + ": " + Watch.joinGroups(watch.words) : watch.interest)).append('\n');
+        var prompt = new StringBuilder(user(watch.interest.isEmpty() ? watch.name : watch.interest)).append('\n');
+        if (!watch.words.isEmpty()) {
+            // the user can have changed them after the wish
+            prompt.append("The words that the user looks for: ").append(SummaryPrompt.singleLine(Watch.joinGroups(watch.words), MAX_INTEREST_CHARS)).append('\n');
+        }
         if (!watch.places.isEmpty()) {
             prompt.append("The place: ").append(String.join(", ", watch.places)).append('\n');
         }
@@ -116,28 +125,53 @@ final class WatchPlan {
             if (post.isLocal && !watch.places.isEmpty()) {
                 prompt.append(", a chat of this place, so it is about it if it names no other");
             }
-            prompt.append(" ===\n").append(clean(post.text.length() > MAX_POST_CHARS ? post.text.substring(0, MAX_POST_CHARS) + "…" : post.text)).append('\n');
+            prompt.append(" ===\n").append(clean(getExcerpt(post.text, post.words))).append('\n');
         }
         return prompt.append("=== End of the posts ===\nWhich of them count?").toString();
     }
 
+    /** Of a long post the beginning and what is around the words. */
+    static String getExcerpt(String text, String words) {
+        if (text.length() <= MAX_POST_CHARS) {
+            return text;
+        }
+        var excerpt = new StringBuilder(text.substring(0, MAX_POST_CHARS / 3)).append('…');
+        int end = MAX_POST_CHARS / 3;
+        String lower = text.toLowerCase(Locale.ROOT);
+        var hits = new TreeSet<Integer>();
+        for (var hit : words.toLowerCase(Locale.ROOT).split(", ")) {
+            // the text can have other signs between the words of one hit
+            hits.add(lower.indexOf(hit.split(" ")[0]));
+        }
+        for (int hit : hits) {
+            int from = Math.max(end, hit - 200);
+            int to = Math.min(text.length(), hit + 300);
+            if (hit >= 0 && to > from && excerpt.length() < MAX_POST_CHARS) {
+                excerpt.append(text, from, to).append('…');
+                end = to;
+            }
+        }
+        return excerpt.toString();
+    }
+
     /** It cannot look like a heading of the prompt. */
     private static String clean(String text) {
-        return text.replaceAll("={3,}", "=");
+        return SummaryPrompt.withoutHidden(text).replaceAll("={3,}", "=");
     }
 
     /** The positions of the posts that count, null if the answer says nothing about it. */
     static Set<Integer> parseCheck(String answer, int count) {
         var numbers = new LinkedHashSet<Integer>();
-        var matcher = Pattern.compile("\\d+").matcher(answer);
+        // also "2-5"
+        var matcher = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)(?:\\s*[-–—]\\s*(\\d{1,3})(?!\\d))?").matcher(answer);
         boolean any = false;
         while (matcher.find()) {
-            any = true;
-            if (matcher.group().length() < 4) {
-                int number = Integer.parseInt(matcher.group());
-                if (number > 0 && number <= count) {
-                    numbers.add(number - 1);
-                }
+            int first = Integer.parseInt(matcher.group(1));
+            int last = matcher.group(2) == null ? first : Integer.parseInt(matcher.group(2));
+            any |= first == 0;
+            for (int number = Math.max(1, first); number <= Math.min(last, count); number++) {
+                any = true;
+                numbers.add(number - 1);
             }
         }
         return any ? numbers : null;

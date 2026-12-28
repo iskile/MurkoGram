@@ -740,7 +740,7 @@ public class NotificationsSettingsActivity extends BaseFragment implements Notif
                 if (!enabled) {
                     ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(true);
                 } else {
-                    ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(false);
+                    ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(tw.nekomimi.nekogram.summary.Watcher.needsConnection());
                 }
             } else if (position == accountsAllRow) {
                 SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();

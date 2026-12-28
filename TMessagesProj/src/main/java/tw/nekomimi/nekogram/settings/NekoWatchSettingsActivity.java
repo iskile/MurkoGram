@@ -13,7 +13,6 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ItemOptions;
@@ -64,13 +63,20 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
 
     private Watcher.Test test;
     private AlertDialog progress;
+    // in this screen
+    private boolean changed;
 
     public NekoWatchSettingsActivity(Watch watch) {
         this.watch = watch;
     }
 
-    /** A new one, about this chat only. */
+    /** The one that is about this chat only, or a new one. */
     public static NekoWatchSettingsActivity forChat(int account, long dialogId, long topicId) {
+        for (var saved : Watcher.getWatches(account)) {
+            if (saved.isAboutOnly(dialogId, topicId)) {
+                return new NekoWatchSettingsActivity(saved);
+            }
+        }
         var watch = Watcher.create(account);
         var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
         String username = chat == null ? null : ChatObject.getPublicUsername(chat);
@@ -153,7 +159,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
                 save();
             });
         } else if (id == interestRow) {
-            showInput(LocaleController.getString(R.string.AiWatchInterest), watch.interest, LocaleController.getString(R.string.AiWatchInterestHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE, true, null, this::compose);
+            showInput(LocaleController.getString(R.string.AiWatchInterest), watch.interest, LocaleController.getString(R.string.AiWatchInterestHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE, true, null, this::setInterest);
         } else if (id == wordsRow) {
             editList(R.string.AiWatchWords, R.string.AiWatchWordsHint, Watch.joinGroups(watch.words), value -> {
                 watch.words.clear();
@@ -183,13 +189,11 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
             }
             options.show();
         } else if (id == aiRow) {
-            if (!watch.ai && getService() == null) {
-                return;
-            }
-            watch.ai = !watch.ai;
-            save();
-            if (view instanceof TextCheckCell cell) {
-                cell.setChecked(watch.ai);
+            if (watch.ai) {
+                watch.ai = false;
+                save();
+            } else {
+                confirmCheck();
             }
         } else if (id == soundRow) {
             Watcher.openSoundSettings(this, watch);
@@ -235,8 +239,42 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
     }
 
     private void save() {
+        changed = true;
         Watcher.save(watch);
         update();
+    }
+
+    private void saveChats() {
+        changed = true;
+        Watcher.saveChats(currentAccount, watch);
+        update();
+    }
+
+    /** What is set up but not turned on would never tell about anything. */
+    @Override
+    protected boolean canLeave() {
+        if (!changed || watch.on || watch.since != 0 || !watch.hasRules()) {
+            return true;
+        }
+        if (getVisibleDialog() == null) {
+            showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                    .setTitle(Watcher.getTitle(watch))
+                    .setMessage(LocaleController.getString(R.string.AiWatchNotOn))
+                    .setNegativeButton(LocaleController.getString(R.string.AiWatchLeaveOff), (dialog, which) -> finishFragment())
+                    .setPositiveButton(LocaleController.getString(R.string.AiDigestTurnOn), (dialog, which) -> confirm())
+                    .create());
+        }
+        return false;
+    }
+
+    @Override
+    public boolean onBackPressed(boolean invoked) {
+        return super.onBackPressed(invoked) && (!invoked || canLeave());
+    }
+
+    @Override
+    public boolean canBeginSlide() {
+        return super.canBeginSlide() && canLeave();
     }
 
     private void update() {
@@ -305,12 +343,28 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
 
     // --- what to look for ---
 
-    private void compose(String interest) {
-        if (interest.isEmpty() || interest.equals(watch.interest) && watch.hasRules()) {
+    private void setInterest(String interest) {
+        if (!watch.hasRules() || interest.isEmpty()) {
+            compose(interest);
             return;
         }
+        showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                .setTitle(LocaleController.getString(R.string.AiWatchInterest))
+                .setMessage(LocaleController.getString(R.string.AiWatchReplace))
+                .setNegativeButton(LocaleController.getString(R.string.AiWatchReplaceNo), (dialog, which) -> {
+                    watch.interest = interest;
+                    save();
+                })
+                .setPositiveButton(LocaleController.getString(R.string.AiWatchReplaceYes), (dialog, which) -> compose(interest))
+                .create());
+    }
+
+    private void compose(String interest) {
         watch.interest = interest;
         save();
+        if (interest.isEmpty()) {
+            return;
+        }
         var task = WatchComposer.compose(this, watch, error -> {
             hideProgress();
             if (error == null) {
@@ -350,7 +404,11 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
                 .addChecked(watch.own == Watch.OWN_CHANNELS, LocaleController.getString(R.string.AiWatchOwnChannels), () -> setOwn(Watch.OWN_CHANNELS))
                 .addChecked(watch.own == Watch.OWN_CHOSEN, LocaleController.getString(R.string.AiWatchOwnChosen), () -> chooseChats(LocaleController.getString(R.string.AiWatchOwn), watch.chats, () -> {
                     watch.topics.keySet().retainAll(watch.chats);
-                    watch.own = watch.chats.isEmpty() ? Watch.OWN_ALL : Watch.OWN_CHOSEN;
+                    if (!watch.chats.isEmpty()) {
+                        watch.own = Watch.OWN_CHOSEN;
+                    } else if (watch.own == Watch.OWN_CHOSEN) {
+                        watch.own = Watch.OWN_NONE;
+                    }
                 }))
                 .addChecked(watch.own == Watch.OWN_NONE, LocaleController.getString(R.string.AiWatchOwnNone), () -> setOwn(Watch.OWN_NONE))
                 .show();
@@ -358,7 +416,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
 
     private void setOwn(int own) {
         watch.own = own;
-        save();
+        saveChats();
     }
 
     private void chooseChats(CharSequence title, LinkedHashSet<Long> chats, Runnable onChosen) {
@@ -371,7 +429,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
             if (onChosen != null) {
                 onChosen.run();
             }
-            save();
+            saveChats();
         });
         presentFragment(picker);
     }
@@ -394,14 +452,14 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
                 if (watch.own == Watch.OWN_NONE || watch.own == Watch.OWN_CHOSEN) {
                     watch.own = Watch.OWN_CHOSEN;
                     watch.chats.add(-chat.id);
-                    save();
+                    saveChats();
                 }
                 BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.formatString(R.string.AiWatchJoined, chat.title)).show();
                 return;
             }
             if (watch.findChannel(-chat.id) == null) {
                 watch.channels.add(new Watch.Channel(chat.id, chat.access_hash, username, chat.title));
-                save();
+                saveChats();
             }
         }));
     }
@@ -421,38 +479,50 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
         return TextUtils.join(", ", services);
     }
 
-    private void confirm() {
-        if (!watch.hasRules()) {
-            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AiWatchEmpty)).show();
-            return;
-        }
-        if (watch.own == Watch.OWN_NONE && watch.channels.isEmpty()) {
-            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AiWatchNowhere)).show();
+    /** The posts leave the phone from now on, also those of a test. */
+    private void confirmCheck() {
+        String service = getService();
+        if (service == null) {
             return;
         }
         var message = new ArrayList<String>();
-        if (watch.ai) {
-            String service = getService();
-            if (service == null) {
-                return;
-            }
-            message.add(LocaleController.formatString(R.string.AiWatchConfirmCheck, service));
-            for (var target : DailyDigest.getTargets()) {
-                if (DailyDigest.getBackgroundTarget(target) == null) {
-                    message.add(LocaleController.formatString(R.string.AiWatchForeground, target.getDestination()));
-                }
+        message.add(LocaleController.formatString(R.string.AiWatchConfirmCheck, service));
+        for (var target : DailyDigest.getTargets()) {
+            if (DailyDigest.getBackgroundTarget(target) == null) {
+                message.add(LocaleController.formatString(R.string.AiWatchForeground, target.getDestination()));
             }
         }
-        if (watch.isInstant()) {
-            message.add(LocaleController.getString(R.string.AiWatchInstantAbout));
+        showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                .setTitle(LocaleController.getString(R.string.AiWatchCheck))
+                .setMessage(TextUtils.join("\n\n", message))
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .setPositiveButton(LocaleController.getString(R.string.AiDigestTurnOn), (dialog, which) -> {
+                    watch.ai = true;
+                    save();
+                })
+                .create());
+    }
+
+    /** @return false after a message about what is missing */
+    private boolean isComplete() {
+        int missing = !watch.hasRules() ? R.string.AiWatchEmpty : watch.own == Watch.OWN_NONE && watch.channels.isEmpty() ? R.string.AiWatchNowhere : 0;
+        if (missing != 0) {
+            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(missing)).show();
         }
-        if (message.isEmpty()) {
+        return missing == 0;
+    }
+
+    private void confirm() {
+        if (!isComplete() || watch.ai && getService() == null) {
+            return;
+        }
+        if (!watch.isInstant()) {
             turnOn();
             return;
         }
         showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
                 .setTitle(Watcher.getTitle(watch))
-                .setMessage(TextUtils.join("\n\n", message))
+                .setMessage(LocaleController.getString(R.string.AiWatchInstantAbout))
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .setPositiveButton(LocaleController.getString(R.string.AiDigestTurnOn), (dialog, which) -> turnOn())
                 .create());
@@ -474,8 +544,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
     // --- the test ---
 
     private void startTest() {
-        if (!watch.hasRules()) {
-            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AiWatchEmpty)).show();
+        if (!isComplete()) {
             return;
         }
         test = new Watcher.Test(this, watch, new Watcher.TestCallback() {

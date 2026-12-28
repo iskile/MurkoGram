@@ -1,6 +1,7 @@
 package tw.nekomimi.nekogram.summary;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -175,6 +176,9 @@ final class PostSearch implements MessageSearch {
                 return;
             }
             plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, Collections.emptyList(), words, TimeZone.getDefault());
+            if (plan.words.isEmpty() && words.isEmpty()) {
+                plan.addWordsOf(question);
+            }
             for (var set : plan.words) {
                 if (queue.size() < maxWords) {
                     queue.add(set);
@@ -209,7 +213,8 @@ final class PostSearch implements MessageSearch {
                 answered++;
                 add(result);
             } else if (error != null) {
-                lastError = error.text;
+                FileLog.e("cannot search in the channels: " + error.text);
+                lastError = LocaleController.getString(R.string.FindOriginalFailed);
             }
             searchNext();
         }));
@@ -273,6 +278,10 @@ final class PostSearch implements MessageSearch {
         });
     }
 
+    private static String getNumbers(String text) {
+        return text.replaceAll("[^0-9]+", " ").trim();
+    }
+
     private void deliver(List<Found> compared, List<List<Integer>> groups) {
         var result = new TLRPC.TL_messages_messages();
         int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8);
@@ -282,10 +291,14 @@ final class PostSearch implements MessageSearch {
         for (var group : groups) {
             // the first of them all is most likely the source
             Found first = null;
+            Found last = null;
             for (int index : group) {
                 var post = compared.get(index);
                 if (first == null || post.message.date < first.message.date) {
                     first = post;
+                }
+                if (last == null || post.message.date > last.message.date) {
+                    last = post;
                 }
             }
             var post = new Post(first.dialogId, first.message.id, first.message.date, first.text.length() > MAX_SHOWN_CHARS ? first.text.substring(0, MAX_SHOWN_CHARS) : first.text);
@@ -303,6 +316,12 @@ final class PostSearch implements MessageSearch {
             tokens += SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
             if (result.messages.isEmpty() || result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens) {
                 result.messages.add(first.message);
+                if (!getNumbers(first.text).equals(getNumbers(last.text))) {
+                    // the same news with other numbers is newer
+                    result.messages.add(last.message);
+                    chars += Math.min(last.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS);
+                    tokens += SummaryPrompt.estimateTokens(last.text) + LINE_TOKENS;
+                }
             }
         }
         result.users.addAll(users.values());

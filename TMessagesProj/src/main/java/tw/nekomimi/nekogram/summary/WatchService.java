@@ -1,5 +1,6 @@
 package tw.nekomimi.nekogram.summary;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -10,6 +11,8 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.text.TextUtils;
 
 import androidx.core.app.NotificationCompat;
@@ -33,14 +36,23 @@ public class WatchService extends Service {
 
     private static final int NOTIFICATION_ID = 73099;
     private static final String CHANNEL = "ai_watch_service";
-    // while the phone is awake: the server tells about new messages itself, but not about channels that the user has not joined
+    // the server tells about new messages itself, but not about channels that the user has not joined
     private static final long CHECK_MS = 3 * 60 * 1000L;
+    // the phone is woken up for it, the system makes the pauses longer if it sleeps for long
+    private static final long SLEEP_CHECK_MS = 5 * 60 * 1000L;
+    private static final long MAX_CHECK_MS = 2 * 60 * 1000L;
+    private static final String ACTION_CHECK = "check";
 
     // false until the service has really started: one that is stopped before that crashes the app
     private static boolean running;
 
     private final Runnable check = this::check;
     private Watcher.Run run;
+    private PowerManager.WakeLock wakeLock;
+
+    static boolean isRunning() {
+        return running;
+    }
 
     static void update(boolean needed) {
         if (!needed && !running) {
@@ -86,11 +98,28 @@ public class WatchService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (run == null) {
-            AndroidUtilities.cancelRunOnUIThread(check);
-            AndroidUtilities.runOnUIThread(check, CHECK_MS);
+        if (intent != null && ACTION_CHECK.equals(intent.getAction())) {
+            check();
+        } else if (run == null) {
+            schedule();
         }
         return START_STICKY;
+    }
+
+    private PendingIntent createAlarm() {
+        // the service is there already, so it needs no permission to start in the background
+        return PendingIntent.getService(this, 0, new Intent(this, WatchService.class).setAction(ACTION_CHECK), PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void schedule() {
+        AndroidUtilities.cancelRunOnUIThread(check);
+        AndroidUtilities.runOnUIThread(check, CHECK_MS);
+        try {
+            // the clock of the first one stands still while the phone sleeps
+            ((AlarmManager) getSystemService(Context.ALARM_SERVICE)).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SLEEP_CHECK_MS, createAlarm());
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 
     private Notification createNotification(String names) {
@@ -112,9 +141,19 @@ public class WatchService extends Service {
     }
 
     private void check() {
+        AndroidUtilities.cancelRunOnUIThread(check);
+        if (run != null) {
+            return;
+        }
+        if (wakeLock == null) {
+            wakeLock = ((PowerManager) getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekogram:watch");
+            wakeLock.setReferenceCounted(false);
+        }
+        wakeLock.acquire(MAX_CHECK_MS);
         run = new Watcher.Run(true, () -> {
             run = null;
-            AndroidUtilities.runOnUIThread(check, CHECK_MS);
+            schedule();
+            wakeLock.release();
         });
         run.start();
     }
@@ -127,6 +166,10 @@ public class WatchService extends Service {
             run.stop();
             run = null;
         }
+        if (wakeLock != null) {
+            wakeLock.release();
+        }
+        ((AlarmManager) getSystemService(Context.ALARM_SERVICE)).cancel(createAlarm());
         super.onDestroy();
     }
 }

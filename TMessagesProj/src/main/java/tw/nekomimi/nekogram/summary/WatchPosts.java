@@ -20,14 +20,27 @@ final class WatchPosts {
     private static final int MAX_POSTS = 50;
     private static final int MAX_TEXT_CHARS = 600;
 
+    enum State {
+        FITS,
+        // a model should have read it and could not
+        UNCHECKED,
+        // for a model it is about something else: the user is not told, but can look at it
+        REJECTED
+    }
+
     /**
      * @param username of the channel if the user has not joined it, else empty
      * @param words    what has been found in it
-     * @param checked  false if a model should have read it and could not
      */
-    record Post(long dialogId, long topicId, int id, int date, String chat, String username, String text, String words, boolean checked) {
-        Post {
-            text = text.length() > MAX_TEXT_CHARS ? text.substring(0, MAX_TEXT_CHARS).trim() + "…" : text;
+    record Post(long dialogId, long topicId, int id, int date, String chat, String username, String text, String words, State state) {
+
+        Post with(State state) {
+            return new Post(dialogId, topicId, id, date, chat, username, text, words, state);
+        }
+
+        /** For the list and the notifications. */
+        String getShownText() {
+            return text.length() > MAX_TEXT_CHARS ? text.substring(0, MAX_TEXT_CHARS).trim() + "…" : text;
         }
 
         boolean isSame(long dialogId, int id) {
@@ -36,12 +49,12 @@ final class WatchPosts {
 
         private JSONObject write() throws JSONException {
             return new JSONObject().put("dialog", dialogId).put("topic", topicId).put("id", id).put("date", date).put("chat", chat)
-                    .put("username", username).put("text", text).put("words", words).put("checked", checked);
+                    .put("username", username).put("text", getShownText()).put("words", words).put("state", state.ordinal());
         }
 
         private static Post read(JSONObject json) {
             return new Post(json.optLong("dialog"), json.optLong("topic"), json.optInt("id"), json.optInt("date"), json.optString("chat"),
-                    json.optString("username"), json.optString("text"), json.optString("words"), json.optBoolean("checked", true));
+                    json.optString("username"), json.optString("text"), json.optString("words"), State.values()[Math.min(json.optInt("state"), State.values().length - 1)]);
         }
     }
 
@@ -78,7 +91,15 @@ final class WatchPosts {
         posts.addAll(fresh);
         posts.sort((a, b) -> Integer.compare(b.date, a.date));
         while (posts.size() > MAX_POSTS) {
-            posts.remove(posts.size() - 1);
+            // first the ones that the user does not need
+            int last = posts.size() - 1;
+            for (int i = last; i >= 0; i--) {
+                if (posts.get(i).state == State.REJECTED) {
+                    last = i;
+                    break;
+                }
+            }
+            posts.remove(last);
         }
         var array = new JSONArray();
         try {

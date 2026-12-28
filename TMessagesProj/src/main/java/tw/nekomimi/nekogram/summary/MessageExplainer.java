@@ -25,6 +25,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
+import tw.nekomimi.nekogram.NekoConfig;
+
 /**
  * Explains one message, or a part of it, or retells it if it is long, together with its pictures and the article that it
  * links to. The model is the one chosen for this type of chats. The user can ask more about it.
@@ -198,6 +200,42 @@ public final class MessageExplainer {
         readConversation(source, messages);
     }
 
+    /** Tells what an article of the instant view says. */
+    public static void summarize(BaseFragment fragment, TLRPC.WebPage page) {
+        if (fragment == null || fragment.getParentActivity() == null || page == null || page.cached_page == null) {
+            return;
+        }
+        // it is public, like the posts of a channel
+        var target = AiClient.getTarget(NekoConfig.AI_CHATS_CHANNELS);
+        if (!UnreadSummaryHelper.checkReady(fragment, target)) {
+            return;
+        }
+        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), "article|" + page.url + "|" + page.hash + "|" + target.key);
+        var explainer = kept.get(key);
+        if (explainer == null || explainer.explanation.answer == null) {
+            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, page);
+            kept.put(key, explainer);
+        }
+        explainer.open(fragment);
+    }
+
+    private MessageExplainer(int account, AiClient.Target target, TLRPC.WebPage page) {
+        this.account = account;
+        this.target = target;
+        askOnly = false;
+        noforwards = false;
+        textual = false;
+        language = UnreadSummaryHelper.getLanguage();
+        selfName = "";
+        names = SummaryPrompt.createNames(selfName);
+        message.type = AiPrompts.ARTICLE;
+        setArticle(page);
+        title = !message.articleTitle.isEmpty() ? message.articleTitle : page.site_name != null ? page.site_name : page.url;
+        if (page.cached_page.part) {
+            articleUrl = page.url;
+        }
+    }
+
     /** Of the message or its album, then of the one that it replies to. */
     private void findPictures(MessageObject source, List<MessageObject> messages) {
         addPicture(source, "of the message");
@@ -321,7 +359,7 @@ public final class MessageExplainer {
 
     /** @return false if the screen cannot show it yet */
     private boolean open(BaseFragment fragment) {
-        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(askOnly ? R.string.AiExplainAsk : R.string.AiExplain), title);
+        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(message.isArticle() ? R.string.AiArticle : askOnly ? R.string.AiExplainAsk : R.string.AiExplain), title);
         created.setOnDismissListener((Runnable) () -> close(created));
         created.setNoforwards(noforwards);
         created.setOnAgain(askOnly ? null : this::again, () -> !questions.isEmpty());
@@ -331,7 +369,7 @@ public final class MessageExplainer {
                 showError(LocaleController.getString(R.string.AiAskStopped));
             }
         });
-        created.setOnAsk(LocaleController.getString(message.selected.isEmpty() ? R.string.AiExplainAskHint : R.string.AiExplainAskPart), this::ask);
+        created.setOnAsk(LocaleController.getString(message.isArticle() ? R.string.AiArticleAskHint : message.selected.isEmpty() ? R.string.AiExplainAskHint : R.string.AiExplainAskPart), this::ask);
         created.setKnownLinks(this::isKnownLink);
         this.fragment = fragment;
         sheet = created;
@@ -433,7 +471,7 @@ public final class MessageExplainer {
         } else if (files == null && !pictures.isEmpty() && !isBlind()) {
             loadPictures();
         } else {
-            showProgress(getStatus(R.string.AiExplaining));
+            showProgress(getStatus(message.isArticle() ? R.string.AiArticleReading : R.string.AiExplaining));
             request(asking == null ? explanation : asking, 0);
         }
     }
@@ -548,7 +586,7 @@ public final class MessageExplainer {
     private ArrayList<AiPrompts.Asked> getAsked(Question last) {
         var asked = new ArrayList<AiPrompts.Asked>();
         if (explanation.answer != null) {
-            asked.add(new AiPrompts.Asked("Explain it.", explanation.answer));
+            asked.add(new AiPrompts.Asked(message.isArticle() ? "What does it say?" : "Explain it.", explanation.answer));
         }
         for (var question : questions) {
             if (question == last) {
@@ -580,7 +618,7 @@ public final class MessageExplainer {
             return;
         }
         int seen = attached.size();
-        String system = AiPrompts.explain(language, selfName);
+        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName);
         String more = question == explanation ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         int maxTokens = target.getMaxPromptTokens();
         int chars = MAX_CHARS;

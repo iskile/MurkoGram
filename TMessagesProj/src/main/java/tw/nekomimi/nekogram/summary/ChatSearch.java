@@ -17,7 +17,6 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,19 +33,7 @@ import tw.nekomimi.nekogram.NekoConfig;
  * search of Telegram finds it, and the messages around are loaded too. If the answer is not there, the next round looks
  * for something else. UI thread.
  */
-final class ChatSearch {
-
-    interface Listener {
-        void onProgress(String status);
-
-        /**
-         * @param found in the order of time; there are none if nothing is found
-         * @param ranks by the ids: the lower, the more the message has to do with the question
-         */
-        void onFound(TLRPC.messages_Messages found, Map<Integer, Integer> ranks);
-
-        void onFailed(Throwable error, String message);
-    }
+final class ChatSearch implements MessageSearch {
 
     private static final int MAX_ROUNDS = 2;
     private static final int PAGE = 100;
@@ -119,21 +106,25 @@ final class ChatSearch {
         maxPeriod = target.isDevice ? 60 : 3 * PAGE;
     }
 
-    boolean isBusy() {
+    @Override
+    public boolean isBusy() {
         return !cancelled && (requestToken != 0 || aiTask != null);
     }
 
-    boolean canGoOn() {
+    @Override
+    public boolean canGoOn() {
         return round < MAX_ROUNDS && !latest.isEmpty();
     }
 
-    /** The model has got these messages, the next round is about others. */
-    void setRead(Collection<Integer> ids) {
-        given.addAll(ids);
+    @Override
+    public void setRead(List<SummaryPrompt.Entry> entries) {
+        for (var entry : entries) {
+            given.add(entry.id);
+        }
     }
 
-    /** Only {@link #describe} is needed after the answer. */
-    void release() {
+    @Override
+    public void release() {
         cancel();
         messages.clear();
         users.clear();
@@ -145,7 +136,8 @@ final class ChatSearch {
         steps.clear();
     }
 
-    void cancel() {
+    @Override
+    public void cancel() {
         cancelled = true;
         if (requestToken != 0) {
             ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
@@ -157,8 +149,8 @@ final class ChatSearch {
         }
     }
 
-    /** What has been looked for, empty if only the latest messages have been read. */
-    String describe() {
+    @Override
+    public String describe() {
         var text = new StringBuilder(String.join(", ", words));
         if (!people.isEmpty()) {
             text.append(text.length() == 0 ? "" : " · ").append(String.join(", ", people.values()));
@@ -166,8 +158,8 @@ final class ChatSearch {
         return text.toString();
     }
 
-    /** The next round, or the first one. */
-    void find() {
+    @Override
+    public void find() {
         round++;
         hits.clear();
         chosen.clear();

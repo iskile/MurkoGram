@@ -13757,6 +13757,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         io.add(R.drawable.ai_summary, getString(R.string.AiSummaryUnread), () -> {
             openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats));
         });
+        io.add(R.drawable.msg_search, getString(R.string.AiFindPosts), () -> UnreadSummaryHelper.askChannels(this));
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });

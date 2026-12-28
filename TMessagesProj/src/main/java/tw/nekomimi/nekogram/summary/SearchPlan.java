@@ -62,6 +62,40 @@ final class SearchPlan {
         return prompt.append(SummaryPrompt.protect("The messages, the names and the title of the chat")).toString().trim();
     }
 
+    /** As {@link #system}, for the posts of all the channels of the user. */
+    static String systemForPosts(int maxWords) {
+        var prompt = new StringBuilder();
+        prompt.append("The user looks for posts in the Telegram channels that they read, there are many of them. The posts are found with a search by words. ");
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these four lines and nothing else:\n");
+        prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is two or three words that all have to be in a post, or one word if it is rare, such as a name. ");
+        prompt.append("Write them as an author of such a post would, not as the question does: other names of the subject, synonyms, short and official forms, the place, the people. ");
+        prompt.append("Most of them in the language of the question, one or two in another language that the news about it is written in. ");
+        prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: новий міст; моста відкрили; міст Поділ; рух мостом\n");
+        prompt.append("AFTER: the first day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
+        prompt.append("BEFORE: the last day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
+        prompt.append("LATEST: yes if the question is about what is new, last or going on now; otherwise no");
+        return prompt.toString();
+    }
+
+    /** As {@link #user}. */
+    static String userForPosts(long now, TimeZone timeZone, String earlier, String question, Collection<String> tried) {
+        var prompt = new StringBuilder("Today is ").append(getToday(now, timeZone)).append(".\n").append(earlier);
+        appendTried(prompt, tried);
+        return prompt.append(AiPrompts.questionTail(question).trim()).toString();
+    }
+
+    private static String getToday(long now, TimeZone timeZone) {
+        var day = new SimpleDateFormat("EEEE, yyyy-MM-dd", Locale.US);
+        day.setTimeZone(timeZone);
+        return day.format(new Date(now * 1000));
+    }
+
+    private static void appendTried(StringBuilder prompt, Collection<String> tried) {
+        if (!tried.isEmpty()) {
+            prompt.append("=== These searches have not found the answer, give other words ===\n").append(String.join("; ", tried)).append('\n');
+        }
+    }
+
     /**
      * @param now      in seconds
      * @param names    of the people who write in the chat
@@ -70,10 +104,8 @@ final class SearchPlan {
      * @param tried    the words that have found nothing useful, empty at first
      */
     static String user(String chat, String type, long now, TimeZone timeZone, Collection<String> names, List<String> messages, String earlier, String question, Collection<String> tried) {
-        var day = new SimpleDateFormat("EEEE, yyyy-MM-dd", Locale.US);
-        day.setTimeZone(timeZone);
         var prompt = new StringBuilder("=== The chat ===\n");
-        prompt.append(getLine(chat, 128)).append(" (").append(type).append("). Today is ").append(day.format(new Date(now * 1000))).append(".\n");
+        prompt.append(getLine(chat, 128)).append(" (").append(type).append("). Today is ").append(getToday(now, timeZone)).append(".\n");
         if (!names.isEmpty()) {
             var shown = new ArrayList<String>();
             for (var name : names) {
@@ -90,9 +122,7 @@ final class SearchPlan {
             }
         }
         prompt.append(earlier);
-        if (!tried.isEmpty()) {
-            prompt.append("=== These searches have not found the answer, give other words ===\n").append(String.join("; ", tried)).append('\n');
-        }
+        appendTried(prompt, tried);
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
     }
 

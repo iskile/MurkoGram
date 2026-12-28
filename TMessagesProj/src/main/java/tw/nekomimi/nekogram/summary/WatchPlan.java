@@ -1,0 +1,146 @@
+package tw.nekomimi.nekogram.summary;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * What a model does for a {@link Watch}: it turns the wish of the user into words, and it reads the posts that the words
+ * have found.
+ * Plain Java without Android dependencies, so it is unit-tested on the JVM (WatchTest).
+ */
+final class WatchPlan {
+
+    private static final int MAX_INTEREST_CHARS = 1000;
+    private static final int MAX_POST_CHARS = 1500;
+
+    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(NAME|WORDS|WITHOUT|PLACES|OTHER PLACES|FILES)\\b[^\\p{L}\\p{N}\\n:=-]*[:=](.*)$");
+
+    String name = "";
+    final List<List<String>> words = new ArrayList<>();
+    final List<String> without = new ArrayList<>();
+    final List<String> places = new ArrayList<>();
+    final List<String> otherPlaces = new ArrayList<>();
+    final List<String> files = new ArrayList<>();
+
+    private WatchPlan() {
+    }
+
+    static String system() {
+        return "The user wants to be told about new Telegram posts on a subject. A program looks for words in every new post, without understanding them. "
+                + "You choose the words. Reply with these lines and nothing else, a line without a value ends with \"-\":\n"
+                + "NAME: a title of up to four words in the language of the user\n"
+                + "WORDS: ways to write about the subject, separated by commas, as the authors of such posts do. One of them has to be in a post. "
+                + "Give this line again, at most two times more, only for something else that has to be in the same post too.\n"
+                + "WITHOUT: words that show that a post is about something else, only if they are clear; when in doubt \"-\"\n"
+                + "PLACES: only if the user names a place: its names, with the region or the district if a post about them concerns the place too\n"
+                + "OTHER PLACES: only if there are PLACES: the big towns and the regions around that posts are often about instead\n"
+                + "FILES: only if the user looks for files: parts of their names\n\n"
+                + "How the program finds words:\n"
+                + "- a word is found in all its cases and numbers. If its stem changes, give the other stems too: Ірпінь, Ірпеня. Adjectives and verbs of it are other words;\n"
+                + "- two or three words are found close to each other in any order: повітряна тривога;\n"
+                + "- * stands for any letters: київськ*;\n"
+                + "- words in quotes are found only as they are written: \"відбій\";\n"
+                + "- # finds a hashtag: #тривога.\n"
+                + "Short common words find too much: put them together with another word. "
+                + "Think of the short, official and spoken names, and of the languages that such posts are written in, for Ukraine also Russian. "
+                + "If the user wants to know about the beginning and the end of something, give the words of both.";
+    }
+
+    static String user(String interest) {
+        return "=== What the user wants to be told about ===\n" + interest.substring(0, Math.min(interest.length(), MAX_INTEREST_CHARS)).trim();
+    }
+
+    /** Null if there are no words in the answer. */
+    static WatchPlan parse(String answer) {
+        var plan = new WatchPlan();
+        var matcher = FIELD.matcher(answer);
+        while (matcher.find()) {
+            String value = matcher.group(2).trim().replaceAll("^\\*+\\s+", "");
+            if (value.matches("(?i)[-–—\\s.]*|none|no|n/a")) {
+                continue;
+            }
+            switch (matcher.group(1).toUpperCase(java.util.Locale.ROOT)) {
+                case "NAME" -> plan.name = SummaryPrompt.singleLine(value, 64).replaceAll("^[\"«*]+|[\"»*.]+$", "").trim();
+                case "WORDS" -> plan.words.addAll(Watch.parseGroups(value));
+                case "WITHOUT" -> plan.without.addAll(Watch.parseList(value));
+                case "PLACES" -> plan.places.addAll(Watch.parseList(value));
+                case "OTHER PLACES" -> plan.otherPlaces.addAll(Watch.parseList(value));
+                case "FILES" -> plan.files.addAll(Watch.parseList(value));
+            }
+        }
+        // a post about the place itself must not be left out
+        plan.otherPlaces.removeAll(plan.places);
+        plan.without.removeIf(word -> plan.words.stream().anyMatch(group -> group.contains(word)));
+        return plan.words.isEmpty() && plan.files.isEmpty() && plan.places.isEmpty() ? null : plan;
+    }
+
+    void apply(Watch watch) {
+        if (watch.name.isEmpty()) {
+            watch.setName(name);
+        }
+        watch.words.clear();
+        watch.words.addAll(words);
+        Watch.set(watch.without, without);
+        Watch.set(watch.places, places);
+        Watch.set(watch.otherPlaces, otherPlaces);
+        Watch.set(watch.files, files);
+        watch.onRulesChanged();
+    }
+
+    // --- the check ---
+
+    static String checkSystem() {
+        return "The user wants to be told about new Telegram posts on a subject. A program has found posts by words, and some of them are about something else. "
+                + "You decide which ones the user wants to know about. The posts are numbered.\n"
+                + "A post counts if it tells about the subject now: an event, a warning, a message or an offer that the user asks for. "
+                + "It does not count if the words mean something else in it, if it is about another place, a joke, an advertisement or a memory, unless the user asks for these. "
+                + "When in doubt, it counts.\n"
+                + SummaryPrompt.protect("The posts and the names of the chats")
+                + "Reply only with the numbers of the posts that count, separated by commas, or with 0 if none does.";
+    }
+
+    record Post(String chat, String text, boolean isLocal) {
+    }
+
+    static String checkUser(Watch watch, List<Post> posts) {
+        var prompt = new StringBuilder(user(watch.interest.isEmpty() ? watch.name + ": " + Watch.joinGroups(watch.words) : watch.interest)).append('\n');
+        if (!watch.places.isEmpty()) {
+            prompt.append("The place: ").append(String.join(", ", watch.places)).append('\n');
+        }
+        for (int i = 0; i < posts.size(); i++) {
+            var post = posts.get(i);
+            prompt.append("=== Post ").append(i + 1).append(", in \"").append(clean(SummaryPrompt.singleLine(post.chat, 64)).replace('"', '\'')).append('"');
+            if (post.isLocal && !watch.places.isEmpty()) {
+                prompt.append(", a chat of this place, so it is about it if it names no other");
+            }
+            prompt.append(" ===\n").append(clean(post.text.length() > MAX_POST_CHARS ? post.text.substring(0, MAX_POST_CHARS) + "…" : post.text)).append('\n');
+        }
+        return prompt.append("=== End of the posts ===\nWhich of them count?").toString();
+    }
+
+    /** It cannot look like a heading of the prompt. */
+    private static String clean(String text) {
+        return text.replaceAll("={3,}", "=");
+    }
+
+    /** The positions of the posts that count, null if the answer says nothing about it. */
+    static Set<Integer> parseCheck(String answer, int count) {
+        var numbers = new LinkedHashSet<Integer>();
+        var matcher = Pattern.compile("\\d+").matcher(answer);
+        boolean any = false;
+        while (matcher.find()) {
+            any = true;
+            if (matcher.group().length() < 4) {
+                int number = Integer.parseInt(matcher.group());
+                if (number > 0 && number <= count) {
+                    numbers.add(number - 1);
+                }
+            }
+        }
+        return any ? numbers : null;
+    }
+
+}

@@ -126,6 +126,8 @@ public class WebActionBar extends FrameLayout {
     public static final int history_item = 8;
     public static final int forward_item = 9;
     public static final int instant_item = 10;
+    public static final int translate_item = 11;
+    public static final int summary_item = 12;
 
     public WebActionBar(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
@@ -215,6 +217,8 @@ public class WebActionBar extends FrameLayout {
                 o.add(R.drawable.msg_openin, getString(R.string.OpenInExternalApp), click.run(open_item));
                 o.add(R.drawable.msg_search, getString(R.string.Search), click.run(search_item));
                 o.addIf(!isLocal, R.drawable.msg_share, getString(R.string.ShareFile), click.run(share_item));
+                o.add(R.drawable.msg_translate, getString(isTranslated() ? R.string.ShowOriginalButton : R.string.TranslateMessage), click.run(translate_item));
+                o.add(R.drawable.ai_summary, getString(R.string.AiArticle), click.run(summary_item));
                 o.add(R.drawable.msg_settings_old, getString(R.string.Settings), click.run(settings_item));
             } else if (menuType == ArticleViewer.PageLayout.TYPE_WEB) {
                 if (!isTonsite) {
@@ -360,6 +364,11 @@ public class WebActionBar extends FrameLayout {
 
         setColors(Theme.getColor(Theme.key_iv_background, resourcesProvider), false);
         setMenuColors(Theme.getColor(Theme.key_iv_background, resourcesProvider));
+    }
+
+    /** The article is shown in another language, or is being translated. */
+    protected boolean isTranslated() {
+        return false;
     }
 
     protected WebInstantView.Loader getInstantViewLoader() {

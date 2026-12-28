@@ -33,6 +33,7 @@ import tw.nekomimi.nekogram.summary.AiProtocol;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.summary.ChatGptProtocol;
 import tw.nekomimi.nekogram.summary.DailyDigest;
+import tw.nekomimi.nekogram.summary.Watcher;
 import tw.nekomimi.nekogram.summary.SummaryPrompt;
 
 public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
@@ -43,6 +44,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
     private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_CHATGPT, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS, NekoConfig.AI_CHATS_TRANSLATION};
+    // the ids of the digests are smaller, one is added at a time
+    private static final int MAX_LIST_ID = 10000;
 
     private final int providerRow = rowId++;
     private final int baseUrlRow = rowId++;
@@ -71,8 +74,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int showButtonRow = rowId++;
 
     private final int addDigestRow = rowId++;
-    // by the id of the digest, the last ones
-    private final int digestRows = rowId;
+    private final int addWatchRow = rowId++;
+    // by the id of the digest or the subscription, the last ones
+    private final int digestRows = nextRows(MAX_LIST_ID);
+    private final int watchRows = rowId;
 
     private final Runnable downloadListener = () -> {
         if (listView != null) {
@@ -342,6 +347,13 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         }
         items.add(UItem.asButton(addDigestRow, R.drawable.msg_add, LocaleController.getString(R.string.AiDigestAdd)).accent().slug("aiDigest"));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiDigestAbout)));
+
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiWatches)));
+        for (var watch : Watcher.getWatches(currentAccount)) {
+            items.add(TextDetailSettingsCellFactory.of(watchRows + watch.id, Watcher.getTitle(watch), NekoWatchSettingsActivity.getInfo(currentAccount, watch)));
+        }
+        items.add(UItem.asButton(addWatchRow, R.drawable.msg_add, LocaleController.getString(R.string.AiWatchAdd)).accent().slug("aiWatch"));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiWatchAbout)));
     }
 
     private void fillDeviceItems(ArrayList<UItem> items) {
@@ -696,6 +708,13 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             });
         } else if (id == addDigestRow) {
             presentFragment(new NekoDigestSettingsActivity(DailyDigest.create(currentAccount)));
+        } else if (id == addWatchRow) {
+            presentFragment(new NekoWatchSettingsActivity(Watcher.create(currentAccount)));
+        } else if (id >= watchRows) {
+            var watch = Watcher.find(id - watchRows);
+            if (watch != null) {
+                presentFragment(new NekoWatchSettingsActivity(watch));
+            }
         } else if (id > digestRows) {
             var digest = DailyDigest.find(id - digestRows);
             if (digest != null) {

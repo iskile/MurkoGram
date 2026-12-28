@@ -63,8 +63,9 @@ public class SummaryBottomSheet extends BottomSheet {
     private final ImageView copyButton;
     private boolean copyable = true;
     private final ImageView againButton;
-    // for the messages that came after the summary
+    // about the messages that came after the summary
     private final TextView newerView;
+    private CharSequence newer;
     private final LinearLayout progressLayout;
     private final TextView statusView;
     private final NestedScrollView scrollView;
@@ -84,7 +85,6 @@ public class SummaryBottomSheet extends BottomSheet {
     private Runnable buttonAction;
     private Runnable moreAction;
     private Runnable againAction;
-    private Runnable newerAction;
     private Runnable continueAction;
     private Runnable stopAction;
     private boolean noforwards;
@@ -170,8 +170,12 @@ public class SummaryBottomSheet extends BottomSheet {
 
     /** Appends a link that does something here. */
     static void appendAction(SpannableStringBuilder text, int name, Runnable action) {
+        appendAction(text, LocaleController.getString(name), action);
+    }
+
+    static void appendAction(SpannableStringBuilder text, String name, Runnable action) {
         int start = text.length();
-        text.append(LocaleController.getString(name));
+        text.append(name);
         text.setSpan(new ActionSpan(true, action), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
@@ -238,7 +242,7 @@ public class SummaryBottomSheet extends BottomSheet {
         copyButton.setOnClickListener(v -> copy());
         headerLayout.addView(copyButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
         againButton = createHeaderButton(R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain));
-        againButton.setOnClickListener(v -> run(againAction));
+        againButton.setOnClickListener(v -> again());
         headerLayout.addView(againButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL, 6, 0, 10, 0));
         linearLayout.addView(headerLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
 
@@ -249,13 +253,15 @@ public class SummaryBottomSheet extends BottomSheet {
         subtitleView.setText(title);
         linearLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 0, 22, 0));
 
-        newerView = TextHelper.makeTextView(context, 15, Theme.key_dialogTextLink, true, resourcesProvider);
-        newerView.setText(LocaleController.getString(R.string.AiSummaryNewer));
-        newerView.setPadding(dp(22), dp(10), dp(22), dp(6));
-        newerView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_ALL));
+        newerView = new SummaryTextView(context, resourcesProvider);
+        newerView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, getTextSize(15));
+        ThemeBind.textColor(newerView, Theme.key_dialogTextBlack, resourcesProvider);
+        newerView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider));
+        newerView.setLineSpacing(dp(5), 1.0f);
+        newerView.setPadding(dp(14), dp(9), dp(14), dp(10));
+        newerView.setBackground(Theme.createRoundRectDrawable(dp(14), Theme.multAlpha(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider), 0.1f)));
         newerView.setVisibility(View.GONE);
-        newerView.setOnClickListener(v -> run(newerAction));
-        linearLayout.addView(newerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 4, 0, 0));
+        linearLayout.addView(newerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 10, 14, 0));
 
         var contentLayout = new FrameLayout(context);
 
@@ -426,6 +432,11 @@ public class SummaryBottomSheet extends BottomSheet {
         noteView.setVisibility(TextUtils.isEmpty(noteView.getText()) || typing ? View.GONE : View.VISIBLE);
         moreButton.setVisibility(hasMore && !typing ? View.VISIBLE : View.GONE);
         button.setVisibility(typing ? View.GONE : View.VISIBLE);
+        if (typing) {
+            newerView.setVisibility(View.GONE);
+        } else if (askLayout.getVisibility() == View.VISIBLE) {
+            newerView.setVisibility(newer != null ? View.VISIBLE : View.GONE);
+        }
         ((ViewGroup.MarginLayoutParams) askLayout.getLayoutParams()).bottomMargin = typing ? dp(10) : 0;
         askLayout.requestLayout();
     }
@@ -434,6 +445,11 @@ public class SummaryBottomSheet extends BottomSheet {
     public void setOnAsk(CharSequence hint, Consumer<String> action) {
         askField.setHintText(hint);
         askAction = action;
+    }
+
+    /** As with the button in the header. */
+    void again() {
+        run(againAction);
     }
 
     /** The answer is on its way: the next question waits for it. */
@@ -531,9 +547,10 @@ public class SummaryBottomSheet extends BottomSheet {
         };
     }
 
-    /** @param action summarizes the messages that came after this summary, null if there are none */
-    public void setOnNewer(Runnable action) {
-        newerAction = action;
+    /** @param text about the messages that came after this summary and what can be done with them, null if there are none */
+    public void setNewer(CharSequence text) {
+        newer = text;
+        newerView.setText(text);
     }
 
     /** @param action goes on reading the chat where the summary ends, null if it is about several chats */
@@ -580,7 +597,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private void showActions(boolean result) {
         copyButton.setVisibility(result && copyable && !noforwards ? View.VISIBLE : View.GONE);
         againButton.setVisibility(result && againAction != null ? View.VISIBLE : View.GONE);
-        newerView.setVisibility(result && newerAction != null ? View.VISIBLE : View.GONE);
+        newerView.setVisibility(result && newer != null && !typing ? View.VISIBLE : View.GONE);
         askLayout.setVisibility(result && askAction != null ? View.VISIBLE : View.GONE);
         hasMore &= result;
         updateBottom();

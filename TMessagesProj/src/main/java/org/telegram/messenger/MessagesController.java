@@ -14344,6 +14344,7 @@ public class MessagesController extends BaseController implements NotificationCe
             getConnectionsManager().cleanup(type == 2);
         }
         tw.nekomimi.nekogram.summary.DailyDigest.onLogout(currentAccount);
+        tw.nekomimi.nekogram.summary.Watcher.onLogout(currentAccount);
         getUserConfig().clearConfig();
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);

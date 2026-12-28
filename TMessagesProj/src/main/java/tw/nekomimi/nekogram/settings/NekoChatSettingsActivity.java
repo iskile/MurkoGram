@@ -175,6 +175,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextCheckbox2CellFactory.of(messageMenuRow + 11, LocaleController.getString(R.string.QrCode)).slug("showQrCode").setChecked(NekoConfig.showQrCode));
         items.add(TextCheckbox2CellFactory.of(messageMenuRow + 12, LocaleController.getString(R.string.OpenInExternalApp)).slug("showOpenIn").setChecked(NekoConfig.showOpenIn));
         items.add(TextCheckbox2CellFactory.of(messageMenuRow + 13, LocaleController.getString(R.string.AiExplain)).slug("aiExplain").setChecked(NekoConfig.aiExplain));
+        items.add(TextCheckbox2CellFactory.of(messageMenuRow + 14, LocaleController.getString(R.string.FindOriginal)).slug("showFindOriginal").setChecked(NekoConfig.showFindOriginal));
         items.add(UItem.asShadow(null));
     }
 
@@ -367,6 +368,9 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             } else if (menuPosition == 12) {
                 NekoConfig.toggleAiExplain();
                 cell.setChecked(NekoConfig.aiExplain);
+            } else if (menuPosition == 13) {
+                NekoConfig.toggleShowFindOriginal();
+                cell.setChecked(NekoConfig.showFindOriginal);
             }
         } else if (id == voiceEnhancementsRow) {
             NekoConfig.toggleVoiceEnhancements();

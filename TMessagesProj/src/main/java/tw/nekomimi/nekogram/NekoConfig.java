@@ -206,8 +206,10 @@ public class NekoConfig {
     public static boolean aiSummaryButton = true;
     /** "Explain" in the menu of a message. */
     public static boolean aiExplain = true;
+    public static boolean showFindOriginal = true;
     /** The daily digests, see Digest. */
     public static String aiDigests = "";
+    public static String aiWatches = "";
     public static boolean aiSummarySkipMuted = true;
     // the posts of the channel in its discussion group
     public static boolean aiSummarySkipPosts = true;
@@ -343,7 +345,9 @@ public class NekoConfig {
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
             aiExplain = preferences.getBoolean("aiExplain", true);
+            showFindOriginal = preferences.getBoolean("showFindOriginal", true);
             aiDigests = preferences.getString("aiDigests", "");
+            aiWatches = preferences.getString("aiWatches", "");
             if (preferences.contains("aiDigestUser")) {
                 // at first there was only one
                 var first = Digest.readFirst(preferences.getBoolean("aiDigest", false), preferences.getString("aiDigestUser", ""), preferences.getInt("aiDigestTime", Digest.DEFAULT_TIME), preferences.getString("aiDigestFolders", ""), preferences.getLong("aiDigestLast", 0));
@@ -1445,9 +1449,19 @@ public class NekoConfig {
         preferences.edit().putString("aiDigests", digests).apply();
     }
 
+    public static void setAiWatches(String watches) {
+        aiWatches = watches;
+        preferences.edit().putString("aiWatches", watches).apply();
+    }
+
     public static void toggleAiExplain() {
         aiExplain = !aiExplain;
         preferences.edit().putBoolean("aiExplain", aiExplain).apply();
+    }
+
+    public static void toggleShowFindOriginal() {
+        showFindOriginal = !showFindOriginal;
+        preferences.edit().putBoolean("showFindOriginal", showFindOriginal).apply();
     }
 
     public static void setAiOpenAiVoiceModel(String value) {

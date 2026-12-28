@@ -272,6 +272,7 @@ import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.MonetHelper;
 import tw.nekomimi.nekogram.helpers.remote.UpdateHelper;
 import tw.nekomimi.nekogram.summary.DailyDigest;
+import tw.nekomimi.nekogram.summary.Watcher;
 
 public class LaunchActivity extends BasePermissionsActivity implements INavigationLayout.INavigationLayoutDelegate, NotificationCenter.NotificationCenterDelegate, DialogsActivity.DialogsActivityDelegate {
     public final static String EXTRA_FORCE_NOT_INTERNAL_APPS = "force_not_internal_apps";
@@ -1609,6 +1610,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         boolean showDialogsList = false;
         boolean showPlayer = false;
         boolean showDigest = false;
+        boolean showWatch = false;
         boolean showLocations = false;
         boolean showGroupVoip = false;
         boolean showCallLog = false;
@@ -3025,6 +3027,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     showPlayer = true;
                 } else if (intent.getAction().equals(DailyDigest.ACTION_OPEN)) {
                     showDigest = true;
+                } else if (intent.getAction().equals(Watcher.ACTION_OPEN)) {
+                    showWatch = true;
                 } else if (intent.getAction().equals("org.tmessages.openlocations")) {
                     showLocations = true;
                 } else if (action.equals("voip_chat")) {
@@ -3149,6 +3153,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 pushOpened = false;
             } else if (showDigest) {
                 DailyDigest.openFromNotification(intentAccount[0], intent);
+                pushOpened = false;
+            } else if (showWatch) {
+                Watcher.openFromNotification(intentAccount[0], intent);
                 pushOpened = false;
             } else if (showLocations) {
                 if (!actionBarLayout.getFragmentStack().isEmpty()) {

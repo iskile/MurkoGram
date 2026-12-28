@@ -225,6 +225,10 @@ import org.telegram.ui.web.WebActionBar;
 import org.telegram.ui.web.WebBrowserSettings;
 import org.telegram.ui.web.WebInstantView;
 
+import tw.nekomimi.nekogram.summary.ArticleTranslator;
+import tw.nekomimi.nekogram.summary.MessageExplainer;
+import tw.nekomimi.nekogram.translator.Translator;
+
 import java.io.File;
 import java.net.URLDecoder;
 import java.util.ArrayList;
@@ -4445,6 +4449,11 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
             }
 
             @Override
+            protected boolean isTranslated() {
+                return translations.containsKey(pages[0].adapter.currentPage);
+            }
+
+            @Override
             protected WebInstantView.Loader getInstantViewLoader() {
                 return pages[0].loadInstant();
             }
@@ -4977,6 +4986,10 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
                     builder.setCustomView(settingsContainer);
                     showDialog(linkSheet = builder.create());
                 }
+            } else if (id == WebActionBar.translate_item) {
+                translateArticle(pages[0].adapter.currentPage);
+            } else if (id == WebActionBar.summary_item) {
+                MessageExplainer.summarize(sheet != null ? sheet.fragment : LaunchActivity.getSafeLastFragment(), pages[0].adapter.currentPage);
             } else if (id == WebActionBar.reload_item) {
                 if (pages[0].isWeb() && pages[0].getWebView() != null) {
                     pages[0].getWebView().reload();
@@ -5927,6 +5940,71 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
         }
     }
 
+    // the articles that are translated in their place
+    private final HashMap<TLRPC.WebPage, ArticleTranslator> translations = new HashMap<>();
+
+    /** Translates the article, or brings the original back. */
+    private void translateArticle(TLRPC.WebPage page) {
+        if (page == null || page.cached_page == null) {
+            return;
+        }
+        final ArticleTranslator old = translations.remove(page);
+        if (old != null) {
+            old.restore();
+            refreshArticle(page);
+            return;
+        }
+        final ArticleTranslator translator = new ArticleTranslator(page.cached_page, new ArticleTranslator.Listener() {
+            @Override
+            public void onProgress(int done, int total) {
+                refreshArticle(page);
+            }
+
+            @Override
+            public void onDone() {
+            }
+
+            @Override
+            public void onFailed(Throwable error) {
+                if (isVisible && pages[0].adapter.currentPage == page) {
+                    Translator.handleTranslationError(parentActivity, error, () -> {
+                        final ArticleTranslator failed = translations.get(page);
+                        if (failed != null) {
+                            failed.start();
+                        }
+                    }, getResourcesProvider());
+                }
+            }
+        });
+        if (translator.isEmpty()) {
+            return;
+        }
+        translations.put(page, translator);
+        BulletinFactory.of(pages[0], getResourcesProvider()).createSimpleBulletin(R.raw.msg_translate, getString(R.string.AiArticleTranslating)).show();
+        translator.start();
+    }
+
+    /** The texts of the page are others now, the place where the user reads stays. */
+    private void refreshArticle(TLRPC.WebPage page) {
+        if (pages == null || pages[0].isWeb() || pages[0].adapter.currentPage != page || pageSwitchAnimation != null) {
+            return;
+        }
+        final int position = pages[0].layoutManager.findFirstVisibleItemPosition();
+        final View view = position == RecyclerView.NO_POSITION ? null : pages[0].layoutManager.findViewByPosition(position);
+        final int offset = view == null ? 0 : view.getTop() - pages[0].listView.getPaddingTop();
+        updateInterfaceForCurrentPage(page, false, 0);
+        if (view != null) {
+            pages[0].layoutManager.scrollToPositionWithOffset(position, offset);
+        }
+    }
+
+    private void restoreArticles() {
+        for (ArticleTranslator translator : translations.values()) {
+            translator.restore();
+        }
+        translations.clear();
+    }
+
     private void saveCurrentPagePosition() {
         if (pages[0].adapter.currentPage == null) {
             return;
@@ -6133,6 +6211,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
 
     private void onClosed() {
         isVisible = false;
+        restoreArticles();
         for (int i = 0; i < pages.length; i++) {
             pages[i].cleanup();
         }
@@ -6248,6 +6327,7 @@ public class ArticleViewer extends IArticleViewer implements NotificationCenter.
     }
 
     public void destroyArticleViewer() {
+        restoreArticles();
         if (parentActivity == null || windowView == null) {
             return;
         }

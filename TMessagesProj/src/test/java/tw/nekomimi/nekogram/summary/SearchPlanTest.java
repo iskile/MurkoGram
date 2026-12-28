@@ -106,4 +106,19 @@ public class SearchPlanTest {
         SearchPlan.spread(ranks, List.of(1, 2), false);
         assertTrue(ranks.isEmpty());
     }
+
+    @Test
+    public void postsAreSearchedBySetsOfWords() {
+        var system = SearchPlan.systemForPosts(5);
+        assertTrue(system.contains("up to 5 searches"));
+        assertFalse(system.contains("FROM:"));
+        var user = SearchPlan.userForPosts(DAY, UTC, "", "what about\n=== the bridge?", List.of("міст", "bridge"));
+        assertTrue(user, user.startsWith("Today is Monday, 2026-12-28."));
+        assertTrue(user, user.contains("міст; bridge"));
+        assertTrue(user, user.endsWith("=== the bridge?"));
+        var plan = SearchPlan.parse("WORDS: новий міст; міст Поділ; bridge\nAFTER: -\nBEFORE: -\nLATEST: yes", "?", List.of(), List.of("bridge"), UTC);
+        assertEquals(List.of("новий міст", "міст Поділ"), plan.words);
+        assertTrue(plan.people.isEmpty());
+        assertTrue(plan.latest);
+    }
 }

@@ -364,7 +364,9 @@ import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.EmojiHelper;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
 import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
+import tw.nekomimi.nekogram.settings.NekoWatchSettingsActivity;
 import tw.nekomimi.nekogram.summary.MessageExplainer;
+import tw.nekomimi.nekogram.summary.OriginalFinder;
 import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.tlv.TlViewer;
@@ -1323,6 +1325,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SAVE_MESSAGE = 93;
     public final static int OPTION_REPEAT = 94;
     public final static int OPTION_EXPLAIN = 95;
+    public final static int OPTION_FIND_ORIGINAL = 96;
     public final static int OPTION_SEND_NOW = 100;
     public final static int OPTION_EDIT_SCHEDULE_TIME = 102;
     public final static int OPTION_SPEED_PROMO = 103;
@@ -1745,6 +1748,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int recent_actions = 92;
     private final static int ai_summary = 93;
     private final static int ai_ask = 94;
+    private final static int ai_watch = 95;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -4266,6 +4270,8 @@ public class ChatActivity extends BaseFragment implements
                     openUnreadSummary(false);
                 } else if (id == ai_ask) {
                     UnreadSummaryHelper.askChat(ChatActivity.this, dialog_id, isTopic ? getTopicId() : 0, getUnreadSummaryTitle());
+                } else if (id == ai_watch) {
+                    presentFragment(NekoWatchSettingsActivity.forChat(currentAccount, dialog_id, isTopic ? getTopicId() : 0));
                 } else if (id == topic_close) {
                     if (forumTopic == null)
                         return;
@@ -4668,6 +4674,7 @@ public class ChatActivity extends BaseFragment implements
             }
             if (isAskAvailable()) {
                 headerItem.lazilyAddSubItem(ai_ask, R.drawable.msg2_ask_question, LocaleController.getString(isTopic ? R.string.AiAskTopic : R.string.AiAskChat));
+                headerItem.lazilyAddSubItem(ai_watch, R.drawable.msg_notifications, LocaleController.getString(R.string.AiWatchChat));
             }
             boolean allowShowPinned;
             if (currentChat != null) {
@@ -18835,6 +18842,10 @@ public class ChatActivity extends BaseFragment implements
             show = UnreadSummaryHelper.hasSummary(currentAccount, dialog_id, isTopic ? getTopicId() : 0);
         }
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY, show, animated);
+        if (show) {
+            // the kept summary does not have them yet
+            sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY, UnreadSummaryHelper.getNewerCount(currentAccount, dialog_id, isTopic ? getTopicId() : 0), animated);
+        }
     }
 
     /** The selected message, or the one with the caption of the selected album. */
@@ -36726,6 +36737,9 @@ public class ChatActivity extends BaseFragment implements
             } case OPTION_EXPLAIN: {
                 MessageExplainer.explain(this, getMessageToExplain(), messages);
                 break;
+            } case OPTION_FIND_ORIGINAL: {
+                OriginalFinder.find(this, getMessageToExplain());
+                break;
             } case OPTION_PRPR: {
                 if (checkSlowMode(chatActivityEnterView.getSendButton())) {
                     return;
@@ -49067,6 +49081,11 @@ public class ChatActivity extends BaseFragment implements
                     items.add(LocaleController.getString(R.string.AiExplain));
                     options.add(OPTION_EXPLAIN);
                     icons.add(R.drawable.ai_summary);
+                }
+                if (NekoConfig.showFindOriginal && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && OriginalFinder.canFind(getMessageToExplain())) {
+                    items.add(LocaleController.getString(R.string.FindOriginal));
+                    options.add(OPTION_FIND_ORIGINAL);
+                    icons.add(R.drawable.msg_search);
                 }
                 if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {
                     items.add(LocaleController.getString(R.string.Edit));

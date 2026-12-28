@@ -41,6 +41,10 @@ class SourcesBottomSheet extends BottomSheet {
      * @param noforwards the texts must not be copied, also from the screen
      */
     SourcesBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence point, List<Source> sources, boolean noforwards) {
+        this(context, resourcesProvider, LocaleController.getString(R.string.AiSummarySources), point, sources, noforwards);
+    }
+
+    SourcesBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence title, CharSequence point, List<Source> sources, boolean noforwards) {
         super(context, false, resourcesProvider);
         if (noforwards) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -50,7 +54,7 @@ class SourcesBottomSheet extends BottomSheet {
         var layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
         var titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true, resourcesProvider);
-        titleView.setText(LocaleController.getString(R.string.AiSummarySources));
+        titleView.setText(title);
         layout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 22, 6, 22, 0));
         var pointView = TextHelper.makeTextView(context, 14, Theme.key_dialogTextGray2, false, resourcesProvider);
         pointView.setText(point);

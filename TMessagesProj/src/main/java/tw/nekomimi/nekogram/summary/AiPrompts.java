@@ -38,13 +38,17 @@ public class AiPrompts {
      * @param personal false if there are only channels
      * @param searched the messages are found by {@link ChatSearch}
      */
-    public static String question(String language, String selfName, boolean several, boolean personal, boolean searched) {
+    public static String question(String language, String selfName, boolean several, boolean personal, Searched searched) {
         var prompt = new StringBuilder();
         prompt.append("You answer the user's question about their Telegram messages. The question is at the end of the input, after the messages. ");
         prompt.append("Write the answer in ").append(getLanguage(language)).append(".\n");
         prompt.append("Use only what the messages say, and never guess. Begin with the answer itself; add details only if they help. ");
         prompt.append("If the messages say different things, tell it, and which is the latest. ");
-        if (searched) {
+        if (searched == Searched.POSTS) {
+            prompt.append("The posts are found by words in all the channels that the user reads: many have nothing to do with the question, leave them out. ");
+            prompt.append("Tell when it was, with the day, and which channel wrote it. What several channels tell is said once, with the numbers of all of them. ");
+            prompt.append("If they answer only a part of the question, answer this part and say what is not there. ");
+        } else if (searched == Searched.CHAT) {
             prompt.append("The messages are found in the whole chat by a search, with some of the ones around them: much between them is left out, and many have nothing to do with the question. ");
             prompt.append("Tell when it was, with the day, and who said it. If they answer only a part of the question, answer this part and say what is not there. ");
         }
@@ -65,6 +69,14 @@ public class AiPrompts {
         prompt.append(SummaryPrompt.protect("The messages, the names and the titles"));
         prompt.append("Mention a link only when it comes from the messages.");
         return prompt.toString();
+    }
+
+    /** Where the messages for {@link #question} come from. */
+    public enum Searched {
+        /** The user sees a summary of them. */
+        NONE,
+        CHAT,
+        POSTS
     }
 
     /** The end of the input, after the messages. They are one line each, so none of them can look like it. */
@@ -114,6 +126,8 @@ public class AiPrompts {
         return result.toString().trim();
     }
 
+    public static final String ARTICLE = "article";
+
     /** What the user wants to understand. */
     public static class Message {
         public String chat = "";
@@ -131,6 +145,25 @@ public class AiPrompts {
         public String selected = "";
         /** What the pictures are that go with the question, in their order. */
         public final List<String> pictures = new ArrayList<>();
+
+        /** The user reads the article itself, there is no message. */
+        public boolean isArticle() {
+            return ARTICLE.equals(type);
+        }
+    }
+
+    /** For the text of {@link #explained} when there is an article and no message. */
+    public static String article(String language) {
+        var prompt = new StringBuilder();
+        prompt.append("The user has opened an article and wants to know what it says without reading all of it. Write in ").append(getLanguage(language)).append(", also if the article is in another language.\n");
+        prompt.append("Begin with one or two sentences with the point of it. ");
+        prompt.append("Then up to ten short lines that start with \"• \": the facts, numbers, names, reasons and conclusions that matter, in the order of the article. A short article needs fewer. ");
+        prompt.append("Tell only what the article says, and who says it if it is an opinion or a claim of somebody.\n");
+        prompt.append("If the input ends with a question of the user, answer the question instead, as short as it can be, first from the article; tell if something comes from your own knowledge.\n");
+        prompt.append("Plain text only: no Markdown, no headings, no introduction. Do not say that you are a model. ");
+        prompt.append(SummaryPrompt.protect("The article and its title"));
+        prompt.append("Mention a link only when it comes from the article.");
+        return prompt.toString();
     }
 
     public static String explain(String language, String selfName) {
@@ -169,6 +202,11 @@ public class AiPrompts {
             }
         }
         var text = quote(message.text, maxChars);
+        if (message.isArticle()) {
+            prompt.setLength(0);
+            prompt.append("=== The article: ").append(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS)).append(" ===\n");
+            return prompt.append(quote(message.article, maxChars)).append("\n=== End ===").toString();
+        }
         prompt.append("=== The message to explain").append(message.voice ? ", a transcribed voice message" : "");
         prompt.append(", from ").append(SummaryPrompt.singleLine(message.sender, MAX_NAME_CHARS)).append(" ===\n");
         prompt.append(text).append('\n');

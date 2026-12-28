@@ -212,7 +212,7 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
         return UnreadSummaryHelper.formatClock((int) (calendar.getTimeInMillis() / 1000));
     }
 
-    private static String getName(int account, long dialogId) {
+    static String getName(int account, long dialogId) {
         if (dialogId == UserConfig.getInstance(account).getClientUserId()) {
             return LocaleController.getString(R.string.SavedMessages);
         }

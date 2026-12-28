@@ -1,0 +1,312 @@
+package tw.nekomimi.nekogram.summary;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.R;
+import org.telegram.messenger.Utilities;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLRPC;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.TimeZone;
+
+import tw.nekomimi.nekogram.NekoConfig;
+
+/**
+ * Finds posts in all the channels of the user: a model turns the question into several sets of keywords, Telegram
+ * searches for each of them, and the results are put together without repeats. UI thread.
+ */
+final class PostSearch implements MessageSearch {
+
+    /** A post, and the channels that have the same one. */
+    static final class Post {
+        final long dialogId;
+        final int id;
+        final int date;
+        final String text;
+        final List<Long> others = new ArrayList<>();
+
+        Post(long dialogId, int id, int date, String text) {
+            this.dialogId = dialogId;
+            this.id = id;
+            this.date = date;
+            this.text = text;
+        }
+    }
+
+    private record Key(long dialogId, int id) {
+    }
+
+    private static final class Found {
+        final TLRPC.Message message;
+        final long dialogId;
+        final String text;
+        int score;
+
+        Found(TLRPC.Message message, long dialogId, String text) {
+            this.message = message;
+            this.dialogId = dialogId;
+            this.text = text;
+        }
+    }
+
+    private static final int MAX_ROUNDS = 2;
+    private static final int FOUND_BY_WORDS = 40;
+    // of the ones that are compared with each other
+    private static final int MAX_FOUND = 200;
+    private static final int LINE_TOKENS = 25;
+    // what is new is not older, if there is something
+    private static final int NEW_SECONDS = 7 * 24 * 60 * 60;
+    private static final int MAX_SHOWN_CHARS = 400;
+
+    private final int account;
+    private final AiClient.Target target;
+    private final String question;
+    private final String earlier;
+    private final Listener listener;
+    private final int maxWords;
+    private final int maxPosts;
+
+    // of this round
+    private final LinkedHashMap<Key, Found> found = new LinkedHashMap<>();
+    private final HashSet<Key> given = new HashSet<>();
+    private final LinkedHashMap<Long, TLRPC.User> users = new LinkedHashMap<>();
+    private final HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
+    private final LinkedHashSet<String> words = new LinkedHashSet<>();
+    private final ArrayDeque<String> queue = new ArrayDeque<>();
+    // of all the rounds, for the list
+    private final ArrayList<Post> posts = new ArrayList<>();
+    private final HashSet<Key> listed = new HashSet<>();
+    private SearchPlan plan;
+    private int round;
+    private int answered;
+    private String lastError;
+    private int requestToken;
+    private AiClient.Task aiTask;
+    private boolean comparing;
+    private boolean cancelled;
+
+    PostSearch(int account, AiClient.Target target, String question, String earlier, Listener listener) {
+        this.account = account;
+        this.target = target;
+        this.question = question;
+        this.earlier = earlier;
+        this.listener = listener;
+        maxWords = target.isDevice ? 5 : SearchPlan.MAX_WORDS;
+        maxPosts = target.isDevice ? 10 : 40;
+    }
+
+    /** The best ones first. */
+    List<Post> getPosts() {
+        return posts;
+    }
+
+    @Override
+    public boolean isBusy() {
+        return !cancelled && (requestToken != 0 || aiTask != null || comparing);
+    }
+
+    @Override
+    public boolean canGoOn() {
+        return round < MAX_ROUNDS;
+    }
+
+    @Override
+    public void setRead(List<SummaryPrompt.Entry> entries) {
+        for (var entry : entries) {
+            given.add(new Key(entry.dialogId, entry.id));
+        }
+    }
+
+    @Override
+    public String describe() {
+        return String.join(", ", words);
+    }
+
+    @Override
+    public void release() {
+        cancel();
+        found.clear();
+        given.clear();
+        users.clear();
+        chats.clear();
+        queue.clear();
+    }
+
+    @Override
+    public void cancel() {
+        cancelled = true;
+        if (requestToken != 0) {
+            ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
+            requestToken = 0;
+        }
+        if (aiTask != null) {
+            aiTask.cancel();
+            aiTask = null;
+        }
+    }
+
+    @Override
+    public void find() {
+        round++;
+        found.clear();
+        queue.clear();
+        answered = 0;
+        lastError = null;
+        listener.onProgress(LocaleController.getString(R.string.AiAskPlanning));
+        long now = ConnectionsManager.getInstance(account).getCurrentTime();
+        aiTask = AiClient.complete(target, SearchPlan.systemForPosts(maxWords), SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, words), (answer, error) -> {
+            if (cancelled) {
+                return;
+            }
+            aiTask = null;
+            // the content filter of AICore can stop this too: then the words of the question are looked for
+            if (error != null && !(error instanceof AiCoreClient.BlockedException)) {
+                listener.onFailed(error, error.getLocalizedMessage());
+                return;
+            }
+            plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, Collections.emptyList(), words, TimeZone.getDefault());
+            for (var set : plan.words) {
+                if (queue.size() < maxWords) {
+                    queue.add(set);
+                    words.add(set);
+                }
+            }
+            searchNext();
+        });
+    }
+
+    private void searchNext() {
+        var set = queue.poll();
+        if (set == null) {
+            merge();
+            return;
+        }
+        listener.onProgress(LocaleController.formatString(R.string.AiFindPostsFinding, set));
+        var request = new TLRPC.TL_messages_searchGlobal();
+        request.broadcasts_only = true;
+        request.q = set;
+        request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+        request.min_date = plan.after;
+        request.max_date = plan.before;
+        request.offset_peer = new TLRPC.TL_inputPeerEmpty();
+        request.limit = FOUND_BY_WORDS;
+        requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (cancelled) {
+                return;
+            }
+            requestToken = 0;
+            if (response instanceof TLRPC.messages_Messages result) {
+                answered++;
+                add(result);
+            } else if (error != null) {
+                lastError = error.text;
+            }
+            searchNext();
+        }));
+    }
+
+    private void add(TLRPC.messages_Messages result) {
+        var controller = MessagesController.getInstance(account);
+        controller.putUsers(new ArrayList<>(result.users), true);
+        controller.putChats(new ArrayList<>(result.chats), true);
+        for (var user : result.users) {
+            users.put(user.id, user);
+        }
+        for (var chat : result.chats) {
+            chats.put(chat.id, chat);
+        }
+        for (var message : result.messages) {
+            long dialogId = MessageObject.getDialogId(message);
+            String text = UnreadSummaryHelper.getText(message);
+            var key = new Key(dialogId, message.id);
+            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && message.date >= plan.after && (plan.before == 0 || message.date < plan.before)) {
+                found.computeIfAbsent(key, k -> new Found(message, dialogId, text)).score++;
+            }
+        }
+    }
+
+    /** The posts that the most searches have found, one of those that are the same. */
+    private void merge() {
+        if (found.isEmpty()) {
+            if (answered == 0 && lastError != null) {
+                listener.onFailed(null, lastError);
+            } else if (canGoOn()) {
+                find();
+            } else {
+                listener.onFound(new TLRPC.TL_messages_messages(), Collections.emptyMap());
+            }
+            return;
+        }
+        var sorted = new ArrayList<>(found.values());
+        int newest = plan.latest ? ConnectionsManager.getInstance(account).getCurrentTime() - NEW_SECONDS : 0;
+        Collections.sort(sorted, (a, b) -> {
+            boolean isNew = a.message.date >= newest;
+            if (isNew != b.message.date >= newest) {
+                return isNew ? -1 : 1;
+            }
+            return a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.message.date, a.message.date);
+        });
+        var compared = new ArrayList<>(sorted.subList(0, Math.min(MAX_FOUND, sorted.size())));
+        var texts = new ArrayList<String>();
+        for (var post : compared) {
+            texts.add(post.text);
+        }
+        comparing = true;
+        Utilities.globalQueue.postRunnable(() -> {
+            var groups = TextCopies.group(texts);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!cancelled) {
+                    comparing = false;
+                    deliver(compared, groups);
+                }
+            });
+        });
+    }
+
+    private void deliver(List<Found> compared, List<List<Integer>> groups) {
+        var result = new TLRPC.TL_messages_messages();
+        int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8);
+        int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6);
+        int chars = 0;
+        int tokens = 0;
+        for (var group : groups) {
+            // the first of them all is most likely the source
+            Found first = null;
+            for (int index : group) {
+                var post = compared.get(index);
+                if (first == null || post.message.date < first.message.date) {
+                    first = post;
+                }
+            }
+            var post = new Post(first.dialogId, first.message.id, first.message.date, first.text.length() > MAX_SHOWN_CHARS ? first.text.substring(0, MAX_SHOWN_CHARS) : first.text);
+            for (int index : group) {
+                long other = compared.get(index).dialogId;
+                if (other != first.dialogId && !post.others.contains(other)) {
+                    post.others.add(other);
+                }
+            }
+            if (listed.add(new Key(post.dialogId, post.id))) {
+                posts.add(post);
+            }
+            String read = first.text.substring(0, Math.min(first.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS));
+            chars += read.length();
+            tokens += SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
+            if (result.messages.isEmpty() || result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens) {
+                result.messages.add(first.message);
+            }
+        }
+        result.users.addAll(users.values());
+        result.chats.addAll(chats.values());
+        listener.onFound(result, Collections.emptyMap());
+    }
+}

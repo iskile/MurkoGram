@@ -1188,7 +1188,7 @@ public class UnreadSummaryHelper {
             var self = UserConfig.getInstance(account).getCurrentUser();
             selfName = self == null ? "" : getPersonName(self);
             noforwards = MessagesController.getInstance(account).isPeerNoForwards(sources.get(0).dialogId);
-            shownSubtitle = title == null ? "" : title.toString();
+            subtitle = shownSubtitle = title == null ? "" : title.toString();
             if (show()) {
                 present(null, null, -1);
                 sheet.focusAsk();

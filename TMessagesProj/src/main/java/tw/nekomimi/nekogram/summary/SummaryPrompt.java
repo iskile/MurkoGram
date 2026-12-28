@@ -578,7 +578,7 @@ public class SummaryPrompt {
     }
 
     private static Result build(List<Chat> chats, TimeZone timeZone, int maxPromptChars, int minChatChars, int maxMessageChars) {
-        var dayFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        var dayFormat = new SimpleDateFormat(AiPrompts.DAY_FORMAT, Locale.US);
         var timeFormat = new SimpleDateFormat("HH:mm", Locale.US);
         dayFormat.setTimeZone(timeZone);
         timeFormat.setTimeZone(timeZone);
@@ -797,6 +797,8 @@ public class SummaryPrompt {
         prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
         prompt.append("the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
         prompt.append("lines \"[time] * ...\" are events such as someone joining. ");
+        prompt.append("The input begins with what day it is today, and the messages can be older: \"today\" or \"tomorrow\" in a message is counted from its own day. ");
+        prompt.append("The summary can be read later too, so write the date there instead of such words.\n");
         prompt.append("The kind of an attachment is in square brackets; after a voice message comes its transcript, which can have wrong words.\n");
         prompt.append("Put messages about the same thing into one point instead of retelling them one by one. ");
         prompt.append("End every point with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: ");
@@ -823,7 +825,7 @@ public class SummaryPrompt {
             prompt.append("Every point is about the comments: what people think, ask, argue about or add on their own, with a few words on which post it is about.\n");
         }
         if (continued) {
-            prompt.append("The user goes back in time: the input begins with what they were already told about newer messages. ");
+            prompt.append("The user goes back in time: before the messages is what they were already told about newer ones. ");
             prompt.append("It is only for you to know: summarize the messages after it, and do not repeat what was told.\n");
         }
         prompt.append(protect("The messages, the names and the titles"));

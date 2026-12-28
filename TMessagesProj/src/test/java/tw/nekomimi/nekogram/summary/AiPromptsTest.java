@@ -8,8 +8,46 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TimeZone;
 
 public class AiPromptsTest {
+
+    // --- days ---
+
+    @Test
+    public void modelIsToldWhatDayItIs() {
+        // 28 December 2026, 22:30 UTC
+        long now = 1798497000L;
+        assertEquals("Today is Monday, 2026-12-28. Yesterday was Sunday, 2026-12-27. It is 22:30 now.\n", AiPrompts.today(now, TimeZone.getTimeZone("UTC")));
+        // it is the next day already where the user is
+        assertEquals("Today is Tuesday, 2026-12-29. Yesterday was Monday, 2026-12-28. It is 00:30 now.\n", AiPrompts.today(now, TimeZone.getTimeZone("Europe/Kyiv")));
+        assertEquals("The message was written on Tuesday, 2026-12-29 at 00:30.\n", AiPrompts.written(now, TimeZone.getTimeZone("Europe/Kyiv")));
+        // yesterday had 23 hours, so 24 hours ago it was Saturday
+        assertTrue(AiPrompts.today(1806269400L, TimeZone.getTimeZone("Europe/Kyiv")).contains("Today is Monday, 2027-03-29. Yesterday was Sunday, 2027-03-28."));
+    }
+
+    @Test
+    public void daysAreWrittenInOneWay() {
+        var entry = new SummaryPrompt.Entry();
+        entry.id = 1;
+        entry.date = 1798497000;
+        entry.sender = "Ann";
+        entry.body = "hi";
+        var utc = TimeZone.getTimeZone("UTC");
+        var text = SummaryPrompt.build(List.of(new SummaryPrompt.Chat("Chat", "group", List.of(entry))), utc, 10000).text;
+        assertTrue(text, text.contains("--- Monday, 2026-12-28 ---\n"));
+        assertTrue(AiPrompts.today(entry.date, utc).contains("Monday, 2026-12-28."));
+    }
+
+    @Test
+    public void explanationBeginsWithTheDay() {
+        var message = message("tomorrow");
+        message.time = AiPrompts.today(1798497000L, TimeZone.getTimeZone("UTC"));
+        assertTrue(AiPrompts.explained(message, List.of(), 1000).startsWith(message.time + "=== Chat: "));
+        message.type = AiPrompts.ARTICLE;
+        message.article = "text";
+        assertTrue(AiPrompts.explained(message, List.of(), 1000).startsWith(message.time + "=== The article: "));
+    }
 
     // --- questions ---
 

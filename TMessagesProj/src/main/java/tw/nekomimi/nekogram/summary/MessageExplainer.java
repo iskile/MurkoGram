@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.TimeZone;
 import java.util.Map;
 
 import tw.nekomimi.nekogram.NekoConfig;
@@ -72,6 +73,8 @@ public final class MessageExplainer {
     private final String language;
     private final String selfName;
     private final AiPrompts.Message message = new AiPrompts.Message();
+    // when the message was written, 0 for an article
+    private final int date;
     // the message says something itself, besides the marks of attachments
     private final boolean textual;
     private final ArrayList<String> before = new ArrayList<>();
@@ -169,6 +172,8 @@ public final class MessageExplainer {
         var controller = MessagesController.getInstance(account);
         long dialogId = source.getDialogId();
         var owner = source.messageOwner;
+        // "tomorrow" in a forwarded post is the day after the post itself
+        date = owner.fwd_from != null && owner.fwd_from.date != 0 ? owner.fwd_from.date : owner.date;
         noforwards = owner.noforwards || controller.isPeerNoForwards(dialogId);
         language = UnreadSummaryHelper.getLanguage();
         var self = UserConfig.getInstance(account).getCurrentUser();
@@ -222,6 +227,7 @@ public final class MessageExplainer {
     private MessageExplainer(int account, AiClient.Target target, TLRPC.WebPage page) {
         this.account = account;
         this.target = target;
+        date = 0;
         askOnly = false;
         noforwards = false;
         textual = false;
@@ -620,6 +626,8 @@ public final class MessageExplainer {
         int seen = attached.size();
         String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName);
         String more = question == explanation ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
+        var timeZone = TimeZone.getDefault();
+        message.time = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), timeZone) + (date == 0 ? "" : AiPrompts.written(date, timeZone));
         int maxTokens = target.getMaxPromptTokens();
         int chars = MAX_CHARS;
         String prompt;

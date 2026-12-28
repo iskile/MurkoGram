@@ -2116,9 +2116,11 @@ public class UnreadSummaryHelper {
             String language = getLanguage();
             int maxTokens = target.getMaxPromptTokens();
             String told = getTold(target, maxTokens);
+            // before the messages
+            String before = getToday() + told;
             String system = SummaryPrompt.system(language, selfName, kind != KIND_CHAT, personal, false, posts, !told.isEmpty(), NekoConfig.aiSummaryInstructions);
             String systemMarked = kind != KIND_CHAT ? system : SummaryPrompt.system(language, selfName, false, personal, true, posts, !told.isEmpty(), NekoConfig.aiSummaryInstructions);
-            int room = getRoom(target, systemMarked, told);
+            int room = getRoom(target, systemMarked, before);
             int partTokens = target.partTokens > 0 ? Math.min(target.partTokens, room) : room;
             var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume], room, partTokens,
                     target.isDevice ? DEVICE_CHATS_PER_PROMPT : DIGEST_MAX_CHATS, kind == KIND_CHAT ? target.maxParts : 1, target.isDevice);
@@ -2135,10 +2137,14 @@ public class UnreadSummaryHelper {
             var parts = new ArrayList<Part>();
             for (var prompt : prompts) {
                 if (prompt.chats > 0) {
-                    parts.add(new Part(target, getPopular(prompt).isEmpty() ? system : systemMarked, told, "", prompt, chats));
+                    parts.add(new Part(target, getPopular(prompt).isEmpty() ? system : systemMarked, before, "", prompt, chats));
                 }
             }
             return parts;
+        }
+
+        private String getToday() {
+            return AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), TimeZone.getDefault());
         }
 
         /** What this model has written about the newer messages. The answer of another one can be about chats that it must not get. */
@@ -2839,7 +2845,7 @@ public class UnreadSummaryHelper {
             }
             String system = AiPrompts.question(getLanguage(), selfName, sources.size() > 1 || isAboutChannels(), personal, asking.search == null ? AiPrompts.Searched.NONE : isAboutChannels() ? AiPrompts.Searched.POSTS : AiPrompts.Searched.CHAT);
             String before = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
-            String after = AiPrompts.questionTail(asking.text);
+            String after = "\n" + getToday() + AiPrompts.questionTail(asking.text);
             if (target.isDevice) {
                 before = SummaryPrompt.basicPlane(before);
                 after = SummaryPrompt.basicPlane(after);

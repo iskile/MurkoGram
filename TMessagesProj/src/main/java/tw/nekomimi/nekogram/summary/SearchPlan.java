@@ -5,7 +5,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,15 +78,9 @@ final class SearchPlan {
 
     /** As {@link #user}. */
     static String userForPosts(long now, TimeZone timeZone, String earlier, String question, Collection<String> tried) {
-        var prompt = new StringBuilder("Today is ").append(getToday(now, timeZone)).append(".\n").append(earlier);
+        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(earlier);
         appendTried(prompt, tried);
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
-    }
-
-    private static String getToday(long now, TimeZone timeZone) {
-        var day = new SimpleDateFormat("EEEE, yyyy-MM-dd", Locale.US);
-        day.setTimeZone(timeZone);
-        return day.format(new Date(now * 1000));
     }
 
     private static void appendTried(StringBuilder prompt, Collection<String> tried) {
@@ -105,7 +98,7 @@ final class SearchPlan {
      */
     static String user(String chat, String type, long now, TimeZone timeZone, Collection<String> names, List<String> messages, String earlier, String question, Collection<String> tried) {
         var prompt = new StringBuilder("=== The chat ===\n");
-        prompt.append(getLine(chat, 128)).append(" (").append(type).append("). Today is ").append(getToday(now, timeZone)).append(".\n");
+        prompt.append(getLine(chat, 128)).append(" (").append(type).append(").\n").append(AiPrompts.today(now, timeZone));
         if (!names.isEmpty()) {
             var shown = new ArrayList<String>();
             for (var name : names) {

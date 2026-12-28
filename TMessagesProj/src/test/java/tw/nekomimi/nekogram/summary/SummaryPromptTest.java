@@ -61,7 +61,7 @@ public class SummaryPromptTest {
         var entries = Arrays.asList(created, entry(501, T0 + 60, "Bob", "hello", 500));
         var result = SummaryPrompt.build(List.of(new Chat("Forum / Plans", "forum topic", entries)), UTC, VOLUME);
         assertEquals("=== Chat: Forum / Plans (forum topic, 2 messages, oldest first) ===\n"
-                + "--- 2026-12-23 ---\n"
+                + "--- Wednesday, 2026-12-23 ---\n"
                 + "[14:05] * Alice created the topic \"Plans\"\n"
                 + "[14:06] Bob: hello\n"
                 + "(The user has written none of these messages.)\n", result.text);
@@ -84,10 +84,10 @@ public class SummaryPromptTest {
                 entry(13, T0 + 86460, "Alice", "reply to something older", 3));
         var result = SummaryPrompt.build(List.of(new Chat("Friends", "group", entries)), UTC, VOLUME);
         assertEquals("=== Chat: Friends (group, 4 messages, oldest first) ===\n"
-                + "--- 2026-12-23 ---\n"
+                + "--- Wednesday, 2026-12-23 ---\n"
                 + "[14:05] Alice: how are you?\n"
                 + "[14:06] Bob (reply to Alice): fine, thanks\n"
-                + "--- 2026-12-24 ---\n"
+                + "--- Thursday, 2026-12-24 ---\n"
                 + "[14:05] Bob: next day\n"
                 + "[14:06] Alice: reply to something older\n"
                 + "(The user has written none of these messages.)\n", result.text);

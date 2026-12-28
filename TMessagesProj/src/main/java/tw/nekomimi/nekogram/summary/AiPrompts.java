@@ -1,7 +1,12 @@
 package tw.nekomimi.nekogram.summary;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -24,6 +29,34 @@ public class AiPrompts {
     private static final int MAX_TITLE_CHARS = 100;
 
     private static final Pattern FENCE = Pattern.compile("^\\s*```\\w*\\n(.*?)\\n?```\\s*$", Pattern.DOTALL);
+
+    /** As the days between the messages are written, see {@link SummaryPrompt#build}. */
+    static final String DAY_FORMAT = "EEEE, yyyy-MM-dd";
+
+    /**
+     * A model does not know what day it is: without this it takes the day of the messages for today.
+     *
+     * @param now in seconds
+     */
+    public static String today(long now, TimeZone timeZone) {
+        var calendar = Calendar.getInstance(timeZone, Locale.US);
+        calendar.setTimeInMillis(now * 1000);
+        calendar.add(Calendar.DAY_OF_MONTH, -1);
+        // small models count days badly
+        return "Today is " + format(DAY_FORMAT, now, timeZone) + ". Yesterday was " + format(DAY_FORMAT, calendar.getTimeInMillis() / 1000, timeZone)
+                + ". It is " + format("HH:mm", now, timeZone) + " now.\n";
+    }
+
+    /** When the message to explain was written, after {@link #today}. */
+    public static String written(long date, TimeZone timeZone) {
+        return "The message was written on " + format(DAY_FORMAT, date, timeZone) + " at " + format("HH:mm", date, timeZone) + ".\n";
+    }
+
+    private static String format(String pattern, long date, TimeZone timeZone) {
+        var format = new SimpleDateFormat(pattern, Locale.US);
+        format.setTimeZone(timeZone);
+        return format.format(new Date(date * 1000));
+    }
 
     /** A question of the user and what this model has answered. */
     public record Asked(String question, String answer) {
@@ -52,6 +85,8 @@ public class AiPrompts {
             prompt.append("The messages are found in the whole chat by a search, with some of the ones around them: much between them is left out, and many have nothing to do with the question. ");
             prompt.append("Tell when it was, with the day, and who said it. If they answer only a part of the question, answer this part and say what is not there. ");
         }
+        prompt.append("What day it is today is told right before the question: count \"yesterday\", \"this week\" or \"on Friday\" in the question from it, but in a message from the day of that message. ");
+        prompt.append("For a question about some time use only the messages about that time, and name the date in the answer. If they are only from a part of that time, say which part it is. ");
         prompt.append("If the messages do not answer the question, reply with the single word ").append(NO_ANSWER).append(" and nothing else.\n");
         prompt.append("Format: plain text only, no Markdown. One or two sentences, or a few short lines that start with \"• \" when there are several facts.\n");
         prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
@@ -143,6 +178,8 @@ public class AiPrompts {
         public boolean voice;
         /** The words that the user has selected in it, empty for the whole message. */
         public String selected = "";
+        /** What day it is and when the message was written, see {@link #today} and {@link #written}. */
+        public String time = "";
         /** What the pictures are that go with the question, in their order. */
         public final List<String> pictures = new ArrayList<>();
 
@@ -159,7 +196,7 @@ public class AiPrompts {
         prompt.append("Begin with one or two sentences with the point of it. ");
         prompt.append("Then up to ten short lines that start with \"• \": the facts, numbers, names, reasons and conclusions that matter, in the order of the article. A short article needs fewer. ");
         prompt.append("Tell only what the article says, and who says it if it is an opinion or a claim of somebody.\n");
-        prompt.append("If the input ends with a question of the user, answer the question instead, as short as it can be, first from the article; tell if something comes from your own knowledge.\n");
+        prompt.append("If the input ends with a question of the user, answer the question instead, as short as it can be, first from the article; tell if something comes from your own knowledge. The input begins with what day it is today.\n");
         prompt.append("Plain text only: no Markdown, no headings, no introduction. Do not say that you are a model. ");
         prompt.append(SummaryPrompt.protect("The article and its title"));
         prompt.append("Mention a link only when it comes from the article.");
@@ -177,6 +214,7 @@ public class AiPrompts {
         prompt.append("who or what is spoken about, and what it answers to in the conversation. Do not repeat what is clear without you.\n");
         prompt.append("Do not make anything up: when the meaning cannot be told from the message and the conversation, say what is unclear. ");
         prompt.append("When you explain something with your own knowledge and not with the message, make it plain, and do not judge whether the message is right.\n");
+        prompt.append("The input begins with what day it is today and when the message was written: count \"tomorrow\" and the like in the message from that day, and in a question of the user from today.\n");
         prompt.append("Format: plain text only, no Markdown, no headings.\n");
         SummaryPrompt.askForNames(prompt);
         var name = SummaryPrompt.singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');
@@ -193,7 +231,7 @@ public class AiPrompts {
      * @param maxChars of the message and the article together
      */
     public static String explained(Message message, List<String> before, int maxChars) {
-        var prompt = new StringBuilder();
+        var prompt = new StringBuilder(message.time);
         prompt.append("=== Chat: ").append(quote(SummaryPrompt.singleLine(message.chat, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" (").append(message.type).append(") ===\n");
         if (!before.isEmpty()) {
             prompt.append("=== The conversation before it, only to understand it ===\n");
@@ -203,7 +241,7 @@ public class AiPrompts {
         }
         var text = quote(message.text, maxChars);
         if (message.isArticle()) {
-            prompt.setLength(0);
+            prompt.setLength(message.time.length());
             prompt.append("=== The article: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" ===\n");
             return prompt.append(quote(message.article, maxChars)).append("\n=== End ===").toString();
         }

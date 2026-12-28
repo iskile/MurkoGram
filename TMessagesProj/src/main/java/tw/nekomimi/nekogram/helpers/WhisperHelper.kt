@@ -22,8 +22,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.telegram.messenger.AndroidUtilities
+import org.telegram.messenger.ApplicationLoader
 import org.telegram.messenger.BotWebViewVibrationEffect
 import org.telegram.messenger.LocaleController.getString
+import org.telegram.messenger.MessageObject
 import org.telegram.messenger.R
 import org.telegram.messenger.UserConfig
 import org.telegram.messenger.browser.Browser
@@ -34,8 +36,10 @@ import org.telegram.ui.Components.AlertsCreator
 import org.telegram.ui.Components.BulletinFactory
 import org.telegram.ui.Components.EditTextBoldCursor
 import org.telegram.ui.Components.LayoutHelper
+import org.telegram.ui.Components.TranscribeButton
 import org.telegram.ui.LaunchActivity
 import tw.nekomimi.nekogram.NekoConfig
+import tw.nekomimi.nekogram.summary.AiClient
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -68,11 +72,69 @@ object WhisperHelper {
         }
     }
 
+    /** The recording goes to the service of the user and not to Telegram. Never from a secret chat. */
     @JvmStatic
-    fun useWorkersAi(account: Int): Boolean {
-        return NekoConfig.transcribeProvider == NekoConfig.TRANSCRIBE_WORKERSAI ||
-                (!UserConfig.getInstance(account).isPremium() &&
-                        NekoConfig.transcribeProvider == NekoConfig.TRANSCRIBE_AUTO)
+    fun useOwnService(message: MessageObject): Boolean {
+        return !TranscribeButton.isSecret(message) && when (NekoConfig.transcribeProvider) {
+            NekoConfig.TRANSCRIBE_WORKERSAI, NekoConfig.TRANSCRIBE_OPENAI, NekoConfig.TRANSCRIBE_GEMINI -> true
+            NekoConfig.TRANSCRIBE_AUTO -> !UserConfig.getInstance(message.currentAccount).isPremium()
+            else -> false
+        }
+    }
+
+    private fun getAiTarget() = when (NekoConfig.transcribeProvider) {
+        NekoConfig.TRANSCRIBE_OPENAI -> AiClient.getVoiceTarget(NekoConfig.AI_PROVIDER_OPENAI)
+        NekoConfig.TRANSCRIBE_GEMINI -> AiClient.getVoiceTarget(NekoConfig.AI_PROVIDER_GEMINI)
+        else -> null
+    }
+
+    /** The chosen service is one of the AI providers, and it is not set up yet. */
+    @JvmStatic
+    fun needsKey(): Boolean {
+        return getAiTarget()?.isReady == false
+    }
+
+    /** There is a key for the service from the settings. */
+    @JvmStatic
+    fun isReady(): Boolean {
+        return getAiTarget()?.isReady ?: (NekoConfig.cfAccountID.isNotEmpty() && NekoConfig.cfApiToken.isNotEmpty())
+    }
+
+    /** With the service from the settings. The callback is called on the UI thread. The result stops it, there is no callback then. */
+    @JvmStatic
+    fun request(path: String, video: Boolean, callback: WhisperCallback): Runnable {
+        val target = getAiTarget()
+        if (target == null) {
+            requestWorkersAi(path, video, callback)
+            return Runnable { }
+        }
+        val task = AiClient.Task()
+        ioScope.launch {
+            val result = runCatching { AiClient.transcribe(task, target, readAudio(path, video)) }
+            AndroidUtilities.runOnUIThread {
+                if (!task.isCanceled) {
+                    result.fold(
+                        // without the times of the words
+                        onSuccess = { callback.onSuccess(it, IntArray(0)) },
+                        onFailure = callback::onError
+                    )
+                }
+            }
+        }
+        return Runnable { task.cancel() }
+    }
+
+    private fun readAudio(path: String, video: Boolean): ByteArray {
+        if (!video) {
+            return File(path).readBytes()
+        }
+        val audioFile = File.createTempFile("voice", ".m4a", ApplicationLoader.applicationContext.cacheDir)
+        try {
+            extractAudio(path, audioFile.absolutePath)
+            return audioFile.readBytes()
+        } finally {
+            audioFile.delete()
+        }
     }
 
     @JvmStatic
@@ -245,19 +307,10 @@ object WhisperHelper {
         extractor.release()
     }
 
-    @JvmStatic
-    fun requestWorkersAi(path: String, video: Boolean, callback: WhisperCallback) {
+    private fun requestWorkersAi(path: String, video: Boolean, callback: WhisperCallback) {
         ioScope.launch {
             runCatching {
-                val audioPath: File
-                if (video) {
-                    val audioFile = File("$path.m4a")
-                    extractAudio(path, audioFile.absolutePath)
-                    audioPath = if (audioFile.exists()) audioFile else File(path)
-                } else {
-                    audioPath = File(path)
-                }
-                val audio: ByteArray = audioPath.readBytes()
+                val audio = readAudio(path, video)
                 val payload = WhisperRequest(Base64.encodeToString(audio, Base64.NO_WRAP), true)
                 val request = Request.Builder()
                     .url("https://api.cloudflare.com/client/v4/accounts/" + NekoConfig.cfAccountID + "/ai/run/@cf/openai/whisper-large-v3-turbo")

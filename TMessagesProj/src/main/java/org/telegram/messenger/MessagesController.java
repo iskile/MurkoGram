@@ -14343,6 +14343,7 @@ public class MessagesController extends BaseController implements NotificationCe
         } else {
             getConnectionsManager().cleanup(type == 2);
         }
+        tw.nekomimi.nekogram.summary.DailyDigest.onLogout(currentAccount);
         getUserConfig().clearConfig();
         FeedReports.loggedOut(currentAccount);
         SharedPrefsHelper.cleanupAccount(currentAccount);
@@ -15061,6 +15062,11 @@ public class MessagesController extends BaseController implements NotificationCe
                 getNotificationCenter().postNotificationName(NotificationCenter.chatInfoCantLoad, channelId, 2);
                 break;
         }
+    }
+
+    /** Some channel is still catching up with the server. */
+    public boolean isGettingChannelDifference() {
+        return gettingDifferenceChannels.size() > 0;
     }
 
     public void getDifference() {

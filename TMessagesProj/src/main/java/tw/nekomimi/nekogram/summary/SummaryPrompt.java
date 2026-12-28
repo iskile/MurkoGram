@@ -79,6 +79,31 @@ public class SummaryPrompt {
         public int getFirstId() {
             return albumFirstId == 0 ? id : Math.min(id, albumFirstId);
         }
+
+        /** For another prompt: the number and the mark in this one stay as they are. */
+        public Entry copy() {
+            var copy = new Entry();
+            copy.id = id;
+            copy.date = date;
+            copy.replyToId = replyToId;
+            copy.senderId = senderId;
+            copy.sender = sender;
+            copy.own = own;
+            copy.toUser = toUser;
+            copy.body = body;
+            copy.service = service;
+            copy.albumId = albumId;
+            copy.captioned = captioned;
+            copy.albumFirstId = albumFirstId;
+            copy.views = views;
+            copy.forwards = forwards;
+            copy.reactions = reactions;
+            copy.replies = replies;
+            copy.dialogId = dialogId;
+            copy.topicId = topicId;
+            copy.context = context;
+            return copy;
+        }
     }
 
     /**
@@ -649,12 +674,13 @@ public class SummaryPrompt {
         prompt.append("Format: plain text only, no Markdown. Use short lines that start with \"• \".\n");
         prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
         prompt.append("the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
-        prompt.append("lines \"[time] * ...\" are events such as someone joining.\n");
+        prompt.append("lines \"[time] * ...\" are events such as someone joining. ");
+        prompt.append("The kind of an attachment is in square brackets; after a voice message comes its transcript, which can have wrong words.\n");
         prompt.append("Put messages about the same thing into one point instead of retelling them one by one. ");
         prompt.append("End every point with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: ");
         prompt.append("three at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
         if (personal) {
-            describeUser(prompt, selfName);
+            describeUser(prompt, selfName, "in the summary");
         }
         if (digest) {
             prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". ");
@@ -689,8 +715,8 @@ public class SummaryPrompt {
         return prompt.toString();
     }
 
-    private static void describeUser(StringBuilder prompt, String selfName) {
-        prompt.append("Messages of the user have the sender \"").append(USER).append("\": in the summary call the user \"you\", in its language. ");
+    static void describeUser(StringBuilder prompt, String selfName, String where) {
+        prompt.append("Messages of the user have the sender \"").append(USER).append("\": ").append(where).append(" call the user \"you\", in its language. ");
         prompt.append("Every other sender is somebody else. ");
         selfName = singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');
         if (!selfName.isEmpty()) {

@@ -98,6 +98,20 @@ public class MessageMarks {
      * @param headings the titles the lines get later: a model adds the same ones on its own
      */
     public static Answer parse(String text, Set<Integer> numbers, Set<Integer> popular, String... headings) {
+        var answer = parseLines(text, numbers, popular, headings);
+        Collections.sort(answer.top, (a, b) -> Integer.compare(a.sources.get(0), b.sources.get(0)));
+        var sorted = sortPoints(answer.rest);
+        answer.rest.clear();
+        answer.rest.addAll(sorted);
+        return answer;
+    }
+
+    /** The answer to a question: its lines stay in the order of the model, the first one is the answer itself. */
+    public static List<Line> parseAnswer(String text, Set<Integer> numbers) {
+        return parseLines(text, numbers, Collections.emptySet()).rest;
+    }
+
+    private static Answer parseLines(String text, Set<Integer> numbers, Set<Integer> popular, String... headings) {
         var answer = new Answer();
         var used = new ArrayList<Integer>();
         for (var line : text.split("\n", -1)) {
@@ -144,10 +158,6 @@ public class MessageMarks {
         }
         sortSources(answer.top);
         sortSources(answer.rest);
-        Collections.sort(answer.top, (a, b) -> Integer.compare(a.sources.get(0), b.sources.get(0)));
-        var sorted = sortPoints(answer.rest);
-        answer.rest.clear();
-        answer.rest.addAll(sorted);
         return answer;
     }
 

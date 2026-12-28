@@ -128,10 +128,12 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
                     LocaleController.getString(R.string.TranscribeProviderAuto);
             case NekoConfig.TRANSCRIBE_WORKERSAI ->
                     LocaleController.getString(R.string.TranscribeProviderWorkersAI);
+            case NekoConfig.TRANSCRIBE_OPENAI -> "OpenAI";
+            case NekoConfig.TRANSCRIBE_GEMINI -> "Gemini";
             default -> "Telegram";
         }).slug("transcribeProvider"));
         items.add(TextSettingsCellFactory.of(cfCredentialsRow, LocaleController.getString(R.string.CloudflareCredentials), "").slug("cfCredentials"));
-        items.add(UItem.asShadow(LocaleController.formatString(R.string.TranscribeProviderDesc, LocaleController.getString(R.string.TranscribeProviderWorkersAI))));
+        items.add(UItem.asShadow(LocaleController.formatString(R.string.TranscribeProviderDesc, LocaleController.getString(R.string.TranscribeProviderWorkersAI)) + "\n\n" + LocaleController.getString(R.string.TranscribeProviderDescAi)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.Markdown)));
         items.add(UItem.asCheck(markdownEnableRow, LocaleController.getString(R.string.MarkdownEnableByDefault)).slug("markdownEnable").setChecked(!NekoConfig.disableMarkdownByDefault));
@@ -172,6 +174,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextCheckbox2CellFactory.of(messageMenuRow + 10, LocaleController.getString(R.string.SetReminder)).slug("showSetReminder").setChecked(NekoConfig.showSetReminder));
         items.add(TextCheckbox2CellFactory.of(messageMenuRow + 11, LocaleController.getString(R.string.QrCode)).slug("showQrCode").setChecked(NekoConfig.showQrCode));
         items.add(TextCheckbox2CellFactory.of(messageMenuRow + 12, LocaleController.getString(R.string.OpenInExternalApp)).slug("showOpenIn").setChecked(NekoConfig.showOpenIn));
+        items.add(TextCheckbox2CellFactory.of(messageMenuRow + 13, LocaleController.getString(R.string.AiExplain)).slug("aiExplain").setChecked(NekoConfig.aiExplain));
         items.add(UItem.asShadow(null));
     }
 
@@ -361,6 +364,9 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             } else if (menuPosition == 11) {
                 NekoConfig.toggleShowOpenIn();
                 cell.setChecked(NekoConfig.showOpenIn);
+            } else if (menuPosition == 12) {
+                NekoConfig.toggleAiExplain();
+                cell.setChecked(NekoConfig.aiExplain);
             }
         } else if (id == voiceEnhancementsRow) {
             NekoConfig.toggleVoiceEnhancements();
@@ -435,9 +441,21 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             types.add(NekoConfig.TRANSCRIBE_PREMIUM);
             arrayList.add(LocaleController.getString(R.string.TranscribeProviderWorkersAI));
             types.add(NekoConfig.TRANSCRIBE_WORKERSAI);
+            arrayList.add("OpenAI");
+            types.add(NekoConfig.TRANSCRIBE_OPENAI);
+            arrayList.add("Gemini");
+            types.add(NekoConfig.TRANSCRIBE_GEMINI);
             showPopup(arrayList, types.indexOf(NekoConfig.transcribeProvider), item, view, i -> {
                 NekoConfig.setTranscribeProvider(types.get(i));
                 listView.adapter.notifyItemChanged(position, PARTIAL);
+                if (WhisperHelper.needsKey()) {
+                    showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
+                            .setTitle(LocaleController.getString(R.string.SpeechToTextTranscriptionHeader))
+                            .setMessage(LocaleController.formatString(R.string.TranscribeProviderNoKey, arrayList.get(i)))
+                            .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                            .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> presentFragment(new NekoAiSettingsActivity()))
+                            .create());
+                }
             });
         } else if (id == cfCredentialsRow) {
             WhisperHelper.showCfCredentialsDialog(this);

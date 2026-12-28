@@ -168,4 +168,11 @@ public class MessageMarksTest {
         assertTrue(second, second.contains("[00:02] {3} Ann: ") && second.contains("[00:03] {P4} Ann: text\n"));
         assertEquals(4, results.get(1).included.get(2).number);
     }
+
+    @Test
+    public void answerKeepsTheOrderOfTheModel() {
+        assertEquals(List.of("It is at six. [4]", "• Ann agreed [6]", "• Bob did not [2]"), show(MessageMarks.parseAnswer("It is at six. {4}\n• Ann agreed {6}\n• Bob did not {2}", NUMBERS)));
+        // a number that no message has is not a source
+        assertEquals(List.of("yes [1]"), show(MessageMarks.parseAnswer("yes {1, 99}", NUMBERS)));
+    }
 }

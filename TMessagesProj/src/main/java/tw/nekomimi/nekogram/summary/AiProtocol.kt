@@ -3,8 +3,10 @@ package tw.nekomimi.nekogram.summary
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString.Companion.toByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -105,15 +107,78 @@ object AiProtocol {
                                 .put("parts", JSONArray().put(JSONObject().put("text", user)))
                         )
                     )
-                val url = GEMINI_URL.toHttpUrlOrNull()!!.newBuilder()
-                    .addPathSegment(model.removePrefix("models/") + ":generateContent")
-                    .build()
                 Request.Builder()
-                    .url(url)
+                    .url(geminiUrl(model))
                     .header("x-goog-api-key", key)
                     .post(body)
             }
         }
+    }
+
+    /** What a recording is, by its first bytes: the servers go by the name and the type. */
+    internal fun audioType(audio: ByteArray): Pair<String, String> {
+        fun starts(text: String, offset: Int = 0) = audio.size >= offset + text.length && text.indices.all { audio[offset + it] == text[it].code.toByte() }
+        return when {
+            starts("ftyp", 4) -> "m4a" to "audio/m4a"
+            starts("RIFF") -> "wav" to "audio/wav"
+            starts("fLaC") -> "flac" to "audio/flac"
+            starts("ID3") || audio.size > 1 && audio[0] == 0xFF.toByte() && (audio[1].toInt() and 0xE0) == 0xE0 -> "mp3" to "audio/mp3"
+            // voice messages of Telegram
+            else -> "ogg" to "audio/ogg"
+        }
+    }
+
+    /** The recording is written down as text. Anthropic has no such API. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun buildTranscription(config: Config, audio: ByteArray): Request {
+        val model = config.model.trim()
+        if (model.isEmpty()) {
+            throw IOException("The model is not set")
+        }
+        val key = cleanKey(config.apiKey)
+        val (extension, type) = audioType(audio)
+        if (config.provider == Provider.GEMINI) {
+            val parts = JSONArray()
+                .put(JSONObject().put("inline_data", JSONObject().put("mime_type", type).put("data", audio.toByteString().base64())))
+                .put(JSONObject().put("text", AiPrompts.transcribe()))
+            return Request.Builder()
+                .url(geminiUrl(model))
+                .header("x-goog-api-key", key)
+                .post(JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))))
+        }
+        val url = openAiUrl(config.baseUrl).toString().removeSuffix("/chat/completions") + "/audio/transcriptions"
+        val builder = Request.Builder().url(url)
+        if (key.isNotEmpty()) {
+            builder.header("Authorization", "Bearer $key")
+        }
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("model", model)
+            .addFormDataPart("response_format", "json")
+            .addFormDataPart("file", "voice.$extension", audio.toRequestBody(type.toMediaType()))
+        return builder.post(body.build()).build()
+    }
+
+    /** Empty if nothing is said in the recording. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun parseTranscription(provider: Provider, code: Int, body: String): String {
+        if (provider == Provider.GEMINI) {
+            return AiPrompts.cleanTranscript(parseResponse(provider, code, body).text)
+        }
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        if (code in 200..299 && json != null && json.has("text")) {
+            return json.raw("text").trim()
+        }
+        val details = (extractError(json) ?: body.trim()).take(MAX_ERROR_CHARS)
+        throw IOException(if (details.isEmpty()) "HTTP $code" else "HTTP $code: $details")
+    }
+
+    private fun geminiUrl(model: String): HttpUrl {
+        return GEMINI_URL.toHttpUrlOrNull()!!.newBuilder()
+            .addPathSegment(model.removePrefix("models/") + ":generateContent")
+            .build()
     }
 
     private fun Request.Builder.post(body: JSONObject): Request {

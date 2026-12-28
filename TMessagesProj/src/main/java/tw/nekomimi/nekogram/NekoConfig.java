@@ -59,6 +59,9 @@ public class NekoConfig {
     public static final int TRANSCRIBE_AUTO = 0;
     public static final int TRANSCRIBE_PREMIUM = 1;
     public static final int TRANSCRIBE_WORKERSAI = 2;
+    /** With the server and the key from the AI settings. */
+    public static final int TRANSCRIBE_OPENAI = 3;
+    public static final int TRANSCRIBE_GEMINI = 4;
 
     public static final int CAMERA_FRONT = 0;
     public static final int CAMERA_REAR = 1;
@@ -163,10 +166,13 @@ public class NekoConfig {
     public static final int AI_CHATS_PRIVATE = 0;
     public static final int AI_CHATS_GROUPS = 1;
     public static final int AI_CHATS_CHANNELS = 2;
-    private static final String[] AI_CHATS_KEYS = {"Private", "Groups", "Channels"};
+    /** Not a type of chats: what the translator sends, see AiTranslator. */
+    public static final int AI_CHATS_TRANSLATION = 3;
+    private static final String[] AI_CHATS_KEYS = {"Private", "Groups", "Channels", "Translation"};
 
     public static final String AI_OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
     public static final String AI_OPENAI_DEFAULT_MODEL = "gpt-6.1-terra";
+    public static final String AI_OPENAI_DEFAULT_VOICE_MODEL = "gpt-transcribe";
     public static final String AI_ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-6";
     public static final String AI_GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 
@@ -174,6 +180,8 @@ public class NekoConfig {
     public static String aiOpenAiBaseUrl = AI_OPENAI_DEFAULT_BASE_URL;
     public static String aiOpenAiKey = "";
     public static String aiOpenAiModel = AI_OPENAI_DEFAULT_MODEL;
+    /** Writes down voice messages. */
+    public static String aiOpenAiVoiceModel = AI_OPENAI_DEFAULT_VOICE_MODEL;
     public static String aiAnthropicKey = "";
     public static String aiAnthropicModel = AI_ANTHROPIC_DEFAULT_MODEL;
     public static String aiGeminiKey = "";
@@ -184,9 +192,9 @@ public class NekoConfig {
     public static String aiCoreModel = AiCoreModel.DEFAULT.id;
     public static boolean aiDeviceGpu = true;
     // by type of chats: AI_CHATS_*
-    public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
+    public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
     // empty: the model of the provider
-    public static final String[] aiChatsModel = {"", "", ""};
+    public static final String[] aiChatsModel = {"", "", "", ""};
     public static String aiSummaryInstructions = "";
     /** A language code, "app", or empty: the target language of the translator. */
     public static String aiSummaryLanguage = "";
@@ -195,9 +203,22 @@ public class NekoConfig {
     /** Tokens, 0 if the server tells itself that a question is too long. */
     public static int aiOpenAiContext = 0;
     public static boolean aiSummaryButton = true;
+    /** "Explain" in the menu of a message. */
+    public static boolean aiExplain = true;
+    /** See DailyDigest. */
+    public static boolean aiDigest = false;
+    /** The id of the user in whose account it was turned on; the folders are of that account too. */
+    public static String aiDigestUser = "";
+    /** Minutes since midnight. */
+    public static int aiDigestTime = 8 * 60;
+    /** The ids of the folders with commas between them, empty for all the chats. */
+    public static String aiDigestFolders = "";
+    public static long aiDigestLast = 0;
     public static boolean aiSummarySkipMuted = true;
     // the posts of the channel in its discussion group
     public static boolean aiSummarySkipPosts = true;
+    /** Voice messages get into summaries as text, see VoiceReader. */
+    public static boolean aiSummaryVoices = true;
     public static String externalTranslationProvider;
     public static String translationProvider = Translator.PROVIDER_GOOGLE;
     public static String translationTarget = "app";
@@ -308,6 +329,7 @@ public class NekoConfig {
             aiOpenAiBaseUrl = preferences.getString("aiOpenAiBaseUrl", AI_OPENAI_DEFAULT_BASE_URL);
             aiOpenAiKey = preferences.getString("aiOpenAiKey", "");
             aiOpenAiModel = preferences.getString("aiOpenAiModel", AI_OPENAI_DEFAULT_MODEL);
+            aiOpenAiVoiceModel = preferences.getString("aiOpenAiVoiceModel", AI_OPENAI_DEFAULT_VOICE_MODEL);
             aiAnthropicKey = preferences.getString("aiAnthropicKey", "");
             aiAnthropicModel = preferences.getString("aiAnthropicModel", AI_ANTHROPIC_DEFAULT_MODEL);
             aiGeminiKey = preferences.getString("aiGeminiKey", "");
@@ -326,8 +348,15 @@ public class NekoConfig {
             aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
+            aiExplain = preferences.getBoolean("aiExplain", true);
+            aiDigest = preferences.getBoolean("aiDigest", false);
+            aiDigestUser = preferences.getString("aiDigestUser", "");
+            aiDigestTime = preferences.getInt("aiDigestTime", 8 * 60);
+            aiDigestFolders = preferences.getString("aiDigestFolders", "");
+            aiDigestLast = preferences.getLong("aiDigestLast", 0);
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             aiSummarySkipPosts = preferences.getBoolean("aiSummarySkipPosts", true);
+            aiSummaryVoices = preferences.getBoolean("aiSummaryVoices", true);
             externalTranslationProvider = preferences.getString("externalTranslationProvider", null);
             translationProvider = preferences.getString("translationProvider2", Translator.PROVIDER_GOOGLE);
             translationTarget = preferences.getString("translationTarget", "app");
@@ -614,6 +643,8 @@ public class NekoConfig {
                 editor.putInt(entry.getKey(), value);
             } else if (entry.getValue() instanceof Boolean value) {
                 editor.putBoolean(entry.getKey(), value);
+            } else if (entry.getValue() instanceof Long value) {
+                editor.putLong(entry.getKey(), value);
             }
         }
         if (object.has("cameraInVideoMessages")) {
@@ -1409,6 +1440,42 @@ public class NekoConfig {
     public static void toggleAiSummarySkipPosts() {
         aiSummarySkipPosts = !aiSummarySkipPosts;
         preferences.edit().putBoolean("aiSummarySkipPosts", aiSummarySkipPosts).apply();
+    }
+
+    public static void setAiDigest(boolean on) {
+        aiDigest = on;
+        preferences.edit().putBoolean("aiDigest", on).apply();
+    }
+
+    public static void setAiDigestTime(int minutes) {
+        aiDigestTime = minutes;
+        preferences.edit().putInt("aiDigestTime", minutes).apply();
+    }
+
+    public static void setAiDigestFolders(String user, String folders) {
+        aiDigestUser = user;
+        aiDigestFolders = folders;
+        preferences.edit().putString("aiDigestUser", user).putString("aiDigestFolders", folders).apply();
+    }
+
+    public static void setAiDigestLast(long time) {
+        aiDigestLast = time;
+        preferences.edit().putLong("aiDigestLast", time).apply();
+    }
+
+    public static void toggleAiExplain() {
+        aiExplain = !aiExplain;
+        preferences.edit().putBoolean("aiExplain", aiExplain).apply();
+    }
+
+    public static void setAiOpenAiVoiceModel(String value) {
+        aiOpenAiVoiceModel = value == null || value.isEmpty() ? AI_OPENAI_DEFAULT_VOICE_MODEL : value;
+        preferences.edit().putString("aiOpenAiVoiceModel", aiOpenAiVoiceModel).apply();
+    }
+
+    public static void toggleAiSummaryVoices() {
+        aiSummaryVoices = !aiSummaryVoices;
+        preferences.edit().putBoolean("aiSummaryVoices", aiSummaryVoices).apply();
     }
 
     public static void toggleAiSummarySkipMuted() {

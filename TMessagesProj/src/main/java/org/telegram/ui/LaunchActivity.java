@@ -271,6 +271,7 @@ import tw.nekomimi.nekogram.forward.ForwardContext;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.MonetHelper;
 import tw.nekomimi.nekogram.helpers.remote.UpdateHelper;
+import tw.nekomimi.nekogram.summary.DailyDigest;
 
 public class LaunchActivity extends BasePermissionsActivity implements INavigationLayout.INavigationLayoutDelegate, NotificationCenter.NotificationCenterDelegate, DialogsActivity.DialogsActivityDelegate {
     public final static String EXTRA_FORCE_NOT_INTERNAL_APPS = "force_not_internal_apps";
@@ -1607,6 +1608,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         long dialogId = 0;
         boolean showDialogsList = false;
         boolean showPlayer = false;
+        boolean showDigest = false;
         boolean showLocations = false;
         boolean showGroupVoip = false;
         boolean showCallLog = false;
@@ -3021,6 +3023,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     }
                 } else if (intent.getAction().equals("com.tmessages.openplayer")) {
                     showPlayer = true;
+                } else if (intent.getAction().equals(DailyDigest.ACTION_OPEN)) {
+                    showDigest = true;
                 } else if (intent.getAction().equals("org.tmessages.openlocations")) {
                     showLocations = true;
                 } else if (action.equals("voip_chat")) {
@@ -3142,6 +3146,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     BaseFragment fragment = actionBarLayout.getFragmentStack().get(0);
                     fragment.showDialog(new AudioPlayerAlert(this, null));
                 }
+                pushOpened = false;
+            } else if (showDigest) {
+                DailyDigest.openFromNotification(intentAccount[0]);
                 pushOpened = false;
             } else if (showLocations) {
                 if (!actionBarLayout.getFragmentStack().isEmpty()) {

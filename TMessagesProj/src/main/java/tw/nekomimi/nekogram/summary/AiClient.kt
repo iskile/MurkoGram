@@ -2,6 +2,7 @@ package tw.nekomimi.nekogram.summary
 
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
@@ -20,6 +21,9 @@ object AiClient {
 
     // an answer is a few kilobytes of text; a broken server must not fill the memory
     private const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
+
+    // Gemini takes requests up to 20 MB, and a recording grows by a third in one
+    private const val MAX_AUDIO_BYTES = 14 * 1024 * 1024
 
     internal val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -83,7 +87,7 @@ object AiClient {
 
         private val isChatGpt = provider == NekoConfig.AI_PROVIDER_CHATGPT
 
-        private val config: AiProtocol.Config? = when (provider) {
+        internal val config: AiProtocol.Config? = when (provider) {
             NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE, NekoConfig.AI_PROVIDER_CHATGPT -> null
             NekoConfig.AI_PROVIDER_ANTHROPIC -> AiProtocol.Config(AiProtocol.Provider.ANTHROPIC, "", NekoConfig.aiAnthropicKey, model)
             NekoConfig.AI_PROVIDER_GEMINI -> AiProtocol.Config(AiProtocol.Provider.GEMINI, "", NekoConfig.aiGeminiKey, model)
@@ -187,7 +191,7 @@ object AiClient {
         }
     }
 
-    /** [chats]: one of NekoConfig.AI_CHATS_*. A choice that cannot be used is never replaced by another one. */
+    /** [chats]: one of NekoConfig.AI_CHATS_*, also the translation. A choice that cannot be used is never replaced by another one. */
     @JvmStatic
     fun getTarget(chats: Int): Target {
         val own = NekoConfig.aiChatsProvider[chats]
@@ -208,6 +212,11 @@ object AiClient {
         val model = (listOf(chosen) + AiDeviceModel.entries).firstOrNull { AiModelStore.isReady(it) } ?: return null
         return Target(NekoConfig.AI_PROVIDER_DEVICE, model.id)
     }
+
+    /** Blocks until the model has answered. Worker thread. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun ask(target: Target, system: String, user: String): AiProtocol.Answer = target.execute(Task(), system, user)
 
     @JvmStatic
     fun complete(target: Target, system: String, user: String, callback: Callback): Task {
@@ -230,8 +239,32 @@ object AiClient {
         return handle
     }
 
+    /** What writes down voice messages. [provider]: AI_PROVIDER_OPENAI, with a model of its own for that, or AI_PROVIDER_GEMINI. */
+    @JvmStatic
+    fun getVoiceTarget(provider: Int): Target {
+        return Target(provider, if (provider == NekoConfig.AI_PROVIDER_OPENAI) NekoConfig.aiOpenAiVoiceModel else NekoConfig.getAiModel(provider))
+    }
+
+    /** Blocks until the recording is written down, empty if nothing is said. Worker thread. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun transcribe(handle: Task, target: Target, audio: ByteArray): String {
+        val config = target.config
+        if (config == null || !target.isReady) {
+            throw IOException(target.notReadyText)
+        }
+        if (audio.size > MAX_AUDIO_BYTES) {
+            throw IOException(LocaleController.getString(R.string.AiVoiceTooLong))
+        }
+        return send(handle, AiProtocol.buildTranscription(config, audio)) { code, body -> AiProtocol.parseTranscription(config.provider, code, body) }
+    }
+
     private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String): AiProtocol.Answer {
-        val call = httpClient.newCall(AiProtocol.buildRequest(config, system, user))
+        return send(handle, AiProtocol.buildRequest(config, system, user)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
+    }
+
+    private fun <T> send(handle: Task, request: Request, parse: (Int, String) -> T): T {
+        val call = httpClient.newCall(request)
         handle.call = call
         if (handle.isCanceled) {
             call.cancel()
@@ -242,8 +275,7 @@ object AiClient {
                 throw IOException("HTTP ${response.code}: the server redirects to $location. Set the final address as the base URL.")
             }
             // a longer body is cut here and then reported as an unexpected response
-            val body = response.peekBody(MAX_RESPONSE_BYTES).string()
-            return AiProtocol.parseResponse(config.provider, response.code, body)
+            return parse(response.code, response.peekBody(MAX_RESPONSE_BYTES).string())
         }
     }
 }

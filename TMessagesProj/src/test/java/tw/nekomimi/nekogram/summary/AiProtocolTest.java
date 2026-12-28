@@ -357,4 +357,55 @@ public class AiProtocolTest {
         assertEquals(3072, AiProtocol.promptTokens(4096));
         assertEquals(184000, AiProtocol.promptTokens(200000));
     }
+
+    // --- voice messages ---
+
+    private static final byte[] OGG = {'O', 'g', 'g', 'S', 0, 2, (byte) 0xFF, (byte) 0xFE};
+    private static final byte[] M4A = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'};
+
+    @Test
+    public void recordingGoesToOpenAiAsAFile() throws Exception {
+        var request = AiProtocol.buildTranscription(new Config(Provider.OPENAI, "http://10.0.2.2:8080", " key ", "whisper"), OGG);
+        assertEquals("http://10.0.2.2:8080/v1/audio/transcriptions", request.url().toString());
+        assertEquals("Bearer key", request.header("Authorization"));
+        assertTrue(request.body().contentType().toString().startsWith("multipart/form-data"));
+        var buffer = new Buffer();
+        request.body().writeTo(buffer);
+        var text = buffer.clone().readString(java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertTrue(text, text.contains("filename=\"voice.ogg\""));
+        assertTrue(text, text.contains("audio/ogg"));
+        assertTrue(text, text.contains("whisper"));
+        assertTrue(buffer.indexOf(okio.ByteString.of(OGG)) > 0);
+        // the full endpoint of the chats
+        request = AiProtocol.buildTranscription(new Config(Provider.OPENAI, "https://api.openai.com/v1/chat/completions", "", "m"), M4A);
+        assertEquals("https://api.openai.com/v1/audio/transcriptions", request.url().toString());
+        assertNull(request.header("Authorization"));
+    }
+
+    @Test
+    public void recordingGoesToGeminiInTheRequest() throws Exception {
+        var request = AiProtocol.buildTranscription(new Config(Provider.GEMINI, "", "key", "models/gemini-flash-latest"), M4A);
+        assertEquals("/v1beta/models/gemini-flash-latest:generateContent", request.url().encodedPath());
+        assertEquals("key", request.header("x-goog-api-key"));
+        var parts = body(request).getJSONArray("contents").getJSONObject(0).getJSONArray("parts");
+        var data = parts.getJSONObject(0).getJSONObject("inline_data");
+        assertEquals("audio/m4a", data.getString("mime_type"));
+        assertEquals(okio.ByteString.of(M4A).base64(), data.getString("data"));
+        assertTrue(parts.getJSONObject(1).getString("text").contains("Transcribe"));
+    }
+
+    @Test
+    public void transcriptIsRead() throws Exception {
+        assertEquals("hello", AiProtocol.parseTranscription(Provider.OPENAI, 200, "{\"text\": \" hello \", \"usage\": {}}"));
+        assertEquals("", AiProtocol.parseTranscription(Provider.OPENAI, 200, "{\"text\": \"\"}"));
+        assertEquals("", AiProtocol.parseTranscription(Provider.GEMINI, 200, "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"NO_SPEECH\"}]}}]}"));
+        for (var answer : new String[][]{{"401", "{\"error\": {\"message\": \"bad key\"}}", "HTTP 401: bad key"}, {"200", "<html>", "HTTP 200: <html>"}, {"500", "", "HTTP 500"}}) {
+            try {
+                AiProtocol.parseTranscription(Provider.OPENAI, Integer.parseInt(answer[0]), answer[1]);
+                fail("expected an error");
+            } catch (IOException e) {
+                assertEquals(answer[2], e.getMessage());
+            }
+        }
+    }
 }

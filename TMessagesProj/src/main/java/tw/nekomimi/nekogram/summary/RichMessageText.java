@@ -14,19 +14,28 @@ import java.util.List;
 final class RichMessageText {
 
     /** A heading must not run into the next paragraph: the prompt has every message on one line. */
-    private static final String SEPARATOR = " | ";
+    static final String SEPARATOR = " | ";
 
-    private final TL_iv.RichMessage message;
+    private final List<TLRPC.Document> documents;
     private final StringBuilder out = new StringBuilder();
 
-    private RichMessageText(TL_iv.RichMessage message) {
-        this.message = message;
+    private RichMessageText(List<TLRPC.Document> documents) {
+        this.documents = documents;
     }
 
     static String of(TL_iv.RichMessage message) {
-        var text = new RichMessageText(message);
-        text.blocks(message.blocks);
-        if (message.part && text.out.length() > 0) {
+        return of(message.blocks, message.documents, message.part);
+    }
+
+    /** An article of the instant view. */
+    static String of(TL_iv.Page page) {
+        return of(page.blocks, page.documents, page.part);
+    }
+
+    private static String of(List<TL_iv.PageBlock> blocks, List<TLRPC.Document> documents, boolean part) {
+        var text = new RichMessageText(documents);
+        text.blocks(blocks);
+        if (part && text.out.length() > 0) {
             // the server sends only the beginning of a long one
             text.out.append(" …");
         }
@@ -176,7 +185,7 @@ final class RichMessageText {
     }
 
     private String document(String kind, long id) {
-        for (var document : message.documents) {
+        for (var document : documents) {
             if (document == null || document.id != id) {
                 continue;
             }

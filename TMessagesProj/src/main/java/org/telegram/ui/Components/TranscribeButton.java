@@ -49,6 +49,7 @@ import java.util.HashMap;
 import java.util.Objects;
 
 import tw.nekomimi.nekogram.helpers.WhisperHelper;
+import tw.nekomimi.nekogram.summary.VoiceReader;
 
 public class TranscribeButton {
 
@@ -683,6 +684,7 @@ public class TranscribeButton {
         long dialogId = DialogObject.getPeerDialogId(peer);
         int messageId = messageObject.messageOwner.id;
         if (open) {
+            VoiceReader.fill(messageObject);
             if (messageObject.messageOwner.voiceTranscription != null && messageObject.messageOwner.voiceTranscriptionFinal && (!messageObject.messageOwner.voiceTranscriptionLocal || useLocal(messageObject))) {
                 TranscribeButton.openVideoTranscription(messageObject);
                 messageObject.messageOwner.voiceTranscriptionOpen = true;
@@ -695,7 +697,7 @@ public class TranscribeButton {
                 // nothing would transcribe — the speech settings instead, where it's downloaded by hand
                 final org.telegram.ui.Dictation.DictationAsr.Route route = org.telegram.ui.Dictation.DictationAsr.route(
                     org.telegram.ui.Dictation.DictationLanguages.collectForFile(messageObject.getDialogId()));
-                if (!WhisperHelper.useWorkersAi(messageObject.currentAccount) && (route == null || org.telegram.ui.Dictation.DictationAsr.needsManualDownload(route.model))) {
+                if (!WhisperHelper.useOwnService(messageObject) && (route == null || org.telegram.ui.Dictation.DictationAsr.needsManualDownload(route.model))) {
                     localNeedsModel(messageObject, route != null ? route.first() : null);
                 } else {
                     transcribeLocally(messageObject, delegate);
@@ -856,7 +858,7 @@ public class TranscribeButton {
      *  settings). */
     public static boolean useLocal(MessageObject messageObject) {
         if (messageObject == null || !messageObject.isVoice() && !messageObject.isRoundVideo()) return false;
-        if (WhisperHelper.useWorkersAi(messageObject.currentAccount)) return true;
+        if (WhisperHelper.useOwnService(messageObject)) return true;
         // a secret chat's messages aren't on the server: on the device whatever the setting says, or not at all
         final boolean local = isSecret(messageObject)
             || org.telegram.ui.Dictation.DictationAsr.isLocalTranscription(messageObject.currentAccount);
@@ -992,17 +994,18 @@ public class TranscribeButton {
             FileLog.d("local transcription of msg_id=" + messageObject.getId() + " with " + route);
         }
         final Integer key = reqInfoHash(messageObject);
-        if (WhisperHelper.useWorkersAi(account)) {
-            WhisperHelper.requestWorkersAi(path, messageObject.isRoundVideo(), new WhisperHelper.WhisperCallback() {
+        if (WhisperHelper.useOwnService(messageObject)) {
+            WhisperHelper.request(path, messageObject.isRoundVideo(), new WhisperHelper.WhisperCallback() {
                 @Override
                 public void onSuccess(@NonNull String text, @NonNull int[] words) {
+                    localTranscriptions.remove(key);
                     final TLRPC.Message owner = messageObject.messageOwner;
                     AndroidUtilities.runOnUIThread(() -> {
                         if (transcribeOperationsByDialogPosition != null) {
                             transcribeOperationsByDialogPosition.remove(reqInfoHash(messageObject));
                         }
                         owner.voiceTranscription = text;
-                        owner.voiceTranscriptionWords = words;
+                        owner.voiceTranscriptionWords = words.length > 0 ? words : null;
                         owner.voiceTranscriptionLocal = true;
                         owner.voiceTranscriptionFinal = true;
                         owner.voiceTranscriptionOpen = true;

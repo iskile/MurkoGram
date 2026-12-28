@@ -5,16 +5,22 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.SpannableString;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.style.ClickableSpan;
 import android.text.style.URLSpan;
 import android.text.util.Linkify;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -29,11 +35,14 @@ import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
+
+import java.util.function.Consumer;
 
 public class SummaryBottomSheet extends BottomSheet {
 
@@ -50,7 +59,12 @@ public class SummaryBottomSheet extends BottomSheet {
     // for the messages that are older than the summarized ones
     private final ButtonWithCounterView moreButton;
     private final ButtonWithCounterView button;
+    // for questions about the text
+    private final LinearLayout askLayout;
+    private final EditTextBoldCursor askField;
+    private final ImageView askButton;
 
+    private Consumer<String> askAction;
     private Runnable buttonAction;
     private Runnable moreAction;
     private Runnable againAction;
@@ -58,6 +72,10 @@ public class SummaryBottomSheet extends BottomSheet {
     private Runnable continueAction;
     private boolean noforwards;
     private boolean linkOpened;
+    private boolean hasMore;
+    private boolean asking;
+    // the keyboard leaves no room for the note and the buttons
+    private boolean typing;
 
     /** A part of the text that does something. */
     public static class ActionSpan extends ClickableSpan {
@@ -83,15 +101,19 @@ public class SummaryBottomSheet extends BottomSheet {
         }
     }
 
-    public SummaryBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence title) {
-        super(context, false, resourcesProvider);
+    /** @param title what the text is about */
+    public SummaryBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence heading, CharSequence title) {
+        // with the focus, for the question field
+        super(context, true, resourcesProvider);
         fixNavigationBar();
 
         var linearLayout = new LinearLayout(context);
         linearLayout.setOrientation(LinearLayout.VERTICAL);
+        // takes the focus instead of the question field: the keyboard opens after a tap on it
+        linearLayout.setFocusableInTouchMode(true);
 
         var titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true, resourcesProvider);
-        titleView.setText(LocaleController.getString(R.string.AiSummary));
+        titleView.setText(heading);
         var headerLayout = new LinearLayout(context);
         headerLayout.setOrientation(LinearLayout.HORIZONTAL);
         headerLayout.setGravity(Gravity.CENTER_VERTICAL);
@@ -136,6 +158,11 @@ public class SummaryBottomSheet extends BottomSheet {
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 // the text scrolls inside the sheet instead of growing over the whole screen
                 int maxHeight = (int) (AndroidUtilities.displaySize.y * 0.55f);
+                if (typing != keyboardVisible) {
+                    typing = keyboardVisible;
+                    // not in the middle of a layout
+                    post(SummaryBottomSheet.this::updateBottom);
+                }
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
             }
         };
@@ -153,7 +180,8 @@ public class SummaryBottomSheet extends BottomSheet {
         scrollView.addView(textView, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         contentLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        linearLayout.addView(contentLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
+        // with a weight it gives way when there is no room for everything below it
+        linearLayout.addView(contentLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 1f, 0, 10, 0, 0));
 
         var linksNoteView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
         noteView = linksNoteView;
@@ -163,10 +191,58 @@ public class SummaryBottomSheet extends BottomSheet {
         noteView.setVisibility(View.GONE);
         linearLayout.addView(noteView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 6, 22, 0));
 
+        askLayout = new LinearLayout(context);
+        askLayout.setOrientation(LinearLayout.HORIZONTAL);
+        askLayout.setGravity(Gravity.BOTTOM);
+        askLayout.setBackground(Theme.createRoundRectDrawable(dp(22), Theme.getColor(Theme.key_dialogSearchBackground, resourcesProvider)));
+        askLayout.setVisibility(View.GONE);
+        askField = new EditTextBoldCursor(context);
+        askField.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        askField.setTextColor(Theme.getColor(Theme.key_dialogSearchText, resourcesProvider));
+        askField.setHintColor(Theme.getColor(Theme.key_dialogSearchHint, resourcesProvider));
+        askField.setCursorColor(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider));
+        askField.setCursorSize(dp(20));
+        askField.setCursorWidth(1.5f);
+        askField.setBackground(null);
+        // the hint is drawn without the padding
+        askField.setPadding(0, dp(11), dp(4), dp(11));
+        askField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        askField.setMaxLines(4);
+        askField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(AiPrompts.MAX_QUESTION_CHARS)});
+        askField.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        askField.setOnEditorActionListener((view, action, event) -> {
+            if (action == EditorInfo.IME_ACTION_SEND) {
+                ask();
+                return true;
+            }
+            return false;
+        });
+        askField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                updateAskButton();
+            }
+        });
+        askLayout.addView(askField, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 16, 0, 0, 0));
+        askButton = createHeaderButton(R.drawable.msg_send, LocaleController.getString(R.string.Send));
+        askButton.setVisibility(View.VISIBLE);
+        askButton.setOnClickListener(v -> ask());
+        askLayout.addView(askButton, LayoutHelper.createLinear(44, 44, Gravity.BOTTOM));
+        linearLayout.addView(askLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 10, 14, 0));
+        updateAskButton();
+
         moreButton = new ButtonWithCounterView(context, true, resourcesProvider).setRound();
         moreButton.setVisibility(View.GONE);
         moreButton.setOnClickListener(v -> {
-            if (!moreButton.isLoading()) {
+            if (!moreButton.isLoading() && !asking) {
                 run(moreAction);
             }
         });
@@ -188,6 +264,50 @@ public class SummaryBottomSheet extends BottomSheet {
         view.setContentDescription(description);
         view.setVisibility(View.GONE);
         return view;
+    }
+
+    private void ask() {
+        var question = askField.getText() == null ? "" : askField.getText().toString().trim();
+        if (question.isEmpty() || asking || moreButton.isLoading() || askAction == null) {
+            return;
+        }
+        askField.setText("");
+        AndroidUtilities.hideKeyboard(askField);
+        askField.clearFocus();
+        askAction.accept(question);
+    }
+
+    private void updateAskButton() {
+        boolean enabled = !asking && !moreButtonLoading() && !TextUtils.isEmpty(askField.getText());
+        askButton.setEnabled(enabled);
+        askButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(enabled ? Theme.key_dialogTextLink : Theme.key_dialogTextGray2, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        askButton.setAlpha(enabled ? 1f : 0.5f);
+    }
+
+    /** Called while the sheet is being built too. */
+    private boolean moreButtonLoading() {
+        return moreButton != null && moreButton.isLoading();
+    }
+
+    private void updateBottom() {
+        noteView.setVisibility(TextUtils.isEmpty(noteView.getText()) || typing ? View.GONE : View.VISIBLE);
+        moreButton.setVisibility(hasMore && !typing ? View.VISIBLE : View.GONE);
+        button.setVisibility(typing ? View.GONE : View.VISIBLE);
+        ((ViewGroup.MarginLayoutParams) askLayout.getLayoutParams()).bottomMargin = typing ? dp(10) : 0;
+        askLayout.requestLayout();
+    }
+
+    /** @param action answers a question about the text, null if nothing can be asked */
+    public void setOnAsk(CharSequence hint, Consumer<String> action) {
+        askField.setHintText(hint);
+        askAction = action;
+    }
+
+    /** The answer is on its way: the next question waits for it. */
+    public void setAsking(boolean asking) {
+        this.asking = asking;
+        moreButton.setEnabled(!asking);
+        updateAskButton();
     }
 
     private static void run(Runnable action) {
@@ -260,7 +380,7 @@ public class SummaryBottomSheet extends BottomSheet {
         statusView.setText(status);
         progressLayout.setVisibility(View.VISIBLE);
         scrollView.setVisibility(View.GONE);
-        noteView.setVisibility(View.GONE);
+        noteView.setText(null);
         showActions(false);
         // closing the sheet stops the request too, the button says so
         setButton(false, R.string.Cancel, this::closeByUser);
@@ -270,16 +390,17 @@ public class SummaryBottomSheet extends BottomSheet {
         copyButton.setVisibility(result && !noforwards ? View.VISIBLE : View.GONE);
         againButton.setVisibility(result && againAction != null ? View.VISIBLE : View.GONE);
         newerView.setVisibility(result && newerAction != null ? View.VISIBLE : View.GONE);
-        if (!result) {
-            moreButton.setVisibility(View.GONE);
-        }
+        askLayout.setVisibility(result && askAction != null ? View.VISIBLE : View.GONE);
+        hasMore &= result;
+        updateBottom();
     }
 
     /** The next older messages are being summarized: the text stays, the button shows it. */
     public void showMoreLoading(CharSequence status) {
         moreButton.setLoading(true);
         noteView.setText(status);
-        noteView.setVisibility(View.VISIBLE);
+        updateBottom();
+        updateAskButton();
     }
 
     /** The summarized chats do not allow saving their content: no copying and no screenshots, as in the chat itself. */
@@ -308,11 +429,12 @@ public class SummaryBottomSheet extends BottomSheet {
         showText(text, note, true, scrollTo);
         moreButton.setLoading(false);
         moreAction = onMore;
-        moreButton.setVisibility(more == null ? View.GONE : View.VISIBLE);
+        hasMore = more != null;
         if (more != null) {
             moreButton.setText(more, false);
         }
         showActions(true);
+        updateAskButton();
         // one main button at a time
         setButton(more == null, continueAction != null ? R.string.AiSummaryContinue : R.string.AiSummaryHide, continueAction != null ? continueAction : this::closeByUser);
     }
@@ -379,6 +501,6 @@ public class SummaryBottomSheet extends BottomSheet {
         }
         scrollView.setVisibility(View.VISIBLE);
         noteView.setText(note);
-        noteView.setVisibility(TextUtils.isEmpty(note) ? View.GONE : View.VISIBLE);
+        updateBottom();
     }
 }

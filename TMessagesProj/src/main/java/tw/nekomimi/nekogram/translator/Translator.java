@@ -17,6 +17,7 @@ import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
 
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.TranslateController;
@@ -27,7 +28,10 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.Bulletin;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.TranslateAlert2;
+import org.telegram.ui.LaunchActivity;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -41,6 +45,7 @@ import java.util.stream.Collectors;
 import app.nekogram.translator.exception.Http429Exception;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.PopupHelper;
+import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
 import tw.nekomimi.nekogram.settings.NekoLanguagesSelectActivity;
 
 public class Translator {
@@ -55,6 +60,7 @@ public class Translator {
     public static final String PROVIDER_BAIDU = "baidu";
     public static final String PROVIDER_SOGOU = "sogou";
     public static final String PROVIDER_TENCENT = "tencent";
+    public static final String PROVIDER_AI = "ai";
 
     public static final String TRANSLATION_SEPARATOR = "\n--------\n";
 
@@ -81,6 +87,30 @@ public class Translator {
         } else {
             TranslateAlert2.showAlert(context, fragment, UserConfig.selectedAccount, sourceLanguage, NekoConfig.translationTarget, query, entities, noforwards, onLinkPress, null, resourcesProvider);
         }
+    }
+
+    /** A model of a service must not get what is written in a secret chat. The user is told why nothing is translated. */
+    public static boolean checkAllowed(long dialogId) {
+        if (NekoConfig.transType == NekoConfig.TRANS_TYPE_EXTERNAL || !PROVIDER_AI.equals(NekoConfig.translationProvider) || !DialogObject.isEncryptedDialog(dialogId) || AiTranslator.getTarget().isDevice) {
+            return true;
+        }
+        var fragment = LaunchActivity.getSafeLastFragment();
+        if (fragment != null) {
+            BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(R.string.AiTranslatorSecret)).setDuration(Bulletin.DURATION_LONG).show();
+        }
+        return false;
+    }
+
+    /** Why a chat is not translated any more. */
+    public static String getErrorText(Throwable t) {
+        if (t instanceof Http429Exception) {
+            return LocaleController.getString(R.string.TranslationFailedAlert1);
+        }
+        if (PROVIDER_AI.equals(NekoConfig.translationProvider) && !TextUtils.isEmpty(t.getLocalizedMessage())) {
+            // of the model that the user has set up
+            return t.getLocalizedMessage();
+        }
+        return LocaleController.getString(R.string.TranslationFailedAlert2);
     }
 
     public static void handleTranslationError(BaseFragment fragment, String t, final Runnable onRetry) {
@@ -199,6 +229,8 @@ public class Translator {
         types.add(PROVIDER_SOGOU);
         names.add(LocaleController.getString(R.string.ProviderTencentTranslator));
         types.add(PROVIDER_TENCENT);
+        names.add(LocaleController.getString(R.string.AiTranslator));
+        types.add(PROVIDER_AI);
         return new Pair<>(names, types);
     }
 
@@ -266,6 +298,10 @@ public class Translator {
             String targetLanguage = getTargetLanguage(translator, NekoConfig.translationTarget);
 
             if (translator.supportLanguage(targetLanguage)) {
+                if (PROVIDER_AI.equals(types.get(i))) {
+                    confirmAi(fragment, callback);
+                    return;
+                }
                 NekoConfig.setTranslationProvider(types.get(i));
                 if (callback != null) callback.accept(true);
             } else {
@@ -294,6 +330,27 @@ public class Translator {
         });
     }
 
+    /** Which model gets the text of the messages, also of the chats that have another one for summaries. */
+    private static void confirmAi(BaseFragment fragment, Consumer<Boolean> callback) {
+        var target = AiTranslator.getTarget();
+        var message = !target.isReady() ? target.getNotReadyText()
+                : LocaleController.formatString(target.isDevice ? R.string.AiTranslatorDevice : R.string.AiTranslatorCloud, target.getTitle());
+        fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.AiTranslator))
+                .setMessage(message)
+                .setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
+                    NekoConfig.setTranslationProvider(PROVIDER_AI);
+                    if (callback != null) callback.accept(true);
+                })
+                .setNeutralButton(LocaleController.getString(R.string.AiSettings), (dialog, which) -> {
+                    NekoConfig.setTranslationProvider(PROVIDER_AI);
+                    if (callback != null) callback.accept(true);
+                    fragment.presentFragment(new NekoAiSettingsActivity());
+                })
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .create());
+    }
+
     public static List<String> getCurrentTargetLanguages() {
         return getCurrentTranslator().getTargetLanguages();
     }
@@ -305,6 +362,9 @@ public class Translator {
     private static ITranslator getTranslator(String type) {
         if (PROVIDER_TELEGRAM.equals(type)) {
             return TelegramTranslator.getInstance();
+        }
+        if (PROVIDER_AI.equals(type)) {
+            return AiTranslator.getInstance();
         }
         return TextWithEntitiesTranslator.of(type);
     }
@@ -472,7 +532,7 @@ public class Translator {
 
         @Override
         public TranslationResult call() throws Exception {
-            var key = CacheKey.of(query, tl, NekoConfig.translationProvider);
+            var key = CacheKey.of(query, tl, PROVIDER_AI.equals(NekoConfig.translationProvider) ? AiTranslator.getTarget().key : NekoConfig.translationProvider);
             var cached = cache.get(key);
             if (cached != null) {
                 return cached;

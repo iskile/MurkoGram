@@ -1693,6 +1693,9 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     if (str == null) {
                         return true;
                     }
+                    if (selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null && !Translator.checkAllowed(cell.getMessageObject().getDialogId())) {
+                        return true;
+                    }
                     var view = selectedView instanceof View ? (View) selectedView : null;
                     Translator.showTranslateDialog(textSelectionOverlay.getContext(), str.toString(), !canCopy(), null, null, translateFromLanguage, view, getResourcesProvider());
                     hideActions();

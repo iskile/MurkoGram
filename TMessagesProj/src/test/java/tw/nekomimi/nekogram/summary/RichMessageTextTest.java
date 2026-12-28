@@ -163,4 +163,12 @@ public class RichMessageTextTest {
         assertEquals("Beginning …", RichMessageText.of(part));
         assertEquals("", RichMessageText.of(message(new TL_iv.pageBlockDivider(), paragraph("  "), new TL_iv.pageBlockUnsupported(), null)));
     }
+
+    @Test
+    public void articleOfAPage() {
+        var page = new TL_iv.TL_page();
+        page.blocks.add(block(new TL_iv.pageBlockTitle(), plain("Title")));
+        page.blocks.add(paragraph("Text"));
+        assertEquals("Title | Text", RichMessageText.of(page));
+    }
 }

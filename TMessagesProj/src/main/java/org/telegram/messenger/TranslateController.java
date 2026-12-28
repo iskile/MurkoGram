@@ -56,6 +56,7 @@ import java.util.Set;
 import app.nekogram.translator.exception.Http429Exception;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.MessageHelper;
+import tw.nekomimi.nekogram.translator.AiTranslationQueue;
 import tw.nekomimi.nekogram.translator.Translator;
 
 public class TranslateController extends BaseController {
@@ -1131,6 +1132,22 @@ public class TranslateController extends BaseController {
         int reqId = -1;
     }
 
+    private final AiTranslationQueue aiTranslations = new AiTranslationQueue();
+
+    private void translateDialogMessage(MessageObject message, String kind, TLRPC.TL_textWithEntities text, PollText poll, String language, Translator.TranslateCallBack callback) {
+        final String originalLanguage = message.messageOwner.originalLanguage;
+        if (!Translator.PROVIDER_AI.equals(NekoConfig.translationProvider)) {
+            Translator.translate(text, poll, originalLanguage, language, callback);
+            return;
+        }
+        final long dialogId = message.getDialogId();
+        aiTranslations.translate(
+            kind + "|" + dialogId + "|" + message.getId() + "|" + message.messageOwner.edit_date,
+            () -> isTranslatingDialog(dialogId) && language.equals(Translator.getTargetLanguage(getDialogTranslateTo(dialogId))),
+            text, poll, originalLanguage, language, callback
+        );
+    }
+
     private void pushToTranslate(
         MessageObject message,
         String language,
@@ -1156,7 +1173,7 @@ public class TranslateController extends BaseController {
         }
 
         if (!Translator.PROVIDER_TELEGRAM.equals(NekoConfig.translationProvider)) {
-            Translator.translate(source, null, message.messageOwner.originalLanguage, language, new Translator.TranslateCallBack() {
+            final Translator.TranslateCallBack translateCallBack = new Translator.TranslateCallBack() {
                 @Override
                 public void onSuccess(TLRPC.TL_textWithEntities translation, String sourceLanguage, String targetLanguage) {
                     callback.run(isTranscription, translation, sourceLanguage, targetLanguage);
@@ -1165,9 +1182,10 @@ public class TranslateController extends BaseController {
                 @Override
                 public void onError(Throwable t) {
                     toggleTranslatingDialog(dialogId, false);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, getString(t instanceof Http429Exception ? R.string.TranslationFailedAlert1 : R.string.TranslationFailedAlert2));
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, Translator.getErrorText(t));
                 }
-            });
+            };
+            translateDialogMessage(message, isTranscription ? "voice" : "text", source, null, language, translateCallBack);
             return;
         }
 
@@ -1472,7 +1490,7 @@ public class TranslateController extends BaseController {
             final TLRPC.TL_messageMediaPoll mediaPoll = (TLRPC.TL_messageMediaPoll) media;
             final PollText pollText = PollText.fromPoll(mediaPoll);
 
-            Translator.translate(null, pollText, message.messageOwner.originalLanguage, language, new Translator.TranslateCallBack() {
+            final Translator.TranslateCallBack translateCallBack = new Translator.TranslateCallBack() {
 
                 @Override
                 public void onSuccess(TLRPC.TL_textWithEntities translation, PollText poll, String sourceLanguage, String targetLanguage) {
@@ -1482,9 +1500,10 @@ public class TranslateController extends BaseController {
                 @Override
                 public void onError(Throwable t) {
                     toggleTranslatingDialog(dialogId, false);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, getString(t instanceof Http429Exception ? R.string.TranslationFailedAlert1 : R.string.TranslationFailedAlert2));
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, Translator.getErrorText(t));
                 }
-            });
+            };
+            translateDialogMessage(message, "poll", null, pollText, language, translateCallBack);
             return;
         }
 
@@ -2189,6 +2208,13 @@ public class TranslateController extends BaseController {
             return;
         }
         if (translatingPhotos.contains(key)) {
+            if (done != null) {
+                done.run();
+            }
+            return;
+        }
+
+        if (!Translator.checkAllowed(messageObject.getDialogId())) {
             if (done != null) {
                 done.run();
             }

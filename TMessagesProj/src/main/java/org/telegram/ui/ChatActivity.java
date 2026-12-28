@@ -364,6 +364,7 @@ import tw.nekomimi.nekogram.helpers.QrHelper;
 import tw.nekomimi.nekogram.helpers.EmojiHelper;
 import tw.nekomimi.nekogram.streaming.MediaStreamingProvider;
 import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
+import tw.nekomimi.nekogram.summary.MessageExplainer;
 import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.tlv.TlViewer;
@@ -1321,6 +1322,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_CLEAR_FILE = 92;
     public final static int OPTION_SAVE_MESSAGE = 93;
     public final static int OPTION_REPEAT = 94;
+    public final static int OPTION_EXPLAIN = 95;
     public final static int OPTION_SEND_NOW = 100;
     public final static int OPTION_EDIT_SCHEDULE_TIME = 102;
     public final static int OPTION_SPEED_PROMO = 103;
@@ -18801,6 +18803,12 @@ public class ChatActivity extends BaseFragment implements
         sideControlsButtonsLayout.showButton(ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY, show, animated);
     }
 
+    /** The selected message, or the one with the caption of the selected album. */
+    private MessageObject getMessageToExplain() {
+        MessageObject captioned = selectedObjectGroup == null || selectedObjectGroup.isDocuments ? null : selectedObjectGroup.findCaptionMessageObject();
+        return captioned != null ? captioned : selectedObject;
+    }
+
     private void openUnreadSummary() {
         if (isUnreadSummaryAvailable()) {
             UnreadSummaryHelper.openChat(this, dialog_id, isTopic ? getTopicId() : 0, this::startUnreadSummary);
@@ -35630,7 +35638,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private void translateMessage(MessageObject messageObject, View cell, String sourceLanguage) {
-        if (messageObject == null || messageObject.translating) {
+        if (messageObject == null || messageObject.translating || !Translator.checkAllowed(dialog_id)) {
             return;
         }
         var transcription = messageObject.isVoiceTranscriptionOpen();
@@ -36682,6 +36690,9 @@ public class ChatActivity extends BaseFragment implements
                 break;
             } case OPTION_DETAILS: {
                 presentFragment(new MessageDetailsActivity(selectedObject));
+                break;
+            } case OPTION_EXPLAIN: {
+                MessageExplainer.explain(this, getMessageToExplain(), messages);
                 break;
             } case OPTION_PRPR: {
                 if (checkSlowMode(chatActivityEnterView.getSendButton())) {
@@ -49019,6 +49030,11 @@ public class ChatActivity extends BaseFragment implements
                         options.add(OPTION_TRANSLATE);
                         icons.add(R.drawable.msg_translate);
                     }
+                }
+                if (NekoConfig.aiExplain && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && MessageExplainer.canExplain(getMessageToExplain())) {
+                    items.add(LocaleController.getString(R.string.AiExplain));
+                    options.add(OPTION_EXPLAIN);
+                    icons.add(R.drawable.ai_summary);
                 }
                 if (allowEdit || chatMode == MODE_WELCOME_MESSAGES) {
                     items.add(LocaleController.getString(R.string.Edit));

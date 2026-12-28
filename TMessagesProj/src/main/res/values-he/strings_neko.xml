@@ -22,7 +22,7 @@
     <string name="AddToSavedMessages">שמור הודעה</string>
     <string name="CreateMention">צור אזכור</string>
     <string name="Prpr">פרופרו</string>
-    <string name="NekogramRunning">Nekogram פועל</string>
+    <string name="NekogramRunning">MurkoGram פועל</string>
     <string name="EventType">ערכת סמלים לסרגל הצד</string>
     <string name="DependsOnDate">לפי התאריך</string>
     <string name="Christmas">חג המולד</string>
@@ -114,7 +114,7 @@
     <string name="RegistrationDateNewer">חדש יותר מ-%s</string>
     <string name="RegistrationDateOlder">ישן יותר מ-%s</string>
     <string name="RegistrationDateApproximately">בערך %s</string>
-    <string name="UpdateNekogram">עדכן את Nekogram</string>
+    <string name="UpdateNekogram">עדכן את MurkoGram</string>
     <string name="TranslationTarget">שפת יעד</string>
     <string name="TranslationTargetApp">לפי שפת האפליקציה</string>
     <string name="Translator">מתרגם</string>
@@ -142,7 +142,7 @@
     <string name="MutualContactDescription">איש קשר זה הוא איש קשר הדדי.</string>
     <string name="InviteTextNeko">היי, אני משתמש ב-Nekogram לצ\'אט. הצטרפו אליי! להורדה: %1$s</string>
     <string name="ShareNekogram">שתף את Nekogram...</string>
-    <string name="NekogramVersion">Nekogram %1$s\nמבוסס על Telegram %2$s\nעוצב על ידי %3$s</string>
+    <string name="NekogramVersion">MurkoGram %1$s\nמבוסס על Nekogram, Telegram %2$s\nעוצב על ידי %3$s</string>
     <string name="UpdateInstalling">מתקין עדכון...</string>
     <string name="UpdateInstallingNotification">תוצג התראה כשהעדכון יסתיים.</string>
     <string name="UpdateInstallingRelaunch">האפליקציה תופעל מחדש כשהעדכון יסתיים.</string>
@@ -165,7 +165,7 @@
     <string name="SaveToDownloadCount_few">שומר %1$d קבצים בהורדות</string>
     <string name="SaveToDownloadCount_many">שומר %1$d קבצים בהורדות</string>
     <string name="SaveToDownloadCount_other">שומר %1$d קבצים בהורדות</string>
-    <string name="AppLinkNotVerifiedMessage">ב-Android 12 ומעלה, עליך להוסיף ידנית קישור לקישורים המאומתים כדי לפתוח קישורי t.me ב-Nekogram.</string>
+    <string name="AppLinkNotVerifiedMessage">ב-Android 12 ומעלה, עליך להוסיף ידנית קישור לקישורים המאומתים כדי לפתוח קישורי t.me ב-MurkoGram.</string>
     <string name="AppLinkNotVerifiedTitle">קישורי האפליקציה לא אומתו</string>
     <string name="AutoTranslate">תרגום אוטומטי</string>
     <string name="AutoTranslateAbout">תרגם אוטומטית הודעות שכתובות בשפה אחרת.</string>
@@ -343,7 +343,7 @@
     <string name="PassQRNewPassword">הגן על קוד ה-QR הזה באמצעות סיסמה</string>
     <string name="ConfirmNewPassword">אשר סיסמה</string>
     <string name="PassQRAbout">שומר את מפתח הגישה שלך כקוד QR מוצפן. אפשר לסרוק אותו כדי להתחבר במכשיר אחר.</string>
-    <string name="PassQREncryption">סרוק באמצעות Nekogram כדי להתחבר.</string>
+    <string name="PassQREncryption">סרוק באמצעות MurkoGram כדי להתחבר.</string>
     <string name="InvalidPassQr">QR של מפתח גישה לא תקין</string>
     <string name="HideNewsFromNav">הסתר מהניווט התחתון</string>
     <string name="HideNewsForYou">הסתר את \"בשבילך\"</string>

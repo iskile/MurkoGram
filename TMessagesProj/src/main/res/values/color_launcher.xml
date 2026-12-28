@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#C4DEFF</color>
+    <!-- fork: the background of its own icon; the one above stays for the icons drawn for it -->
+    <color name="fork_launcher_background">#5B2EE5</color>
     <color name="ic_launcher_foreground">#FFFFFF</color>
 </resources>

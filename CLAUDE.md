@@ -1,6 +1,6 @@
-# Nekogram with AI: notes for development
+# MurkoGram: notes for development
 
-A fork of [Nekogram](https://github.com/Nekogram/Nekogram) (Android, Telegram client) with AI features. What they do for the user is in [README.md](README.md). This file holds what the code does not tell. The repository is public: no secrets and nothing personal here, in code, commits or logs.
+MurkoGram is a fork of [Nekogram](https://github.com/Nekogram/Nekogram) (Android, Telegram client) with AI features. What they do for the user is in [README.md](README.md). This file holds what the code does not tell. The repository is public: no secrets and nothing personal here, in code, commits or logs.
 
 ## Where things are
 
@@ -39,6 +39,19 @@ A shallow clone may need `git fetch --unshallow origin` first: without a common 
 - **Logic without Android** goes into plain classes with a JVM test (`SummaryPrompt`, `Watch`, `Period`, `AiProtocol` and others); loading and windows stay thin.
 - **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
 - Push `main` and a working branch with the same commit in one command: then it is built once.
+
+## The name and the icon
+
+The name is the string `Nekogram` in `values/strings_neko.xml` (`NekogramBeta` is the label of the debug build, the one that gets installed); Telegram's `AppName` leads to it. Left with the old name on purpose:
+
+- the application id `tw.nekomimi.nekogram.beta`: another id is another app for Android, without the session and the settings;
+- packages and names of resources, which would conflict with upstream, and the repository, because the key of the updates is made from its name;
+- the folders of saved media (`Pictures/Nekogram` and others): what was saved before would be left behind;
+- texts about upstream itself: its translation, donations, the invitation with a link to its site, "Restore from official Nekogram", and "Based on Nekogram" in the version line.
+
+In the list of devices Telegram shows the title that the owner of the API key gave it at my.telegram.org, not this name.
+
+`Tools/fork_icon.py` writes every file of the icon: the foreground with holes for the face (so it is the one-colour icon too and lies on the backgrounds of the alternative icons), its copy in the splash animation, the round PNG for Android 6 and 7, the picture of the introduction and the status bar icon. The icons that upstream drew for its light blue keep `ic_launcher_background`; the fork's own colour is `fork_launcher_background`. The PNG of the alternative icons for Android 6 and 7 still show upstream's cat.
 
 ## Build and test
 
@@ -79,6 +92,8 @@ Losing the signing keystore means that no new build installs over the present on
 - "Summarize a period" from the menus of the chat list and of a folder
 - a daily digest that runs late in the background (only unit tests)
 - a digest by topics and by subject with real answers of the providers, and one posted to a chat
+- "Translate" hidden for a caption selected in the full-screen viewer of a secret chat
+- the new icon in the status bar, in the introduction and on Android 6 and 7 (drawn from the files only)
 
 Remove a line when it has been checked.
 

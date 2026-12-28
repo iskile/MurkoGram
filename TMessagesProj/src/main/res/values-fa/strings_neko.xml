@@ -22,7 +22,7 @@
     <string name="AddToSavedMessages">ذخیره پیام</string>
     <string name="CreateMention">ایجاد منشن</string>
     <string name="Prpr">پروپرو</string>
-    <string name="NekogramRunning">نکوگرام در حال اجراعه</string>
+    <string name="NekogramRunning">MurkoGram در حال اجراعه</string>
     <string name="EventType">مجموعه آیکون نوار کناری</string>
     <string name="DependsOnDate">بستگی به تاریخ</string>
     <string name="Christmas">کریسمس</string>
@@ -114,7 +114,7 @@
     <string name="RegistrationDateNewer">جدیدتر از %s</string>
     <string name="RegistrationDateOlder">قدیمی تر از %s</string>
     <string name="RegistrationDateApproximately">تقریبا %s</string>
-    <string name="UpdateNekogram">بروز رسانی نکوگرام</string>
+    <string name="UpdateNekogram">بروز رسانی MurkoGram</string>
     <string name="TranslationTarget">زبان مقصد</string>
     <string name="TranslationTargetApp">مانند برنامه</string>
     <string name="Translator">مترجم</string>
@@ -142,7 +142,7 @@
     <string name="MutualContactDescription">این مخاطب یک مخاطب دو طرفه است.</string>
     <string name="InviteTextNeko">سلام، من از Nekogram برای چت استفاده می کنم. به من ملحق شو! Nekogram را از اینجا دانلود کن: %1$s</string>
     <string name="ShareNekogram">اشتراکگذاری نکوگرام...</string>
-    <string name="NekogramVersion">نکوگرام %1$s\nبر اساس تلگرام %2$s\nطراحی شده %3$s</string>
+    <string name="NekogramVersion">MurkoGram %1$s\nبر اساس Nekogram و تلگرام %2$s\nطراحی شده %3$s</string>
     <string name="UpdateInstalling">در حال نصب بروز رسانی...</string>
     <string name="UpdateInstallingNotification">هنگامی که به روز رسانی کامل شد یک اعلان نشان داده می شود.</string>
     <string name="UpdateInstallingRelaunch">پس از تکمیل به‌روزرسانی، برنامه دوباره راه‌اندازی می‌شود.</string>
@@ -165,7 +165,7 @@
     <string name="SaveToDownloadCount_few">در حال ذخیره %1$d فایل در دانلودها</string>
     <string name="SaveToDownloadCount_many">در حال ذخیره %1$d فایل در دانلودها</string>
     <string name="SaveToDownloadCount_other">در حال ذخیره %1$d فایل در دانلودها</string>
-    <string name="AppLinkNotVerifiedMessage">برای اندروید 12 و جدیدتر، برای باز کردن پیوندهای t.me در نکوگرام، باید به صورت دستی پیوند را به پیوندهای تأیید شده اضافه کنید.</string>
+    <string name="AppLinkNotVerifiedMessage">برای اندروید 12 و جدیدتر، برای باز کردن پیوندهای t.me در MurkoGram، باید به صورت دستی پیوند را به پیوندهای تأیید شده اضافه کنید.</string>
     <string name="AppLinkNotVerifiedTitle">پیوندهای برنامه تأیید نشده است</string>
     <string name="AutoTranslate">ترجمه خودکار</string>
     <string name="AutoTranslateAbout">ترجمه خودکار پیام هایی که به زبان دیگری هستند.</string>

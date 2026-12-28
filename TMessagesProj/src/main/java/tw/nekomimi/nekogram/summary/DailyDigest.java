@@ -584,13 +584,25 @@ public final class DailyDigest {
                     notifyDone(account, digest, text, hidden);
                 } else if (now) {
                     // the user waits for an answer
-                    DailyDigest.notify(account, digest, LocaleController.getString(R.string.AiSummaryNoUnread), false, false);
+                    DailyDigest.notify(account, digest, LocaleController.getString(hasOnlyMuted() ? R.string.AiSummaryOnlyMuted : R.string.AiSummaryNoUnread), false, false);
                 }
                 finish();
             });
             if (cancel != null) {
                 cancel = started;
             }
+        }
+
+        /** There are unread messages, and they are left out. */
+        private boolean hasOnlyMuted() {
+            if (NekoConfig.aiSummarySkipMuted && task.isAboutAll()) {
+                for (var dialog : getDialogs(account, task)) {
+                    if (dialog.unread_count > 0 && MessagesController.getInstance(account).isDialogMuted(dialog.id, 0)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         private void post(String text, boolean hidden, DigestPost post) {
@@ -740,6 +752,9 @@ public final class DailyDigest {
     /** The last digest, or a new one if there is none from the last day. */
     public static void open(BaseFragment fragment, Digest digest) {
         int account = fragment.getCurrentAccount();
+        if (!isLoaded(account)) {
+            BulletinFactory.of(fragment).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.Loading)).show();
+        }
         whenLoaded(account, () -> show(fragment, digest), OPEN_TRIES);
     }
 

@@ -243,6 +243,14 @@ public class UnreadSummaryHelper {
         void setOnReturn(Runnable onReturn);
     }
 
+    /** A window that comes back together with the screen that it was on. */
+    interface Returning {
+        boolean isOpen();
+
+        /** @return false if the screen cannot show it yet */
+        boolean reopen();
+    }
+
     /** Secret chats have no server history and are never sent to an AI provider. */
     public static boolean canSummarize(long dialogId) {
         return dialogId != 0 && !DialogObject.isEncryptedDialog(dialogId) && !DialogObject.isFolderDialogId(dialogId);
@@ -355,31 +363,37 @@ public class UnreadSummaryHelper {
 
     /**
      * The window was closed after a tap on a link or on a message of another chat. If that opens another screen, the
-     * summary is shown again when the user is back.
+     * window is shown again when the user is back.
      */
-    private static void watchLeaving(BaseFragment fragment, Job job, Starter starter, int tries) {
+    static void watchLeaving(BaseFragment fragment, Returning window) {
+        if (fragment instanceof ReturnHost) {
+            watchLeaving(fragment, window, LEAVE_TRIES);
+        }
+    }
+
+    private static void watchLeaving(BaseFragment fragment, Returning window, int tries) {
         AndroidUtilities.runOnUIThread(() -> {
-            if (!isShown(fragment) || job.fragment != null || !LaunchActivity.isResumed) {
+            if (!isShown(fragment) || window.isOpen() || !LaunchActivity.isResumed) {
                 return;
             }
             // the window can still be closing
             if (fragment.isPaused() && fragment.getVisibleDialog() == null) {
-                ((ReturnHost) fragment).setOnReturn(() -> returnTo(fragment, job, starter, RETURN_TRIES));
+                ((ReturnHost) fragment).setOnReturn(() -> returnTo(fragment, window, RETURN_TRIES));
             } else if (tries > 1) {
-                watchLeaving(fragment, job, starter, tries - 1);
+                watchLeaving(fragment, window, tries - 1);
             }
         }, LEAVE_DELAY_MS);
     }
 
-    /** The user is back from a screen that the summary has opened. */
-    private static void returnTo(BaseFragment fragment, Job job, Starter starter, int tries) {
+    /** The user is back from a screen that the window has opened. */
+    private static void returnTo(BaseFragment fragment, Returning window, int tries) {
         AndroidUtilities.runOnUIThread(() -> {
-            if (!isShown(fragment) || fragment.isPaused() || fragment.getVisibleDialog() != null || job.fragment != null) {
+            if (!isShown(fragment) || fragment.isPaused() || fragment.getVisibleDialog() != null || window.isOpen()) {
                 return;
             }
             // not shown before the end of the transition
-            if (!job.reopen(fragment, starter) && tries > 1) {
-                returnTo(fragment, job, starter, tries - 1);
+            if (!window.reopen() && tries > 1) {
+                returnTo(fragment, window, tries - 1);
             }
         }, RETURN_DELAY_MS);
     }
@@ -778,7 +792,7 @@ public class UnreadSummaryHelper {
                 // not about itself, and what may not be copied, or perhaps may not, is not copied
                 return false;
             }
-            if (NekoConfig.aiSummarySkipMuted && (digest == null || !digest.chats.contains(dialogId)) && controller.isDialogMuted(dialogId, topicId)) {
+            if (NekoConfig.aiSummarySkipMuted && (digest == null || digest.isAboutAll()) && controller.isDialogMuted(dialogId, topicId)) {
                 muted++;
                 return false;
             }
@@ -818,7 +832,7 @@ public class UnreadSummaryHelper {
             return true;
         }
         fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
-                .setTitle(LocaleController.getString(R.string.AiSummary))
+                .setTitle(LocaleController.getString(R.string.AiSettings))
                 .setMessage(target.getNotReadyText())
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> fragment.presentFragment(new NekoAiSettingsActivity()))
@@ -1174,6 +1188,7 @@ public class UnreadSummaryHelper {
             var self = UserConfig.getInstance(account).getCurrentUser();
             selfName = self == null ? "" : getPersonName(self);
             noforwards = MessagesController.getInstance(account).isPeerNoForwards(sources.get(0).dialogId);
+            shownSubtitle = title == null ? "" : title.toString();
             if (show()) {
                 present(null, null, -1);
                 sheet.focusAsk();
@@ -1447,10 +1462,11 @@ public class UnreadSummaryHelper {
         private boolean show() {
             var context = fragment.getParentActivity();
             if (context != null) {
-                var created = new SummaryBottomSheet(context, fragment.getResourceProvider(), LocaleController.getString(kind == KIND_QUESTIONS ? R.string.AiAskChat : R.string.AiSummary), title);
+                var created = new SummaryBottomSheet(context, fragment.getResourceProvider(), LocaleController.getString(kind != KIND_QUESTIONS ? R.string.AiSummary : sources.get(0).topicId != 0 ? R.string.AiAskTopic : R.string.AiAskChat), title);
                 created.setOnDismissListener((Runnable) () -> close(created));
                 created.setNoforwards(noforwards);
-                created.setOnAgain(kind == KIND_QUESTIONS ? null : () -> restart(0));
+                created.setOnAgain(kind == KIND_QUESTIONS ? null : () -> restart(0), () -> !questions.isEmpty());
+                created.setOnStop(this::stop);
                 created.setOnAsk(LocaleController.getString(kind == KIND_QUESTIONS ? R.string.AiAskChatHint : R.string.AiAskHint), this::ask);
                 created.setKnownLinks(this::isKnownLink);
                 sheet = created;
@@ -1479,8 +1495,20 @@ public class UnreadSummaryHelper {
                 question.release();
             }
             shownScroll = sheet.getTextScroll();
-            if (finishedAt > 0 && (leaves || sheet.isLinkOpened()) && fragment instanceof ReturnHost) {
-                watchLeaving(fragment, this, starter, LEAVE_TRIES);
+            if (finishedAt > 0 && (leaves || sheet.isLinkOpened())) {
+                var from = fragment;
+                var by = starter;
+                watchLeaving(from, new Returning() {
+                    @Override
+                    public boolean isOpen() {
+                        return Job.this.fragment != null;
+                    }
+
+                    @Override
+                    public boolean reopen() {
+                        return Job.this.reopen(from, by);
+                    }
+                });
             }
             leaves = false;
             var chat = fragment instanceof ChatActivity activity ? activity : null;
@@ -1490,6 +1518,19 @@ public class UnreadSummaryHelper {
             if (chat != null) {
                 chat.updateUnreadSummaryButton(true);
             }
+        }
+
+        /** The user does not wait for what is loading below the text. */
+        private void stop() {
+            cancel();
+            if (asking != null) {
+                fail(LocaleController.getString(R.string.AiAskStopped), null);
+                return;
+            }
+            subtitle = shownSubtitle;
+            note = shownNote;
+            sheet.setSubtitle(subtitle);
+            present(null, null, -1);
         }
 
         private void dismiss() {

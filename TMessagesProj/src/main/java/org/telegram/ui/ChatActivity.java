@@ -4667,7 +4667,7 @@ public class ChatActivity extends BaseFragment implements
                 headerItem.lazilyAddSubItem(ai_summary, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread));
             }
             if (isAskAvailable()) {
-                headerItem.lazilyAddSubItem(ai_ask, R.drawable.msg2_ask_question, LocaleController.getString(R.string.AiAskChat));
+                headerItem.lazilyAddSubItem(ai_ask, R.drawable.msg2_ask_question, LocaleController.getString(isTopic ? R.string.AiAskTopic : R.string.AiAskChat));
             }
             boolean allowShowPinned;
             if (currentChat != null) {

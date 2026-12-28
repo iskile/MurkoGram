@@ -62,6 +62,9 @@ public final class MessageExplainer {
         }
     }
 
+    // of the selected text above the answer
+    private static final int MAX_SHOWN_PART = 150;
+
     private final int account;
     private final String title;
     private final String language;
@@ -97,6 +100,9 @@ public final class MessageExplainer {
     // null while the explanation is kept without a window
     private BaseFragment fragment;
     private SummaryBottomSheet sheet;
+    // a tap in the window opens another screen
+    private boolean leaves;
+    private int shownScroll;
     private Question asking;
     private int generation;
     private int requestToken;
@@ -313,25 +319,37 @@ public final class MessageExplainer {
         }
     }
 
-    private void open(BaseFragment fragment) {
+    /** @return false if the screen cannot show it yet */
+    private boolean open(BaseFragment fragment) {
         var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(askOnly ? R.string.AiExplainAsk : R.string.AiExplain), title);
         created.setOnDismissListener((Runnable) () -> close(created));
         created.setNoforwards(noforwards);
-        created.setOnAgain(askOnly ? null : this::again);
+        created.setOnAgain(askOnly ? null : this::again, () -> !questions.isEmpty());
+        created.setOnStop(() -> {
+            cancel();
+            if (asking != null) {
+                showError(LocaleController.getString(R.string.AiAskStopped));
+            }
+        });
         created.setOnAsk(LocaleController.getString(message.selected.isEmpty() ? R.string.AiExplainAskHint : R.string.AiExplainAskPart), this::ask);
         created.setKnownLinks(this::isKnownLink);
         this.fragment = fragment;
         sheet = created;
+        int scroll = shownScroll;
         if (fragment.showDialog(created) == null) {
             close(created);
+            return false;
         } else if (explanation.answer != null || askOnly) {
             present(null);
             if (questions.isEmpty() && askOnly) {
                 created.focusAsk();
+            } else if (scroll > 0) {
+                created.setTextScroll(scroll);
             }
         } else {
             start();
         }
+        return true;
     }
 
     /** Any other link is a mistake of the model, or a trick of a message. */
@@ -353,6 +371,22 @@ public final class MessageExplainer {
             asking.error = LocaleController.getString(R.string.AiAskStopped);
             asking = null;
         }
+        shownScroll = sheet.getTextScroll();
+        if (leaves || sheet.isLinkOpened()) {
+            var from = fragment;
+            UnreadSummaryHelper.watchLeaving(from, new UnreadSummaryHelper.Returning() {
+                @Override
+                public boolean isOpen() {
+                    return MessageExplainer.this.fragment != null;
+                }
+
+                @Override
+                public boolean reopen() {
+                    return open(from);
+                }
+            });
+        }
+        leaves = false;
         sheet = null;
         fragment = null;
         files = null;
@@ -642,7 +676,7 @@ public final class MessageExplainer {
     private void present(Question scrollTo) {
         var text = new SpannableStringBuilder();
         if (!message.selected.isEmpty()) {
-            SummaryBottomSheet.appendGray(text, "«" + message.selected + "»", 14, fragment.getResourceProvider());
+            SummaryBottomSheet.appendGray(text, "«" + (message.selected.length() > MAX_SHOWN_PART ? message.selected.substring(0, MAX_SHOWN_PART).trim() + "…" : message.selected).replace('\n', ' ') + "»", 14, fragment.getResourceProvider());
         }
         if (explanation.answer != null) {
             text.append(text.length() == 0 ? "" : "\n\n");
@@ -676,6 +710,7 @@ public final class MessageExplainer {
         SummaryBottomSheet.appendNamed(text, answer, people, People.isMarked(answer), fragment, id -> {
             var from = fragment;
             if (from != null && UnreadSummaryHelper.hasProfile(from, id)) {
+                leaves = true;
                 sheet.dismiss();
                 from.presentFragment(ProfileActivity.of(id));
             }

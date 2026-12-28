@@ -4,6 +4,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.content.Context;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -100,6 +101,7 @@ class SourcesBottomSheet extends BottomSheet {
         row.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         if (!source.text.isEmpty()) {
             var textView = TextHelper.makeTextView(context, 15, Theme.key_dialogTextBlack, false, resourcesProvider);
+            textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, SummaryBottomSheet.getTextSize(15));
             textView.setMaxLines(MAX_LINES);
             textView.setEllipsize(TextUtils.TruncateAt.END);
             textView.setText(source.text);

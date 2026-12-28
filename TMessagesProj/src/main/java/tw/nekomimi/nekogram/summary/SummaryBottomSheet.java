@@ -19,6 +19,7 @@ import android.text.style.URLSpan;
 import android.text.util.Linkify;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -34,8 +35,10 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -50,6 +53,7 @@ import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.Collection;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -69,6 +73,7 @@ public class SummaryBottomSheet extends BottomSheet {
     // for the messages that are older than the summarized ones
     private final ButtonWithCounterView moreButton;
     private final ButtonWithCounterView button;
+    private final LinearLayout buttonsLayout;
     // for questions about the text
     private final LinearLayout askLayout;
     private final EditTextBoldCursor askField;
@@ -81,6 +86,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private Runnable againAction;
     private Runnable newerAction;
     private Runnable continueAction;
+    private Runnable stopAction;
     private boolean noforwards;
     private boolean linkOpened;
     private boolean hasMore;
@@ -130,6 +136,38 @@ public class SummaryBottomSheet extends BottomSheet {
         }
     }
 
+    /** The names and the times are small, and a miss would do what the line around them does. */
+    private static class SummaryTextView extends LinkSpanDrawable.LinksTextView {
+
+        SummaryTextView(Context context, Theme.ResourcesProvider resourcesProvider) {
+            super(context, resourcesProvider);
+        }
+
+        @Override
+        public ClickableSpan hit(int x, int y) {
+            var span = super.hit(x, y);
+            if (span != null && !isLine(span)) {
+                return span;
+            }
+            for (int i = 0; i < 4; i++) {
+                var near = super.hit(x + (i == 0 ? -dp(8) : i == 1 ? dp(8) : 0), y + (i == 2 ? -dp(4) : i == 3 ? dp(4) : 0));
+                if (near != null && !isLine(near)) {
+                    return near;
+                }
+            }
+            return span;
+        }
+
+        private static boolean isLine(ClickableSpan span) {
+            return span instanceof ActionSpan action && !action.link && !(span instanceof PersonSpan);
+        }
+    }
+
+    /** The user can choose the size of messages, and this is read like them. */
+    static float getTextSize(int size) {
+        return Math.max(size, size * SharedConfig.fontSize / 16f);
+    }
+
     /** Appends a link that does something here. */
     static void appendAction(SpannableStringBuilder text, int name, Runnable action) {
         int start = text.length();
@@ -141,7 +179,7 @@ public class SummaryBottomSheet extends BottomSheet {
     static void appendGray(SpannableStringBuilder text, CharSequence line, int size, Theme.ResourcesProvider resourcesProvider) {
         int start = text.length();
         text.append(line);
-        text.setSpan(new TypefaceSpan(null, dp(size), Theme.key_dialogTextGray2, resourcesProvider), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        text.setSpan(new TypefaceSpan(null, dp(getTextSize(size)), Theme.key_dialogTextGray2, resourcesProvider), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     /** The limit of the ChatGPT plan is used up: where to look when it is renewed. */
@@ -189,6 +227,8 @@ public class SummaryBottomSheet extends BottomSheet {
         linearLayout.setFocusableInTouchMode(true);
 
         var titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true, resourcesProvider);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleView.setText(heading);
         var headerLayout = new LinearLayout(context);
         headerLayout.setOrientation(LinearLayout.HORIZONTAL);
@@ -196,14 +236,15 @@ public class SummaryBottomSheet extends BottomSheet {
         headerLayout.addView(titleView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 22, 0, 8, 0));
         copyButton = createHeaderButton(R.drawable.msg_copy, LocaleController.getString(R.string.Copy));
         copyButton.setOnClickListener(v -> copy());
-        headerLayout.addView(copyButton, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL));
+        headerLayout.addView(copyButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
         againButton = createHeaderButton(R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain));
         againButton.setOnClickListener(v -> run(againAction));
-        headerLayout.addView(againButton, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL, 4, 0, 12, 0));
+        headerLayout.addView(againButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL, 6, 0, 10, 0));
         linearLayout.addView(headerLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
 
         subtitleView = TextHelper.makeTextView(context, 14, Theme.key_dialogTextGray2, false, resourcesProvider);
-        subtitleView.setSingleLine(true);
+        // a long title of the chat must not hide the number of messages after it
+        subtitleView.setMaxLines(2);
         subtitleView.setEllipsize(TextUtils.TruncateAt.END);
         subtitleView.setText(title);
         linearLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 0, 22, 0));
@@ -244,10 +285,12 @@ public class SummaryBottomSheet extends BottomSheet {
         };
         scrollView.setVisibility(View.GONE);
         // a selectable TextView opens the link under the cursor instead of the one under the finger; this one hit-tests
-        var linksTextView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
+        var linksTextView = new SummaryTextView(context, resourcesProvider);
         linksTextView.setDisablePaddingsOffsetY(true);
+        // the text under a link cannot be selected
+        linksTextView.setOnLinkLongPressListener(this::copyLine);
         textView = linksTextView;
-        textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, getTextSize(16));
         ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
         textView.setLineSpacing(dp(3), 1.0f);
         textView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider));
@@ -259,9 +302,9 @@ public class SummaryBottomSheet extends BottomSheet {
         // with a weight it gives way when there is no room for everything below it
         linearLayout.addView(contentLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 1f, 0, 10, 0, 0));
 
-        var linksNoteView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
+        var linksNoteView = new SummaryTextView(context, resourcesProvider);
         noteView = linksNoteView;
-        noteView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        noteView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, getTextSize(13));
         ThemeBind.textColor(noteView, Theme.key_dialogTextGray2, resourcesProvider);
         noteView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider));
         noteView.setVisibility(View.GONE);
@@ -282,7 +325,9 @@ public class SummaryBottomSheet extends BottomSheet {
         askField.setBackground(null);
         // the hint is drawn without the padding
         askField.setPadding(0, dp(11), dp(4), dp(11));
-        askField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        // without the flag of several lines, which would make the send key a new line, but with the lines
+        askField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
+        askField.setHorizontallyScrolling(false);
         askField.setMaxLines(4);
         askField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(AiPrompts.MAX_QUESTION_CHARS)});
         askField.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -322,11 +367,14 @@ public class SummaryBottomSheet extends BottomSheet {
                 run(moreAction);
             }
         });
-        linearLayout.addView(moreButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 14, 12, 14, 0));
+        buttonsLayout = new LinearLayout(context);
+        buttonsLayout.addView(moreButton, new LinearLayout.LayoutParams(0, 0));
 
         button = new ButtonWithCounterView(context, true, resourcesProvider).setRound();
         button.setOnClickListener(v -> run(buttonAction));
-        linearLayout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 14, 12, 14, 12));
+        buttonsLayout.addView(button, new LinearLayout.LayoutParams(0, 0));
+        linearLayout.addView(buttonsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        placeButtons();
 
         setCustomView(linearLayout);
     }
@@ -365,7 +413,16 @@ public class SummaryBottomSheet extends BottomSheet {
         return moreButton != null && moreButton.isLoading();
     }
 
+    /** One under the other, or in a row if the screen lies: the text needs the room. */
+    private void placeButtons() {
+        boolean row = AndroidUtilities.displaySize.y < dp(480);
+        buttonsLayout.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        moreButton.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 0, 12) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 0));
+        button.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 14, 12) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 12));
+    }
+
     private void updateBottom() {
+        placeButtons();
         noteView.setVisibility(TextUtils.isEmpty(noteView.getText()) || typing ? View.GONE : View.VISIBLE);
         moreButton.setVisibility(hasMore && !typing ? View.VISIBLE : View.GONE);
         button.setVisibility(typing ? View.GONE : View.VISIBLE);
@@ -384,6 +441,23 @@ public class SummaryBottomSheet extends BottomSheet {
         this.asking = asking;
         moreButton.setEnabled(!asking);
         updateAskButton();
+        updateButton();
+    }
+
+    /** @param action stops what is loading below the text, the window stays */
+    public void setOnStop(Runnable action) {
+        stopAction = action;
+    }
+
+    /** The main button under a result. */
+    private void updateButton() {
+        if (asking || moreButton.isLoading()) {
+            setButton(false, R.string.AiAskStop, () -> run(stopAction));
+        } else if (continueAction != null) {
+            setButton(!hasMore, R.string.AiSummaryContinue, continueAction);
+        } else {
+            setButton(!hasMore, R.string.AiSummaryHide, this::closeByUser);
+        }
     }
 
     private static void run(Runnable action) {
@@ -393,7 +467,29 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     private void copy() {
-        if (AndroidUtilities.addToClipboard(textView.getText().toString())) {
+        copy(textView.getText());
+    }
+
+    /** What is under the finger, up to the end of the line. */
+    private void copyLine(ClickableSpan pressed) {
+        if (noforwards || !(textView.getText() instanceof Spanned text)) {
+            return;
+        }
+        int start = text.getSpanStart(pressed);
+        int end = text.getSpanEnd(pressed);
+        if (start < 0) {
+            return;
+        }
+        if (!(pressed instanceof URLSpan)) {
+            start = TextUtils.lastIndexOf(text, '\n', start - 1) + 1;
+            end = TextUtils.indexOf(text, '\n', end);
+        }
+        textView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        copy(text.subSequence(start, end < 0 ? text.length() : end));
+    }
+
+    private void copy(CharSequence text) {
+        if (AndroidUtilities.addToClipboard(text.toString().trim())) {
             // the bulletin container still has the position of the smaller sheet with the progress
             containerView.setTranslationY(containerView.getTranslationY());
             getBulletinFactory().createCopyBulletin(LocaleController.getString(R.string.TextCopied)).show();
@@ -416,9 +512,23 @@ public class SummaryBottomSheet extends BottomSheet {
         buttonAction = action;
     }
 
-    /** @param action summarizes everything from the beginning */
-    public void setOnAgain(Runnable action) {
-        againAction = action;
+    /**
+     * @param action  makes everything from the beginning
+     * @param isAsked whether there are answers that would be lost
+     */
+    public void setOnAgain(Runnable action, BooleanSupplier isAsked) {
+        againAction = action == null ? null : () -> {
+            if (!isAsked.getAsBoolean()) {
+                action.run();
+                return;
+            }
+            new AlertDialog.Builder(getContext(), resourcesProvider)
+                    .setTitle(LocaleController.getString(R.string.AiSummaryAgain))
+                    .setMessage(LocaleController.getString(R.string.AiSummaryAgainConfirm))
+                    .setPositiveButton(LocaleController.getString(R.string.AiSummaryAgain), (dialog, which) -> action.run())
+                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                    .show();
+        };
     }
 
     /** @param action summarizes the messages that came after this summary, null if there are none */
@@ -479,6 +589,7 @@ public class SummaryBottomSheet extends BottomSheet {
     /** The next older messages are being summarized: the text stays, the button shows it. */
     public void showMoreLoading(CharSequence status) {
         moreButton.setLoading(true);
+        updateButton();
         noteView.setText(status);
         updateBottom();
         updateAskButton();
@@ -516,8 +627,7 @@ public class SummaryBottomSheet extends BottomSheet {
         }
         showActions(true);
         updateAskButton();
-        // one main button at a time
-        setButton(more == null, continueAction != null ? R.string.AiSummaryContinue : R.string.AiSummaryHide, continueAction != null ? continueAction : this::closeByUser);
+        updateButton();
     }
 
     /** Plain message without an action, e.g. "nothing to summarize". */

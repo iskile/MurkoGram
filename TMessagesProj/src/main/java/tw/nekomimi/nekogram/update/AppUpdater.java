@@ -1,5 +1,6 @@
 package tw.nekomimi.nekogram.update;
 
+import android.app.Dialog;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -108,6 +109,9 @@ public final class AppUpdater {
     private static boolean installing;
     // the results of the older ones do not matter
     private static volatile int sessionId;
+    private static Dialog permissionDialog;
+    // the system has not installed it while another window was on the screen
+    private static String lostError;
     private static boolean checking;
     private static long lastAttempt;
 
@@ -384,15 +388,38 @@ public final class AppUpdater {
         return Build.VERSION.SDK_INT < 26 || ApplicationLoader.applicationContext.getPackageManager().canRequestPackageInstalls();
     }
 
+    private static void askForPermission(LaunchActivity activity) {
+        rememberQuestion();
+        var dialog = AlertsCreator.createApkRestrictedDialog(activity, null);
+        dialog.setOnDismissListener(d -> {
+            if (permissionDialog == dialog) {
+                permissionDialog = null;
+            }
+            // the download can end when nobody looks: the time counts from the answer
+            if (!canInstall()) {
+                rememberQuestion();
+            }
+        });
+        permissionDialog = dialog;
+        dialog.show();
+    }
+
+    /** Android 11 closes the app when it gets the permission, the later ones do not. */
+    private static void rememberQuestion() {
+        getPreferences().edit().putLong(PREF_PERMISSION, System.currentTimeMillis()).apply();
+    }
+
     private static void install() {
         var activity = LaunchActivity.instance;
         if (!isReady() || installing || activity == null) {
             return;
         }
         if (!canInstall()) {
-            getPreferences().edit().putLong(PREF_PERMISSION, System.currentTimeMillis()).apply();
-            AlertsCreator.createApkRestrictedDialog(activity, null).show();
+            askForPermission(activity);
             return;
+        }
+        if (permissionDialog != null) {
+            permissionDialog.dismiss();
         }
         installing = true;
         notifyChanged();
@@ -463,10 +490,20 @@ public final class AppUpdater {
             return;
         }
         getNotificationManager().cancel(NOTIFICATION_ID);
+        if (lostError != null) {
+            var error = lostError;
+            lostError = null;
+            showError(error);
+        }
         long asked = getPreferences().getLong(PREF_PERMISSION, 0);
-        if (asked != 0) {
+        if (asked == 0) {
+            return;
+        }
+        boolean late = Math.abs(System.currentTimeMillis() - asked) >= PERMISSION_MS;
+        // the user can come back once without the permission and then give it
+        if (late || canInstall()) {
             getPreferences().edit().remove(PREF_PERMISSION).apply();
-            if (Math.abs(System.currentTimeMillis() - asked) < PERMISSION_MS && canInstall()) {
+            if (!late) {
                 install();
             }
         }
@@ -557,9 +594,20 @@ public final class AppUpdater {
                         FileLog.e(e);
                     }
                 }
-            } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
-                var message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                showError(TextUtils.isEmpty(message) ? String.valueOf(status) : message);
+                return;
+            }
+            var message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            // the system has one status for the antivirus and for the user who has changed their mind
+            boolean blocked = message != null && message.startsWith("INSTALL_FAILED_VERIFICATION");
+            if (status == PackageInstaller.STATUS_FAILURE_ABORTED && !blocked) {
+                return;
+            }
+            var error = blocked ? LocaleController.getString(R.string.UpdateBlocked) : TextUtils.isEmpty(message) ? String.valueOf(status) : message;
+            if (LaunchActivity.isResumed) {
+                showError(error);
+            } else {
+                // the window of the antivirus is above the app
+                lostError = error;
             }
         }
     }

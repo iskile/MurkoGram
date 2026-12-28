@@ -362,6 +362,7 @@
     <string name="UpdateCheckFailed">Не удалось проверить обновления: %1$s</string>
     <string name="UpdateFailed">Не удалось обновить: %1$s</string>
     <string name="UpdateDownloaded">Обновление загружено. Для установки приложение закроется.</string>
+    <string name="UpdateBlocked">защита телефона, например Google Play Защита, остановила установку. Можно попробовать ещё раз.</string>
     <string name="UpdateInstall">Установить</string>
     <string name="UpdateInstalled">Обновлено до сборки %1$d</string>
     <string name="UpdateChannel">Обновления приложения</string>

@@ -364,6 +364,7 @@
     <string name="UpdateCheckFailed">Не вдалося перевірити оновлення: %1$s</string>
     <string name="UpdateFailed">Не вдалося оновити: %1$s</string>
     <string name="UpdateDownloaded">Оновлення завантажено. Для встановлення застосунок закриється.</string>
+    <string name="UpdateBlocked">захист телефона, наприклад Google Play Захист, зупинив встановлення. Можна спробувати ще раз.</string>
     <string name="UpdateInstall">Встановити</string>
     <string name="UpdateInstalled">Оновлено до збірки %1$d</string>
     <string name="UpdateChannel">Оновлення застосунку</string>

@@ -371,6 +371,7 @@
     <string name="UpdateCheckFailed">Cannot check for updates: %1$s</string>
     <string name="UpdateFailed">The update did not work: %1$s</string>
     <string name="UpdateDownloaded">The update is downloaded. The app will close to install it.</string>
+    <string name="UpdateBlocked">the protection of the phone, such as Google Play Protect, has stopped the installation. You can try again.</string>
     <string name="UpdateInstall">Install</string>
     <string name="UpdateInstalled">Updated to build %1$d</string>
     <string name="UpdateChannel">App updates</string>

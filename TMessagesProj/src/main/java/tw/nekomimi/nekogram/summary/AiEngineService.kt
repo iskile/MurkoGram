@@ -103,14 +103,15 @@ class AiEngineService : Service() {
     private fun answer(request: Request): Bundle {
         val data = request.data
         send(request, MSG_LOADING)
-        engine.prepare(data.getString(KEY_MODEL)!!, data.getString(KEY_CACHE)!!, data.getInt(KEY_CONTEXT), data.getBoolean(KEY_GPU)) {
+        val pictures = generateSequence(0) { it + 1 }.map { data.getByteArray(KEY_PICTURE + it) }.takeWhile { it != null }.filterNotNull().toList()
+        engine.prepare(data.getString(KEY_MODEL)!!, data.getString(KEY_CACHE)!!, data.getInt(KEY_CONTEXT), data.getBoolean(KEY_GPU), pictures.size) {
             Log.e(TAG, "No GPU for the model: ${it.message}")
             // the client does not ask for it again
             send(request, MSG_NO_GPU)
         }
         send(request, MSG_GENERATING)
         var reported = SystemClock.elapsedRealtime()
-        val answer = engine.answer(data.getString(KEY_SYSTEM)!!, data.getString(KEY_USER)!!, data.getInt(KEY_MAX_OUTPUT), { request.canceled }) {
+        val answer = engine.answer(data.getString(KEY_SYSTEM)!!, data.getString(KEY_USER)!!, pictures, data.getInt(KEY_MAX_OUTPUT), { request.canceled }) {
             val now = SystemClock.elapsedRealtime()
             if (now - reported >= 1000) {
                 reported = now
@@ -144,6 +145,8 @@ class AiEngineService : Service() {
         internal const val KEY_GPU = "gpu"
         internal const val KEY_SYSTEM = "system"
         internal const val KEY_USER = "user"
+        /** With the number of the picture after it. */
+        internal const val KEY_PICTURE = "picture"
         internal const val KEY_TEXT = "text"
         internal const val KEY_CUT = "cut"
 

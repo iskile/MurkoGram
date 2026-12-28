@@ -3148,7 +3148,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
                 pushOpened = false;
             } else if (showDigest) {
-                DailyDigest.openFromNotification(intentAccount[0]);
+                DailyDigest.openFromNotification(intentAccount[0], intent);
                 pushOpened = false;
             } else if (showLocations) {
                 if (!actionBarLayout.getFragmentStack().isEmpty()) {

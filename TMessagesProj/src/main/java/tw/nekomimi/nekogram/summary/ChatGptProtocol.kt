@@ -307,12 +307,19 @@ object ChatGptProtocol {
         return models.firstOrNull { it.id == preferred } ?: models.firstOrNull { it.id.endsWith(preferred.substringAfterLast('-')) } ?: models.firstOrNull()
     }
 
-    fun buildRequest(access: String, model: String, system: String, user: String): Request {
+    /** [pictures]: JPEG files that belong to the question. */
+    @JvmStatic
+    @JvmOverloads
+    fun buildRequest(access: String, model: String, system: String, user: String, pictures: List<ByteArray> = emptyList()): Request {
+        val content: Any = if (pictures.isEmpty()) user else JSONArray().apply {
+            pictures.forEach { put(JSONObject().put("type", "input_image").put("image_url", AiProtocol.dataUrl(it))) }
+            put(JSONObject().put("type", "input_text").put("text", user))
+        }
         // the plan is served only as a stream of events and with nothing stored
         val body = JSONObject()
             .put("model", model)
             .put("instructions", system)
-            .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
+            .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false)
             .put("stream", true)
         return Request.Builder()

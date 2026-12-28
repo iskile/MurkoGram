@@ -17,6 +17,8 @@ enum class AiDeviceModel(
     @JvmField val maxContextTokens: Int = 0,
     /** Longest answer in tokens. */
     @JvmField val maxOutputTokens: Int = 2048,
+    /** In one question, 0 if the model sees none. */
+    @JvmField val maxPictures: Int = 2,
 ) {
     GEMMA_4_E2B(
         "gemma-4-e2b", "Gemma 4 E2B", 2_481_831_936L,
@@ -37,6 +39,7 @@ enum class AiDeviceModel(
         8,
         4096,
         1200,
+        0,
     );
 
     companion object {

@@ -1744,6 +1744,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int delete_history = 91;
     private final static int recent_actions = 92;
     private final static int ai_summary = 93;
+    private final static int ai_ask = 94;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -4262,6 +4263,8 @@ public class ChatActivity extends BaseFragment implements
                     presentFragment(new ChannelAdminLogActivity(currentChat));
                 } else if (id == ai_summary) {
                     openUnreadSummary();
+                } else if (id == ai_ask) {
+                    UnreadSummaryHelper.askChat(ChatActivity.this, dialog_id, isTopic ? getTopicId() : 0, getUnreadSummaryTitle());
                 } else if (id == topic_close) {
                     if (forumTopic == null)
                         return;
@@ -4661,6 +4664,9 @@ public class ChatActivity extends BaseFragment implements
             }
             if (isUnreadSummaryAvailable()) {
                 headerItem.lazilyAddSubItem(ai_summary, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread));
+            }
+            if (isAskAvailable()) {
+                headerItem.lazilyAddSubItem(ai_ask, R.drawable.msg2_ask_question, LocaleController.getString(R.string.AiAskChat));
             }
             boolean allowShowPinned;
             if (currentChat != null) {
@@ -9180,6 +9186,19 @@ public class ChatActivity extends BaseFragment implements
                 if (actionBar != null && actionBar.isActionModeShowed()) {
                     clearSelectionMode();
                 }
+            }
+
+            @Override
+            public boolean canExplain(MessageObject messageObject) {
+                return ChatActivity.this.canExplain(messageObject);
+            }
+
+            @Override
+            public void onExplain(MessageObject messageObject, CharSequence selected, boolean ask) {
+                if (actionBar != null && actionBar.isActionModeShowed()) {
+                    clearSelectionMode();
+                }
+                MessageExplainer.explain(ChatActivity.this, messageObject, messages, selected.toString(), ask);
             }
         });
 
@@ -18734,10 +18753,21 @@ public class ChatActivity extends BaseFragment implements
     private ArrayList<UnreadSummaryHelper.TopicStart> unreadSummaryTopics;
 
     private boolean isUnreadSummaryAvailable() {
+        return isAskAvailable() && !UserObject.isUserSelf(currentUser);
+    }
+
+    private boolean isAskAvailable() {
         // the chats of a monoforum are loaded with another request
         return chatMode == MODE_DEFAULT && currentEncryptedChat == null && !isInsideContainer
-                && (threadMessageId == 0 || isTopic && !ChatObject.isMonoForum(currentChat)) && !UserObject.isUserSelf(currentUser)
+                && (threadMessageId == 0 || isTopic && !ChatObject.isMonoForum(currentChat))
                 && UnreadSummaryHelper.canSummarize(dialog_id);
+    }
+
+    private CharSequence getUnreadSummaryTitle() {
+        if (isTopic && forumTopic != null && !TextUtils.isEmpty(forumTopic.title)) {
+            return forumTopic.title;
+        }
+        return currentChat != null ? currentChat.title : UserObject.isUserSelf(currentUser) ? LocaleController.getString(R.string.SavedMessages) : UserObject.getUserName(currentUser);
     }
 
     /** Remembers where the unread messages started before opening the chat marks them as read. */
@@ -18809,6 +18839,10 @@ public class ChatActivity extends BaseFragment implements
         return captioned != null ? captioned : selectedObject;
     }
 
+    private boolean canExplain(MessageObject message) {
+        return NekoConfig.aiExplain && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && MessageExplainer.canExplain(message);
+    }
+
     private void openUnreadSummary() {
         if (isUnreadSummaryAvailable()) {
             UnreadSummaryHelper.openChat(this, dialog_id, isTopic ? getTopicId() : 0, this::startUnreadSummary);
@@ -18820,14 +18854,7 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         captureUnreadSummaryStart();
-        final CharSequence title;
-        if (isTopic && forumTopic != null && !TextUtils.isEmpty(forumTopic.title)) {
-            title = forumTopic.title;
-        } else if (currentChat != null) {
-            title = currentChat.title;
-        } else {
-            title = UserObject.getUserName(currentUser);
-        }
+        final CharSequence title = getUnreadSummaryTitle();
         if (afterId > 0) {
             // what the user has read since the summary is left out, unless there is nothing else
             final int minId = unreadSummaryInitialCount > 0 ? Math.max(afterId, unreadSummaryStartId) : afterId;
@@ -49031,7 +49058,7 @@ public class ChatActivity extends BaseFragment implements
                         icons.add(R.drawable.msg_translate);
                     }
                 }
-                if (NekoConfig.aiExplain && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && MessageExplainer.canExplain(getMessageToExplain())) {
+                if (canExplain(getMessageToExplain())) {
                     items.add(LocaleController.getString(R.string.AiExplain));
                     options.add(OPTION_EXPLAIN);
                     icons.add(R.drawable.ai_summary);

@@ -112,7 +112,7 @@ internal object AiDeviceClient {
 
     /** Blocks until the model has answered. Worker thread. */
     @Throws(IOException::class)
-    fun execute(task: AiClient.Task, model: AiDeviceModel, system: String, user: String): AiProtocol.Answer {
+    fun execute(task: AiClient.Task, model: AiDeviceModel, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
         while (!lock.tryLock(200, TimeUnit.MILLISECONDS)) {
             checkCanceled(task)
         }
@@ -123,7 +123,7 @@ internal object AiDeviceClient {
             AndroidUtilities.runOnUIThread { AndroidUtilities.cancelRunOnUIThread(stopIdle) }
             val gpu = NekoConfig.aiDeviceGpu
             return try {
-                request(task, model, system, user, gpu)
+                request(task, model, system, user, pictures, gpu)
             } catch (e: EngineDiedException) {
                 checkCanceled(task)
                 if (gpu && e.guilty) {
@@ -131,7 +131,7 @@ internal object AiDeviceClient {
                     AndroidUtilities.runOnUIThread { NekoConfig.setAiDeviceGpu(false) }
                 }
                 try {
-                    request(task, model, system, user, gpu && !e.guilty)
+                    request(task, model, system, user, pictures, gpu && !e.guilty)
                 } catch (_: EngineDiedException) {
                     throw IOException(LocaleController.formatString(R.string.AiDeviceDied, model.title))
                 }
@@ -168,7 +168,7 @@ internal object AiDeviceClient {
         return created
     }
 
-    private fun request(task: AiClient.Task, model: AiDeviceModel, system: String, user: String, gpu: Boolean): AiProtocol.Answer {
+    private fun request(task: AiClient.Task, model: AiDeviceModel, system: String, user: String, pictures: List<ByteArray>, gpu: Boolean): AiProtocol.Answer {
         val connection = connect()
         val id = ++lastId
         var sent = false
@@ -187,6 +187,7 @@ internal object AiDeviceClient {
                         putBoolean(AiEngineService.KEY_GPU, gpu)
                         putString(AiEngineService.KEY_SYSTEM, system)
                         putString(AiEngineService.KEY_USER, user)
+                        pictures.forEachIndexed { i, picture -> putByteArray(AiEngineService.KEY_PICTURE + i, picture) }
                     }
                     sent = true
                     send(service, message)

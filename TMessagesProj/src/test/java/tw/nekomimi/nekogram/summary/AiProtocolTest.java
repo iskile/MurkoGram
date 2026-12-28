@@ -408,4 +408,41 @@ public class AiProtocolTest {
             }
         }
     }
+
+    @Test
+    public void picturesGoBeforeTheText() throws Exception {
+        var pictures = java.util.List.of(new byte[]{1, 2, 3}, new byte[]{4});
+        var content = body(AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", "k", "m"), "s", "u", pictures)).getJSONArray("messages").getJSONObject(1).getJSONArray("content");
+        assertEquals(3, content.length());
+        assertEquals("data:image/jpeg;base64,AQID", content.getJSONObject(0).getJSONObject("image_url").getString("url"));
+        assertEquals("u", content.getJSONObject(2).getString("text"));
+
+        content = body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "m"), "s", "u", pictures)).getJSONArray("messages").getJSONObject(0).getJSONArray("content");
+        assertEquals("BA==", content.getJSONObject(1).getJSONObject("source").getString("data"));
+        assertEquals("text", content.getJSONObject(2).getString("type"));
+
+        var parts = body(AiProtocol.buildRequest(new Config(Provider.GEMINI, "", "k", "m"), "s", "u", pictures)).getJSONArray("contents").getJSONObject(0).getJSONArray("parts");
+        assertEquals("image/jpeg", parts.getJSONObject(0).getJSONObject("inline_data").getString("mime_type"));
+        assertEquals("u", parts.getJSONObject(2).getString("text"));
+
+        var input = body(ChatGptProtocol.buildRequest("a", "m", "s", "u", pictures)).getJSONArray("input").getJSONObject(0).getJSONArray("content");
+        assertEquals("input_image", input.getJSONObject(0).getString("type"));
+        assertEquals("input_text", input.getJSONObject(2).getString("type"));
+        assertEquals("u", body(ChatGptProtocol.buildRequest("a", "m", "s", "u")).getJSONArray("input").getJSONObject(0).getString("content"));
+    }
+
+    @Test
+    public void errorTellsItsCode() {
+        try {
+            AiProtocol.parseResponse(Provider.OPENAI, 400, "{\"error\":{\"message\":\"image_url is not supported\"}}");
+            fail();
+        } catch (AiProtocol.HttpException e) {
+            assertEquals(400, e.code);
+            assertTrue(AiProtocol.canBeAboutPictures(e.code));
+        } catch (IOException e) {
+            fail(e.toString());
+        }
+        assertFalse(AiProtocol.canBeAboutPictures(401));
+        assertFalse(AiProtocol.canBeAboutPictures(429));
+    }
 }

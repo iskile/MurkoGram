@@ -1,6 +1,7 @@
 package tw.nekomimi.nekogram.summary
 
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -20,6 +21,8 @@ internal class AiEngine {
 
     private var engine: Engine? = null
     private var engineKey: String? = null
+    // the eyes of the model take memory too: only after the first question with pictures
+    private var enginePictures = 0
 
     @Volatile
     private var conversation: Conversation? = null
@@ -29,10 +32,10 @@ internal class AiEngine {
         get() = conversation != null
 
     /** Loads the model if another one, or none, is loaded. [onNoGpu]: the GPU did not work and the CPU is used. */
-    fun prepare(path: String, cache: String, contextTokens: Int, gpu: Boolean, onNoGpu: (Throwable) -> Unit) {
+    fun prepare(path: String, cache: String, contextTokens: Int, gpu: Boolean, pictures: Int, onNoGpu: (Throwable) -> Unit) {
         val key = "$path|$contextTokens|$gpu"
         engine?.let {
-            if (key == engineKey) {
+            if (key == engineKey && pictures <= enginePictures) {
                 return
             }
             engine = null
@@ -41,19 +44,29 @@ internal class AiEngine {
         File(cache).mkdirs()
         engine = if (gpu) {
             try {
-                load(path, cache, contextTokens, Backend.GPU())
+                load(path, cache, contextTokens, pictures) { Backend.GPU() }
             } catch (e: Throwable) {
                 onNoGpu(e)
-                load(path, cache, contextTokens, Backend.CPU())
+                load(path, cache, contextTokens, pictures) { Backend.CPU() }
             }
         } else {
-            load(path, cache, contextTokens, Backend.CPU())
+            load(path, cache, contextTokens, pictures) { Backend.CPU() }
         }
         engineKey = key
+        enginePictures = pictures
     }
 
-    private fun load(path: String, cache: String, contextTokens: Int, backend: Backend): Engine {
-        val engine = Engine(EngineConfig(modelPath = path, backend = backend, maxNumTokens = contextTokens, cacheDir = cache))
+    private fun load(path: String, cache: String, contextTokens: Int, pictures: Int, backend: () -> Backend): Engine {
+        val engine = Engine(
+            EngineConfig(
+                modelPath = path,
+                backend = backend(),
+                visionBackend = if (pictures > 0) backend() else null,
+                maxNumTokens = contextTokens,
+                maxNumImages = if (pictures > 0) pictures else null,
+                cacheDir = cache,
+            )
+        )
         try {
             engine.initialize()
         } catch (e: Throwable) {
@@ -64,7 +77,7 @@ internal class AiEngine {
     }
 
     /** Blocks until the answer is complete, canceled or has [maxOutputTokens]. [onProgress] is called for every piece of it. */
-    fun answer(system: String, user: String, maxOutputTokens: Int, isCanceled: () -> Boolean, onProgress: () -> Unit): AiProtocol.Answer {
+    fun answer(system: String, user: String, pictures: List<ByteArray>, maxOutputTokens: Int, isCanceled: () -> Boolean, onProgress: () -> Unit): AiProtocol.Answer {
         val config = ConversationConfig(
             systemInstruction = Contents.of(SummaryPrompt.basicPlane(system)),
             // a summary repeats facts: less random than the defaults of the model
@@ -79,7 +92,7 @@ internal class AiEngine {
             conversation = created
             if (!isCanceled()) {
                 val finished = CountDownLatch(1)
-                created.sendMessageStream(SummaryPrompt.basicPlane(user), object : MessageCallback {
+                created.sendMessageStream(Contents.of(pictures.map { Content.ImageBytes(it) } + Content.Text(SummaryPrompt.basicPlane(user))), object : MessageCallback {
                     override fun onMessage(message: Message) {
                         if (message.finishReason != null) {
                             cut = cut || message.finishReason == "max_tokens"

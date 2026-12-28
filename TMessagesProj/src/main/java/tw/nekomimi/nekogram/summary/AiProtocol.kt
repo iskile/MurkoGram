@@ -36,6 +36,16 @@ object AiProtocol {
      */
     class TooLongException(message: String, @JvmField val limit: Int, @JvmField val actual: Int) : IOException(message)
 
+    /** The server answers with an error. */
+    class HttpException(message: String, @JvmField val code: Int) : IOException(message)
+
+    /** The model, or the server, does not take pictures: the question can be asked again without them. */
+    class PicturesException(cause: IOException?) : IOException(cause?.message, cause)
+
+    /** There is no common code for it: the request, the address or the type of the content is wrong, or the server fails. */
+    @JvmStatic
+    fun canBeAboutPictures(code: Int): Boolean = code in setOf(400, 404, 415, 422, 500, 501)
+
     private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
     private const val ANTHROPIC_VERSION = "2026-10-21"
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -47,14 +57,18 @@ object AiProtocol {
     private const val MAX_ANSWER_TOKENS = 16000
     private const val MIN_PROMPT_TOKENS = 1000
 
+    private const val PICTURE_TYPE = "image/jpeg"
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     // reasoning models served by local OpenAI-compatible servers put their thoughts into the answer
     private val thinkBlock = Regex("^\\s*<think>.*?</think>\\s*", RegexOption.DOT_MATCHES_ALL)
 
+    /** [pictures]: JPEG files that belong to the question. */
     @JvmStatic
+    @JvmOverloads
     @Throws(IOException::class)
-    fun buildRequest(config: Config, system: String, user: String): Request {
+    fun buildRequest(config: Config, system: String, user: String, pictures: List<ByteArray> = emptyList()): Request {
         val model = config.model.trim()
         if (model.isEmpty()) {
             throw IOException("The model is not set")
@@ -67,7 +81,9 @@ object AiProtocol {
                     .put(
                         "messages", JSONArray()
                             .put(JSONObject().put("role", "system").put("content", system))
-                            .put(JSONObject().put("role", "user").put("content", user))
+                            .put(JSONObject().put("role", "user").put("content", parts(user, pictures) {
+                                JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUrl(it)))
+                            }))
                     )
                 val builder = Request.Builder().url(openAiUrl(config.baseUrl))
                 if (key.isNotEmpty()) {
@@ -81,7 +97,11 @@ object AiProtocol {
                     .put("model", model)
                     .put("max_tokens", ANTHROPIC_MAX_TOKENS)
                     .put("system", system)
-                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", user)))
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts(user, pictures) {
+                        JSONObject().put("type", "image").put(
+                            "source", JSONObject().put("type", "base64").put("media_type", PICTURE_TYPE).put("data", it.toByteString().base64())
+                        )
+                    })))
                 val builder = Request.Builder()
                     .url(ANTHROPIC_URL)
                     .header("x-api-key", key)
@@ -95,6 +115,10 @@ object AiProtocol {
             }
 
             Provider.GEMINI -> {
+                val parts = JSONArray()
+                pictures.forEach {
+                    parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", PICTURE_TYPE).put("data", it.toByteString().base64())))
+                }
                 val body = JSONObject()
                     .put(
                         "system_instruction",
@@ -104,7 +128,7 @@ object AiProtocol {
                         "contents", JSONArray().put(
                             JSONObject()
                                 .put("role", "user")
-                                .put("parts", JSONArray().put(JSONObject().put("text", user)))
+                                .put("parts", parts.put(JSONObject().put("text", user)))
                         )
                     )
                 Request.Builder()
@@ -114,6 +138,18 @@ object AiProtocol {
             }
         }
     }
+
+    /** Only a text without pictures: some compatible servers know nothing else. */
+    private fun parts(text: String, pictures: List<ByteArray>, picture: (ByteArray) -> JSONObject): Any {
+        if (pictures.isEmpty()) {
+            return text
+        }
+        val parts = JSONArray()
+        pictures.forEach { parts.put(picture(it)) }
+        return parts.put(JSONObject().put("type", "text").put("text", text))
+    }
+
+    internal fun dataUrl(picture: ByteArray): String = "data:$PICTURE_TYPE;base64,${picture.toByteString().base64()}"
 
     /** What a recording is, by its first bytes: the servers go by the name and the type. */
     internal fun audioType(audio: ByteArray): Pair<String, String> {
@@ -272,7 +308,7 @@ object AiProtocol {
         if (code !in 200..299) {
             val details = extractError(json) ?: body.trim().ifEmpty { null }
             val message = if (details == null) "HTTP $code" else "HTTP $code: ${details.take(MAX_ERROR_CHARS)}"
-            throw tooLong(code, json, details, message) ?: IOException(message)
+            throw tooLong(code, json, details, message) ?: HttpException(message, code)
         }
         if (json == null) {
             throw IOException("Unexpected response: ${body.trim().take(MAX_ERROR_CHARS)}")

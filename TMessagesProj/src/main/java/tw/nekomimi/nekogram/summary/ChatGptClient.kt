@@ -454,15 +454,15 @@ object ChatGptClient {
     }
 
     @Throws(IOException::class)
-    internal fun execute(handle: AiClient.Task, model: String, system: String, user: String): AiProtocol.Answer {
+    internal fun execute(handle: AiClient.Task, model: String, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
         try {
             val access = getAccess(null)
             return try {
-                ask(handle, access, model, system, user)
+                ask(handle, access, model, system, user, pictures)
             } catch (e: ChatGptProtocol.ApiException) {
                 // the user can have disconnected the app in the settings of ChatGPT: the refresh tells
                 if (e.status != 401) throw e
-                ask(handle, getAccess(access), model, system, user)
+                ask(handle, getAccess(access), model, system, user, pictures)
             }
         } catch (e: AiProtocol.TooLongException) {
             throw e
@@ -472,12 +472,16 @@ object ChatGptClient {
                 account?.let { replace(it, it.with(it.tokens, true)) }
                 AndroidUtilities.runOnUIThread { notifyListeners() }
             }
-            throw if (code in limitCodes) LimitException(describe(e), e) else IOException(describe(e), e)
+            throw when {
+                code in limitCodes -> LimitException(describe(e), e)
+                pictures.isNotEmpty() && code !in noPlanCodes && AiProtocol.canBeAboutPictures((e as? ChatGptProtocol.ApiException)?.status ?: 0) -> AiProtocol.PicturesException(e)
+                else -> IOException(describe(e), e)
+            }
         }
     }
 
-    private fun ask(handle: AiClient.Task, access: String, model: String, system: String, user: String): AiProtocol.Answer {
-        val call = AiClient.httpClient.newCall(ChatGptProtocol.buildRequest(access, model, system, user))
+    private fun ask(handle: AiClient.Task, access: String, model: String, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
+        val call = AiClient.httpClient.newCall(ChatGptProtocol.buildRequest(access, model, system, user, pictures))
         start(handle, call)
         call.execute().use { response ->
             if (response.code != 200) {

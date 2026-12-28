@@ -39,7 +39,7 @@ public class MessageMarksTest {
     @Test
     public void rangesOfNumbers() {
         var answer = parse("• **one:** a. {1-3, 5–6}\n• two {4-4}", Set.of());
-        assertEquals(List.of("• **one:** a. [1, 3, 5]", "• two [4]"), show(answer.rest));
+        assertEquals(List.of("• **one:** a. [1, 2, 3, 5, 6]", "• two [4]"), show(answer.rest));
     }
 
     @Test
@@ -55,10 +55,9 @@ public class MessageMarksTest {
         for (var line : answer.rest) {
             texts.add(line.text.trim());
         }
-        assertEquals(List.of("• a", "- more about a", "• b", "• c"), texts);
-        // the first three of the model by time, a tap opens the one it has named first
-        assertEquals(List.of(7, 8, 9), answer.rest.get(3).sources);
-        assertEquals(9, answer.rest.get(3).main);
+        assertEquals(List.of("• c", "• a", "- more about a", "• b"), texts);
+        // by time, whatever the model has named first
+        assertEquals(List.of(1, 7, 8, 9), answer.rest.get(0).sources);
 
         // the chats of a digest keep their order and their points
         var digest = MessageMarks.parse("=== Chat: B (group) ===\n• b2 {12}\n• b1 {11}\n\nA\n• a2 {2}\n• a1 {1}\n\nThe end", numbers, Set.of(), "Main", "Other");
@@ -79,7 +78,7 @@ public class MessageMarksTest {
     @Test
     public void unknownAndSpareNumbersAreDropped() {
         var answer = parse("• one {99}\n• two {1}{2}, {3}; {4}{5}\n• three {2} {2} {77}", Set.of());
-        assertEquals(List.of("• one", "• two [1, 2, 3]", "• three [2]"), show(answer.rest));
+        assertEquals(List.of("• one", "• two [1, 2, 3, 4, 5]", "• three [2]"), show(answer.rest));
     }
 
     @Test
@@ -174,5 +173,13 @@ public class MessageMarksTest {
         assertEquals(List.of("It is at six. [4]", "• Ann agreed [6]", "• Bob did not [2]"), show(MessageMarks.parseAnswer("It is at six. {4}\n• Ann agreed {6}\n• Bob did not {2}", NUMBERS)));
         // a number that no message has is not a source
         assertEquals(List.of("yes [1]"), show(MessageMarks.parseAnswer("yes {1, 99}", NUMBERS)));
+    }
+
+    @Test
+    public void timeInsteadOfNumberIsRemoved() {
+        var line = MessageMarks.parseAnswer("• Реліз завтра {16:15} {2}", Set.of(2)).get(0);
+        assertEquals("• Реліз завтра", line.text);
+        assertEquals(List.of(2), line.sources);
+        assertEquals("a {16:15} b", MessageMarks.withoutMarks("a {16:15} b"));
     }
 }

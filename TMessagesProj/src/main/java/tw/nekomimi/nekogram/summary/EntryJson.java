@@ -19,6 +19,7 @@ final class EntryJson {
                 .put("replyToId", entry.replyToId)
                 .put("senderId", entry.senderId)
                 .put("sender", entry.sender == null ? "" : entry.sender)
+                .put("name", entry.name == null ? "" : entry.name)
                 .put("own", entry.own)
                 .put("toUser", entry.toUser)
                 .put("body", entry.body == null ? "" : entry.body)
@@ -42,6 +43,8 @@ final class EntryJson {
         entry.replyToId = json.getInt("replyToId");
         entry.senderId = json.getLong("senderId");
         entry.sender = json.getString("sender");
+        // not in the digests of older versions
+        entry.name = json.optString("name", entry.sender);
         entry.own = json.getBoolean("own");
         entry.toUser = json.getBoolean("toUser");
         entry.body = json.getString("body");

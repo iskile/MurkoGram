@@ -15,15 +15,17 @@ import java.util.regex.Pattern;
  */
 public class MessageMarks {
 
-    /** More of them would only make the line longer. */
-    private static final int MAX_SOURCES = 3;
+    /** The user gets a list of them; more would mean that the point is about everything. */
+    private static final int MAX_SOURCES = 12;
 
     // small models write the letter in the language of the chat and put several numbers into one mark
-    // "{4-7}" of some models means the first and the last one
+    // "{4-7}" of some models means all of these
     private static final String NUMBERS = "[PpРрПп]?\\s*\\d{1,5}(?:\\s*[,;\\-–]\\s*[PpРрПп]?\\s*\\d{1,5}){0,30}";
     // or change the brackets: a number in square ones is taken for a mark only with the letter
     private static final Pattern MARK = Pattern.compile("\\{\\s*(" + NUMBERS + ")\\s*\\}|\\[\\s*((?=[PpРрПп])" + NUMBERS + ")\\s*\\]");
-    private static final Pattern NUMBER = Pattern.compile("\\d+");
+    // or give the time of a message
+    private static final Pattern TIME = Pattern.compile("\\{\\s*\\d{1,2}:\\d{2}\\s*\\}");
+    private static final Pattern NUMBER = Pattern.compile("(\\d+)(?:\\s*[\\-–]\\s*[PpРрПп]?\\s*(\\d+))?");
     /** The line that introduces a chat in the prompt; small models copy it. */
     private static final Pattern CHAT = Pattern.compile("^\\s*(?:={2,}\\s*(?:Chat:\\s*)?|Chat:\\s*)(.*?)\\s*=*\\s*$");
     private static final Pattern BULLET = Pattern.compile("^[•\\-*–—\\s]+");
@@ -33,9 +35,6 @@ public class MessageMarks {
         public final String text;
         /** The numbers of the messages it is about: the first ones that the model has named, oldest first. */
         public final List<Integer> sources;
-        /** The one that tells the most: the model names it first. 0 without sources. */
-        public int main;
-
         Line(String text, List<Integer> sources) {
             this.text = text;
             this.sources = sources;
@@ -65,13 +64,13 @@ public class MessageMarks {
         return matcher.appendTail(result).toString();
     }
 
-    /** An answer without the marks. */
+    /** An answer without the marks, the ones of the names too. */
     public static String plain(String answer) {
         var result = new StringBuilder();
         for (var line : answer.split("\n", -1)) {
             result.append(result.length() == 0 ? "" : "\n").append(remove(line));
         }
-        return result.toString();
+        return People.plain(result.toString());
     }
 
     private static String getNumbers(Matcher matcher) {
@@ -79,6 +78,7 @@ public class MessageMarks {
     }
 
     private static String remove(String line) {
+        line = TIME.matcher(line).replaceAll("{0}");
         var matcher = MARK.matcher(line);
         if (!matcher.find()) {
             return line;
@@ -122,9 +122,16 @@ public class MessageMarks {
                 marked = true;
                 var matches = NUMBER.matcher(getNumbers(matcher));
                 while (matches.find()) {
-                    int number = Integer.parseInt(matches.group());
-                    if (numbers.contains(number) && !sources.contains(number)) {
-                        sources.add(number);
+                    int first = Integer.parseInt(matches.group(1));
+                    int last = matches.group(2) == null ? first : Integer.parseInt(matches.group(2));
+                    for (int number = first; number <= Math.max(first, last); number++) {
+                        // a range over half of the chat tells nothing, only its ends are taken
+                        if (number > first && number < last && last - first >= MAX_SOURCES) {
+                            continue;
+                        }
+                        if (numbers.contains(number) && !sources.contains(number)) {
+                            sources.add(number);
+                        }
                     }
                 }
             }
@@ -163,10 +170,7 @@ public class MessageMarks {
 
     private static void sortSources(List<Line> lines) {
         for (var line : lines) {
-            if (!line.sources.isEmpty()) {
-                line.main = line.sources.get(0);
-                Collections.sort(line.sources);
-            }
+            Collections.sort(line.sources);
         }
     }
 

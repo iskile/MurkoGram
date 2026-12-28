@@ -168,6 +168,18 @@ object AiClient {
             else -> 1
         }
 
+        /** Pictures in one question, 0 if the model sees none. */
+        @JvmField
+        val maxPictures = when {
+            isAiCore -> 1
+            isDevice -> AiDeviceModel.byId(model).maxPictures
+            else -> 4
+        }
+
+        /** The longer side of a picture. A model on the phone makes it smaller itself, and there is little room on the way to it. */
+        @JvmField
+        val pictureSize = if (isDevice) 800 else 1280
+
         /** Longest part of a chat in tokens, 0 if it takes the whole prompt, see [SummaryPrompt.Limits]. */
         @JvmField
         val partTokens = if (isDevice && !isAiCore) DEVICE_PART_TOKENS else 0
@@ -182,11 +194,11 @@ object AiClient {
                 else -> LocaleController.getString(R.string.AiDeviceUnsupported)
             }
 
-        internal fun execute(handle: Task, system: String, user: String): AiProtocol.Answer {
-            return config?.let { execute(handle, it, system, user) } ?: when {
-                isChatGpt -> ChatGptClient.execute(handle, model, system, user)
-                isAiCore -> AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user)
-                else -> AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user)
+        internal fun execute(handle: Task, system: String, user: String, pictures: List<ByteArray> = emptyList()): AiProtocol.Answer {
+            return config?.let { execute(handle, it, system, user, pictures) } ?: when {
+                isChatGpt -> ChatGptClient.execute(handle, model, system, user, pictures)
+                isAiCore -> AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user, pictures)
+                else -> AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user, pictures)
             }
         }
     }
@@ -219,10 +231,14 @@ object AiClient {
     fun ask(target: Target, system: String, user: String): AiProtocol.Answer = target.execute(Task(), system, user)
 
     @JvmStatic
-    fun complete(target: Target, system: String, user: String, callback: Callback): Task {
+    fun complete(target: Target, system: String, user: String, callback: Callback): Task = complete(target, system, user, emptyList(), callback)
+
+    /** [pictures]: JPEG files, no more than [Target.maxPictures]; the error is a [AiProtocol.PicturesException] if they can be the reason of it. */
+    @JvmStatic
+    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, callback: Callback): Task {
         val handle = Task()
         Thread({
-            val result = runCatching { target.execute(handle, system, user) }
+            val result = runCatching { target.execute(handle, system, user, pictures) }
             AndroidUtilities.runOnUIThread {
                 if (handle.isCanceled) {
                     return@runOnUIThread
@@ -259,8 +275,12 @@ object AiClient {
         return send(handle, AiProtocol.buildTranscription(config, audio)) { code, body -> AiProtocol.parseTranscription(config.provider, code, body) }
     }
 
-    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String): AiProtocol.Answer {
-        return send(handle, AiProtocol.buildRequest(config, system, user)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
+    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
+        try {
+            return send(handle, AiProtocol.buildRequest(config, system, user, pictures)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
+        } catch (e: AiProtocol.HttpException) {
+            throw if (pictures.isNotEmpty() && AiProtocol.canBeAboutPictures(e.code)) AiProtocol.PicturesException(e) else e
+        }
     }
 
     private fun <T> send(handle: Task, request: Request, parse: (Int, String) -> T): T {

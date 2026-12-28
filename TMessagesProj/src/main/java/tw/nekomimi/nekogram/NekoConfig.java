@@ -22,6 +22,7 @@ import tw.nekomimi.nekogram.helpers.LensHelper;
 import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
+import tw.nekomimi.nekogram.summary.Digest;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
 
@@ -205,15 +206,8 @@ public class NekoConfig {
     public static boolean aiSummaryButton = true;
     /** "Explain" in the menu of a message. */
     public static boolean aiExplain = true;
-    /** See DailyDigest. */
-    public static boolean aiDigest = false;
-    /** The id of the user in whose account it was turned on; the folders are of that account too. */
-    public static String aiDigestUser = "";
-    /** Minutes since midnight. */
-    public static int aiDigestTime = 8 * 60;
-    /** The ids of the folders with commas between them, empty for all the chats. */
-    public static String aiDigestFolders = "";
-    public static long aiDigestLast = 0;
+    /** The daily digests, see Digest. */
+    public static String aiDigests = "";
     public static boolean aiSummarySkipMuted = true;
     // the posts of the channel in its discussion group
     public static boolean aiSummarySkipPosts = true;
@@ -349,11 +343,15 @@ public class NekoConfig {
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
             aiExplain = preferences.getBoolean("aiExplain", true);
-            aiDigest = preferences.getBoolean("aiDigest", false);
-            aiDigestUser = preferences.getString("aiDigestUser", "");
-            aiDigestTime = preferences.getInt("aiDigestTime", 8 * 60);
-            aiDigestFolders = preferences.getString("aiDigestFolders", "");
-            aiDigestLast = preferences.getLong("aiDigestLast", 0);
+            aiDigests = preferences.getString("aiDigests", "");
+            if (preferences.contains("aiDigestUser")) {
+                // at first there was only one
+                var first = Digest.readFirst(preferences.getBoolean("aiDigest", false), preferences.getString("aiDigestUser", ""), preferences.getInt("aiDigestTime", Digest.DEFAULT_TIME), preferences.getString("aiDigestFolders", ""), preferences.getLong("aiDigestLast", 0));
+                if (first != null && aiDigests.isEmpty()) {
+                    aiDigests = Digest.write(Collections.singletonList(first));
+                }
+                preferences.edit().putString("aiDigests", aiDigests).remove("aiDigest").remove("aiDigestUser").remove("aiDigestTime").remove("aiDigestFolders").remove("aiDigestLast").apply();
+            }
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             aiSummarySkipPosts = preferences.getBoolean("aiSummarySkipPosts", true);
             aiSummaryVoices = preferences.getBoolean("aiSummaryVoices", true);
@@ -1442,25 +1440,9 @@ public class NekoConfig {
         preferences.edit().putBoolean("aiSummarySkipPosts", aiSummarySkipPosts).apply();
     }
 
-    public static void setAiDigest(boolean on) {
-        aiDigest = on;
-        preferences.edit().putBoolean("aiDigest", on).apply();
-    }
-
-    public static void setAiDigestTime(int minutes) {
-        aiDigestTime = minutes;
-        preferences.edit().putInt("aiDigestTime", minutes).apply();
-    }
-
-    public static void setAiDigestFolders(String user, String folders) {
-        aiDigestUser = user;
-        aiDigestFolders = folders;
-        preferences.edit().putString("aiDigestUser", user).putString("aiDigestFolders", folders).apply();
-    }
-
-    public static void setAiDigestLast(long time) {
-        aiDigestLast = time;
-        preferences.edit().putLong("aiDigestLast", time).apply();
+    public static void setAiDigests(String digests) {
+        aiDigests = digests;
+        preferences.edit().putString("aiDigests", digests).apply();
     }
 
     public static void toggleAiExplain() {

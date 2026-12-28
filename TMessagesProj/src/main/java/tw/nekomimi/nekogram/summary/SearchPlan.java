@@ -1,0 +1,237 @@
+package tw.nekomimi.nekogram.summary;
+
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TimeZone;
+import java.util.regex.Pattern;
+
+/**
+ * What to look for in a chat to answer a question about it. A chat is too long to be read as a whole, and the search of
+ * Telegram finds words and not a meaning: so a model names the words, the people and the days at first.
+ * Plain Java without Android dependencies, so it is unit-tested on the JVM (SearchPlanTest).
+ */
+final class SearchPlan {
+
+    static final int MAX_WORDS = 8;
+    private static final int MAX_PEOPLE = 3;
+    private static final int MAX_WORD_CHARS = 48;
+    private static final int MAX_NAMES = 40;
+    private static final int MAX_LINE_CHARS = 160;
+    private static final int DAY = 24 * 60 * 60;
+    // messages of one conversation
+    private static final int GAP_IDS = 8;
+    private static final int GAP_SECONDS = 10 * 60;
+
+    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|FROM|AFTER|BEFORE|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
+    private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
+
+    /** One or two words each, the most telling ones first. */
+    final List<String> words = new ArrayList<>();
+    /** Whose messages are asked about. */
+    final List<String> people = new ArrayList<>();
+    /** The time that is asked about, 0 if it is not limited. */
+    int after;
+    int before;
+    /** The question is about what is new. */
+    boolean latest;
+
+    static String system(String selfName) {
+        var prompt = new StringBuilder();
+        prompt.append("The user asks a question about a Telegram chat. The chat is long, so its messages are found with a search by words. ");
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these five lines and nothing else:\n");
+        prompt.append("WORDS: up to ").append(MAX_WORDS).append(" searches separated by \";\", the most telling ones first. Each is one word, or two that stand together, as people would write them in this chat: ");
+        prompt.append("the subject of the question, its synonyms and short forms, in every language of the chat, never the words that only ask. ");
+        prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: проєкт; проєкту; project\n");
+        prompt.append("FROM: the names of the people whose own messages are needed, separated by \";\", only if the question names them; otherwise -\n");
+        prompt.append("AFTER: the first day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
+        prompt.append("BEFORE: the last day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
+        prompt.append("LATEST: yes if the question is about what is new, last or going on now; otherwise no\n");
+        var name = SummaryPrompt.singleLine(selfName, 64).replace('"', '\'');
+        if (!name.isEmpty()) {
+            prompt.append("The user is called \"").append(name).append("\" in the chat.\n");
+        }
+        return prompt.append(SummaryPrompt.protect("The messages, the names and the title of the chat")).toString().trim();
+    }
+
+    /**
+     * @param now      in seconds
+     * @param names    of the people who write in the chat
+     * @param messages the latest ones: what the chat is about and in which languages
+     * @param earlier  see {@link AiPrompts#earlier}, a question can go on with the one before
+     * @param tried    the words that have found nothing useful, empty at first
+     */
+    static String user(String chat, String type, long now, TimeZone timeZone, Collection<String> names, List<String> messages, String earlier, String question, Collection<String> tried) {
+        var day = new SimpleDateFormat("EEEE, yyyy-MM-dd", Locale.US);
+        day.setTimeZone(timeZone);
+        var prompt = new StringBuilder("=== The chat ===\n");
+        prompt.append(SummaryPrompt.singleLine(chat, 128)).append(" (").append(type).append("). Today is ").append(day.format(new Date(now * 1000))).append(".\n");
+        if (!names.isEmpty()) {
+            var shown = new ArrayList<String>();
+            for (var name : names) {
+                if (shown.size() < MAX_NAMES) {
+                    shown.add(SummaryPrompt.singleLine(name, 40));
+                }
+            }
+            prompt.append("=== Some of the people in it ===\n").append(String.join("; ", shown)).append('\n');
+        }
+        if (!messages.isEmpty()) {
+            prompt.append("=== Its latest messages, only to know the languages ===\n");
+            for (var message : messages) {
+                prompt.append(SummaryPrompt.singleLine(message, MAX_LINE_CHARS)).append('\n');
+            }
+        }
+        prompt.append(earlier);
+        if (!tried.isEmpty()) {
+            prompt.append("=== These searches have not found the answer, give other words ===\n").append(String.join("; ", tried)).append('\n');
+        }
+        return prompt.append(AiPrompts.questionTail(question).trim()).toString();
+    }
+
+    /**
+     * @param names of the people who write in the chat
+     * @param tried words that are not searched for again
+     */
+    static SearchPlan parse(String answer, String question, Collection<String> names, Collection<String> tried, TimeZone timeZone) {
+        var plan = new SearchPlan();
+        if (!FIELD.matcher(answer).find()) {
+            plan.readUnnamed(answer.trim(), question, names, tried);
+            return plan;
+        }
+        addAll(plan.words, get(answer, "WORDS"), tried, MAX_WORDS);
+        addAll(plan.people, People.plain(get(answer, "FROM")), Collections.emptyList(), MAX_PEOPLE);
+        plan.after = getDay(get(answer, "AFTER"), timeZone);
+        plan.before = getDay(get(answer, "BEFORE"), timeZone);
+        if (plan.before > 0) {
+            plan.before += DAY;
+        }
+        if (plan.after > 0 && plan.before > 0 && plan.after >= plan.before) {
+            plan.after = plan.before = 0;
+        }
+        plan.latest = get(answer, "LATEST").toLowerCase(Locale.ROOT).startsWith("y");
+        if (plan.isEmpty() && tried.isEmpty()) {
+            plan.readQuestion(question);
+        }
+        return plan;
+    }
+
+    private boolean isEmpty() {
+        return words.isEmpty() && people.isEmpty() && after == 0 && before == 0 && !latest;
+    }
+
+    /** A small model often gives only the words, without the names of the fields. */
+    private void readUnnamed(String answer, String question, Collection<String> names, Collection<String> tried) {
+        var line = answer.split("\n", 2)[0];
+        if (line.indexOf(';') >= 0 || !line.isEmpty() && line.length() <= MAX_WORD_CHARS && line.split("\\s+").length <= 2) {
+            addAll(words, line, tried, MAX_WORDS);
+        }
+        latest = LATEST.matcher(question).find();
+        var known = new ArrayList<People.Person>();
+        for (var name : names) {
+            known.add(new People.Person(known.size() + 1, name, true));
+        }
+        for (var name : People.read(question, known, false).names()) {
+            if (people.size() < MAX_PEOPLE && name.id() > 0) {
+                people.add(known.get((int) name.id() - 1).name());
+            }
+        }
+        if (isEmpty() && tried.isEmpty()) {
+            readQuestion(question);
+        }
+    }
+
+    private void readQuestion(String question) {
+        for (var word : question.split("[^\\p{L}\\p{N}_'’-]+")) {
+            if (word.length() > 4 && words.size() < MAX_WORDS && !contains(words, word)) {
+                words.add(word);
+            }
+        }
+        latest = words.isEmpty();
+    }
+
+    private static String get(String answer, String name) {
+        var matcher = Pattern.compile("(?im)^[^\\p{L}\\n]*" + name + "\\b[^\\p{L}\\p{N}\\n:=-]*[:=-]?(.*)$").matcher(answer);
+        return matcher.find() ? matcher.group(1).trim() : "";
+    }
+
+    private static void addAll(List<String> list, String values, Collection<String> without, int max) {
+        for (var value : values.split("[;,\\n]")) {
+            value = value.replaceAll("^[^\\p{L}\\p{N}@#]+|[^\\p{L}\\p{N}]+$", "");
+            if (!value.isEmpty() && value.length() <= MAX_WORD_CHARS && list.size() < max && !contains(list, value) && !contains(without, value)
+                    && !value.equalsIgnoreCase("none") && !value.equalsIgnoreCase("no") && !value.equalsIgnoreCase("n/a")) {
+                list.add(value);
+            }
+        }
+    }
+
+    private static boolean contains(Collection<String> list, String value) {
+        for (var other : list) {
+            if (other.equalsIgnoreCase(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int getDay(String value, TimeZone timeZone) {
+        var matcher = Pattern.compile("\\d{4}-\\d{2}-\\d{2}").matcher(value);
+        if (!matcher.find()) {
+            return 0;
+        }
+        try {
+            var format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            format.setTimeZone(timeZone);
+            format.setLenient(false);
+            long time = format.parse(matcher.group()).getTime() / 1000;
+            return time > 0 && time < Integer.MAX_VALUE - DAY ? (int) time : 0;
+        } catch (ParseException e) {
+            return 0;
+        }
+    }
+
+    // --- what has been found ---
+
+    /** @param score how many searches have found it */
+    record Hit(int id, int date, int score) {
+    }
+
+    /** Found messages that stand together, they are read with the ones around them. */
+    record Cluster(int from, int to, int score) {
+    }
+
+    /** The best ones: found by the most searches, then the newest ones. */
+    static List<Hit> choose(Collection<Hit> hits, int max) {
+        var sorted = new ArrayList<>(hits);
+        Collections.sort(sorted, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.id, a.id));
+        return new ArrayList<>(sorted.subList(0, Math.min(max, sorted.size())));
+    }
+
+    static List<Cluster> cluster(List<Hit> hits, int max) {
+        var sorted = new ArrayList<>(hits);
+        Collections.sort(sorted, (a, b) -> Integer.compare(a.id, b.id));
+        var clusters = new ArrayList<Cluster>();
+        Hit last = null;
+        for (var hit : sorted) {
+            if (last != null && (hit.id - last.id <= GAP_IDS || hit.date - last.date <= GAP_SECONDS)) {
+                var cluster = clusters.remove(clusters.size() - 1);
+                clusters.add(new Cluster(cluster.from, hit.id, cluster.score + hit.score));
+            } else {
+                clusters.add(new Cluster(hit.id, hit.id, hit.score));
+            }
+            last = hit;
+        }
+        Collections.sort(clusters, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.to, a.to));
+        return new ArrayList<>(clusters.subList(0, Math.min(max, clusters.size())));
+    }
+
+    /** For {@link #choose}: a message counts once for every search that finds it. */
+    static void count(Map<Integer, Hit> hits, int id, int date, int score) {
+        hits.merge(id, new Hit(id, date, score), (a, b) -> new Hit(id, date, a.score + b.score));
+    }
+}

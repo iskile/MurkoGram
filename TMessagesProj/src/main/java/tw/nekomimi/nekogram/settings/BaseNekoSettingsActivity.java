@@ -3,9 +3,12 @@ package tw.nekomimi.nekogram.settings;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -17,6 +20,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.SimpleActionBarMenu;
@@ -27,6 +31,7 @@ import org.telegram.ui.Cells.TextDetailSettingsCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
@@ -38,6 +43,7 @@ import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import tw.nekomimi.nekogram.helpers.PopupHelper;
@@ -316,6 +322,56 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
     @Override
     protected RecyclerListView getListViewForSimpleGlass() {
         return listView;
+    }
+
+    protected void showInput(String title, String value, String hint, int inputType, boolean multiline, Runnable onDelete, Consumer<String> onSave) {
+        var context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        var editText = new EditTextBoldCursor(context);
+        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        editText.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+        editText.setHintColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider));
+        editText.setLineColors(
+                Theme.getColor(Theme.key_windowBackgroundWhiteInputField, resourcesProvider),
+                Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated, resourcesProvider),
+                Theme.getColor(Theme.key_text_RedRegular, resourcesProvider));
+        editText.setText(value == null ? "" : value);
+        if (hint != null) {
+            editText.setHintText(hint);
+        }
+        editText.setInputType(inputType);
+        editText.setSingleLine(!multiline);
+        if (multiline) {
+            editText.setMaxLines(6);
+        } else {
+            editText.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        }
+        editText.setFocusable(true);
+        editText.setBackground(null);
+        editText.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(6));
+        editText.setSelection(editText.length());
+
+        var container = new LinearLayout(context);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.addView(editText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
+
+        var builder = new AlertDialog.Builder(context, resourcesProvider)
+                .setTitle(title)
+                .setCustomViewOffset(0)
+                .setView(container)
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .setPositiveButton(LocaleController.getString(R.string.OK), (d, which) -> {
+                    var text = editText.getText();
+                    onSave.accept(text == null ? "" : text.toString().trim());
+                });
+        if (onDelete != null) {
+            builder.setNeutralButton(LocaleController.getString(R.string.Delete), (d, which) -> onDelete.run());
+        }
+        showDialog(builder.create());
+        editText.requestFocus();
+        AndroidUtilities.showKeyboard(editText);
     }
 
     protected static class TextSettingsCellFactory extends UItem.UItemFactory<TextSettingsCell> {

@@ -2,45 +2,28 @@ package tw.nekomimi.nekogram.settings;
 
 import android.text.InputType;
 import android.text.TextUtils;
-import android.util.TypedValue;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
 
-import androidx.core.app.NotificationManagerCompat;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
-import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Cells.TextCheckCell;
-import org.telegram.ui.Components.AlertsCreator;
-import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.ItemOptions;
-import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.io.IOException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.LinkedHashSet;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import tw.nekomimi.nekogram.NekoConfig;
-import tw.nekomimi.nekogram.helpers.PasscodeHelper;
 import tw.nekomimi.nekogram.summary.AiClient;
 import tw.nekomimi.nekogram.summary.AiCoreClient;
 import tw.nekomimi.nekogram.summary.AiCoreModel;
@@ -87,10 +70,9 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int voiceModelRow = rowId++;
     private final int showButtonRow = rowId++;
 
-    private final int digestRow = rowId++;
-    private final int digestTimeRow = rowId++;
-    private final int digestFoldersRow = rowId++;
-    private final int digestShowRow = rowId++;
+    private final int addDigestRow = rowId++;
+    // by the id of the digest, the last ones
+    private final int digestRows = rowId;
 
     private final Runnable downloadListener = () -> {
         if (listView != null) {
@@ -128,7 +110,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         refreshCoreModels();
         ChatGptClient.refreshModels();
         if (listView != null) {
-            // the language is chosen on a screen of its own
+            // the language is chosen on a screen of its own, the digests have theirs
             listView.adapter.update(false);
         }
         showSignInResult();
@@ -348,147 +330,18 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
         items.add(TextSettingsCellFactory.of(languageRow, LocaleController.getString(R.string.AiSummaryLanguage), NekoLanguagesSelectActivity.getName(NekoConfig.aiSummaryLanguage)).slug("aiSummaryLanguage"));
         items.add(TextSettingsCellFactory.of(instructionsRow, LocaleController.getString(R.string.AiSummaryInstructions), getInstructionsValue()).slug("aiSummaryInstructions"));
-        items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
-        items.add(UItem.asCheck(skipPostsRow, LocaleController.getString(R.string.AiSummarySkipPosts)).slug("aiSummarySkipPosts").setChecked(NekoConfig.aiSummarySkipPosts));
+        items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted), LocaleController.getString(R.string.AiSummarySkipMutedAbout)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
+        items.add(UItem.asCheck(skipPostsRow, LocaleController.getString(R.string.AiSummarySkipPosts), LocaleController.getString(R.string.AiSummarySkipPostsAbout)).slug("aiSummarySkipPosts").setChecked(NekoConfig.aiSummarySkipPosts));
         items.add(UItem.asCheck(voicesRow, LocaleController.getString(R.string.AiSummaryVoices)).slug("aiSummaryVoices").setChecked(NekoConfig.aiSummaryVoices));
         items.add(UItem.asCheck(showButtonRow, LocaleController.getString(R.string.AiSummaryButton)).slug("aiSummaryButton").setChecked(NekoConfig.aiSummaryButton));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiSummaryAbout)));
 
-        int digestAccount = DailyDigest.getAccount();
-        items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigest)));
-        items.add(UItem.asCheck(digestRow, LocaleController.getString(R.string.AiDigest)).slug("aiDigest").setChecked(digestAccount == currentAccount));
-        // the name of a hidden account is not shown to the others
-        if (digestAccount >= 0 && digestAccount != currentAccount && !PasscodeHelper.isAccountHidden(digestAccount)) {
-            items.add(UItem.asShadow(LocaleController.formatString(R.string.AiDigestOther, UserObject.getUserName(UserConfig.getInstance(digestAccount).getCurrentUser()))));
-            return;
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigests)));
+        for (var digest : DailyDigest.getDigests(currentAccount)) {
+            items.add(TextDetailSettingsCellFactory.of(digestRows + digest.id, DailyDigest.getTitle(digest), NekoDigestSettingsActivity.getInfo(currentAccount, digest)));
         }
-        items.add(TextSettingsCellFactory.of(digestTimeRow, LocaleController.getString(R.string.AiDigestTime), getDigestTime()).slug("aiDigestTime"));
-        items.add(TextSettingsCellFactory.of(digestFoldersRow, LocaleController.getString(R.string.AiDigestFolders), getDigestFolders()).slug("aiDigestFolders"));
-        items.add(TextSettingsCellFactory.of(digestShowRow, LocaleController.getString(R.string.AiDigestShow), "").slug("aiDigestShow"));
+        items.add(UItem.asButton(addDigestRow, R.drawable.msg_add, LocaleController.getString(R.string.AiDigestAdd)).accent().slug("aiDigest"));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiDigestAbout)));
-    }
-
-    private static String getDigestTime() {
-        var calendar = Calendar.getInstance();
-        calendar.set(Calendar.HOUR_OF_DAY, NekoConfig.aiDigestTime / 60);
-        calendar.set(Calendar.MINUTE, NekoConfig.aiDigestTime % 60);
-        // the usual formatter can show seconds
-        return new SimpleDateFormat(LocaleController.is24HourFormat ? "HH:mm" : "h:mm a", LocaleController.getInstance().getCurrentLocale()).format(calendar.getTime());
-    }
-
-    /** The folders of this account without the list of all the chats. */
-    private ArrayList<MessagesController.DialogFilter> getFolders() {
-        var folders = new ArrayList<MessagesController.DialogFilter>();
-        for (var folder : getMessagesController().dialogFilters) {
-            if (!folder.isDefault()) {
-                folders.add(folder);
-            }
-        }
-        return folders;
-    }
-
-    private String getDigestFolders() {
-        var chosen = DailyDigest.getFolders(currentAccount);
-        if (chosen.isEmpty()) {
-            return LocaleController.getString(R.string.FilterAllChats);
-        }
-        var names = new ArrayList<String>();
-        for (var folder : getFolders()) {
-            if (chosen.contains(folder.id)) {
-                names.add(folder.name);
-            }
-        }
-        // the chosen ones can be deleted
-        return names.isEmpty() ? LocaleController.getString(R.string.AiDigestNoFolders) : TextUtils.join(", ", names);
-    }
-
-    private void confirmDigest() {
-        var destinations = new LinkedHashSet<String>();
-        String foreground = null;
-        for (var target : DailyDigest.getTargets()) {
-            var real = DailyDigest.getBackgroundTarget(target);
-            if (real == null) {
-                foreground = target.getDestination();
-            } else if (!real.isReady()) {
-                BulletinFactory.of(this).createErrorBulletin(real.getNotReadyText()).show();
-                return;
-            } else {
-                destinations.add(real.getDestination());
-            }
-        }
-        var message = new StringBuilder();
-        if (!destinations.isEmpty()) {
-            message.append(LocaleController.formatString(R.string.AiDigestConfirm, getDigestTime(), TextUtils.join(", ", destinations)));
-        }
-        if (foreground != null) {
-            message.append(message.length() == 0 ? "" : "\n\n").append(LocaleController.formatString(R.string.AiDigestForeground, foreground));
-        }
-        showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
-                .setTitle(LocaleController.getString(R.string.AiDigest))
-                .setMessage(message)
-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .setPositiveButton(LocaleController.getString(R.string.AiDigestTurnOn), (dialog, which) -> {
-                    DailyDigest.turnOn(currentAccount);
-                    listView.adapter.update(true);
-                    if (!NotificationManagerCompat.from(getParentActivity()).areNotificationsEnabled()) {
-                        BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AiDigestNoNotifications)).setDuration(Bulletin.DURATION_LONG).show();
-                    }
-                })
-                .create());
-    }
-
-    private void showDigestFolders() {
-        var context = getParentActivity();
-        var folders = getFolders();
-        var chosen = DailyDigest.getFolders(currentAccount);
-        var container = new LinearLayout(context);
-        container.setOrientation(LinearLayout.VERTICAL);
-        // the first one is for all the chats, with no folder chosen
-        var cells = new ArrayList<CheckBoxCell>();
-        for (int i = 0; i <= folders.size(); i++) {
-            var cell = new CheckBoxCell(context, CheckBoxCell.TYPE_CHECK_BOX_DEFAULT, resourcesProvider);
-            cell.setBackground(Theme.getSelectorDrawable(false));
-            cell.setText(i == 0 ? LocaleController.getString(R.string.FilterAllChats) : folders.get(i - 1).name, "", i == 0 ? chosen.isEmpty() : chosen.contains(folders.get(i - 1).id), false);
-            cell.setPadding(AndroidUtilities.dp(LocaleController.isRTL ? 16 : 8), 0, AndroidUtilities.dp(LocaleController.isRTL ? 8 : 16), 0);
-            boolean all = i == 0;
-            cell.setOnClickListener(v -> {
-                if (all) {
-                    for (var other : cells) {
-                        other.setChecked(other == cell, true);
-                    }
-                    return;
-                }
-                cell.setChecked(!cell.isChecked(), true);
-                boolean none = true;
-                for (int j = 1; j < cells.size(); j++) {
-                    none &= !cells.get(j).isChecked();
-                }
-                cells.get(0).setChecked(none, true);
-            });
-            cells.add(cell);
-            container.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50));
-        }
-        var scroll = new ScrollView(context);
-        scroll.addView(container);
-        showDialog(new AlertDialog.Builder(context, resourcesProvider)
-                .setTitle(LocaleController.getString(R.string.AiDigestFolders))
-                .setView(scroll)
-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
-                    var ids = new ArrayList<Integer>();
-                    for (int i = 0; i < folders.size(); i++) {
-                        if (cells.get(i + 1).isChecked()) {
-                            ids.add(folders.get(i).id);
-                        }
-                    }
-                    if (ids.isEmpty() && !cells.get(0).isChecked()) {
-                        // the chosen folders are deleted and no other one is chosen
-                        return;
-                    }
-                    DailyDigest.setFolders(currentAccount, ids);
-                    listView.adapter.update(true);
-                })
-                .create());
     }
 
     private void fillDeviceItems(ArrayList<UItem> items) {
@@ -841,23 +694,13 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 item.textValue = NekoConfig.aiOpenAiVoiceModel;
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
-        } else if (id == digestRow) {
-            if (DailyDigest.isOn(currentAccount)) {
-                DailyDigest.turnOff();
-                listView.adapter.update(true);
-            } else {
-                confirmDigest();
+        } else if (id == addDigestRow) {
+            presentFragment(new NekoDigestSettingsActivity(DailyDigest.create(currentAccount)));
+        } else if (id > digestRows) {
+            var digest = DailyDigest.find(id - digestRows);
+            if (digest != null) {
+                presentFragment(new NekoDigestSettingsActivity(digest));
             }
-        } else if (id == digestTimeRow) {
-            AlertsCreator.createTimePickerDialog(getParentActivity(), LocaleController.getString(R.string.AiDigestTime), NekoConfig.aiDigestTime, 0, 24 * 60, time -> {
-                NekoConfig.setAiDigestTime(time % (24 * 60));
-                DailyDigest.reschedule();
-                listView.adapter.update(true);
-            }).show();
-        } else if (id == digestFoldersRow) {
-            showDigestFolders();
-        } else if (id == digestShowRow) {
-            DailyDigest.open(this);
         } else if (id == showButtonRow) {
             NekoConfig.toggleAiSummaryButton();
             item.checked = NekoConfig.aiSummaryButton;
@@ -873,56 +716,6 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
     private static String hostOf(String baseUrl) throws IOException {
         return AiProtocol.openAiUrl(baseUrl).host();
-    }
-
-    private void showInput(String title, String value, String hint, int inputType, boolean multiline, Runnable onDelete, Consumer<String> onSave) {
-        var context = getParentActivity();
-        if (context == null) {
-            return;
-        }
-        var editText = new EditTextBoldCursor(context);
-        editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        editText.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
-        editText.setHintColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider));
-        editText.setLineColors(
-                Theme.getColor(Theme.key_windowBackgroundWhiteInputField, resourcesProvider),
-                Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated, resourcesProvider),
-                Theme.getColor(Theme.key_text_RedRegular, resourcesProvider));
-        editText.setText(value == null ? "" : value);
-        if (hint != null) {
-            editText.setHintText(hint);
-        }
-        editText.setInputType(inputType);
-        editText.setSingleLine(!multiline);
-        if (multiline) {
-            editText.setMaxLines(6);
-        } else {
-            editText.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        }
-        editText.setFocusable(true);
-        editText.setBackground(null);
-        editText.setPadding(0, AndroidUtilities.dp(6), 0, AndroidUtilities.dp(6));
-        editText.setSelection(editText.length());
-
-        var container = new LinearLayout(context);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.addView(editText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
-
-        var builder = new AlertDialog.Builder(context, resourcesProvider)
-                .setTitle(title)
-                .setCustomViewOffset(0)
-                .setView(container)
-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .setPositiveButton(LocaleController.getString(R.string.OK), (d, which) -> {
-                    var text = editText.getText();
-                    onSave.accept(text == null ? "" : text.toString().trim());
-                });
-        if (onDelete != null) {
-            builder.setNeutralButton(LocaleController.getString(R.string.Delete), (d, which) -> onDelete.run());
-        }
-        showDialog(builder.create());
-        editText.requestFocus();
-        AndroidUtilities.showKeyboard(editText);
     }
 
     @Override

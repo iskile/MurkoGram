@@ -9,6 +9,8 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableString;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -29,8 +31,11 @@ import android.widget.TextView;
 import androidx.core.widget.NestedScrollView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserObject;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
@@ -40,14 +45,18 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.TextHelper;
+import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
+import java.util.Collection;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public class SummaryBottomSheet extends BottomSheet {
 
     private final TextView subtitleView;
     private final ImageView copyButton;
+    private boolean copyable = true;
     private final ImageView againButton;
     // for the messages that came after the summary
     private final TextView newerView;
@@ -65,6 +74,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private final ImageView askButton;
 
     private Consumer<String> askAction;
+    private Predicate<String> knownLinks = url -> false;
     private Runnable buttonAction;
     private Runnable moreAction;
     private Runnable againAction;
@@ -99,6 +109,51 @@ public class SummaryBottomSheet extends BottomSheet {
                 paint.setColor(paint.linkColor);
             }
         }
+    }
+
+    /** The name of a person, in the colour that it has in the chat. */
+    public static class PersonSpan extends ActionSpan {
+        private final int color;
+
+        PersonSpan(int color, Runnable action) {
+            super(false, action);
+            this.color = color;
+        }
+
+        @Override
+        public void updateDrawState(TextPaint paint) {
+            paint.setTypeface(AndroidUtilities.bold());
+            if (color != 0) {
+                paint.setColor(color);
+            }
+        }
+    }
+
+    /**
+     * Appends a line with the names of people in it.
+     *
+     * @param marked see {@link People#read}
+     */
+    static void appendNamed(SpannableStringBuilder text, String line, Collection<People.Person> people, boolean marked, BaseFragment fragment, Consumer<Long> onPerson) {
+        int offset = text.length();
+        var read = People.read(line, people, marked);
+        text.append(read.text());
+        for (var name : read.names()) {
+            long id = name.id();
+            var span = id == 0 ? new TypefaceSpan(AndroidUtilities.bold()) : new PersonSpan(getNameColor(fragment, id), () -> onPerson.accept(id));
+            text.setSpan(span, offset + name.start(), offset + name.end(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    /** The one that the name has in the chat, 0 if it is unknown. */
+    static int getNameColor(BaseFragment fragment, long id) {
+        var controller = fragment.getMessagesController();
+        int color = id > 0 ? UserObject.getColorId(controller.getUser(id)) : ChatObject.getColorId(controller.getChat(-id));
+        if (color < 7) {
+            return Theme.getColor(Theme.keys_avatar_nameInMessage[color], fragment.getResourceProvider());
+        }
+        var peerColor = controller.peerColors == null ? null : controller.peerColors.getColor(color);
+        return peerColor == null ? 0 : peerColor.getColor(0, fragment.getResourceProvider());
     }
 
     /** @param title what the text is about */
@@ -386,8 +441,13 @@ public class SummaryBottomSheet extends BottomSheet {
         setButton(false, R.string.Cancel, this::closeByUser);
     }
 
+    /** @param copyable false for a text that is only a hint, the next result is shown so */
+    public void setCopyable(boolean copyable) {
+        this.copyable = copyable;
+    }
+
     private void showActions(boolean result) {
-        copyButton.setVisibility(result && !noforwards ? View.VISIBLE : View.GONE);
+        copyButton.setVisibility(result && copyable && !noforwards ? View.VISIBLE : View.GONE);
         againButton.setVisibility(result && againAction != null ? View.VISIBLE : View.GONE);
         newerView.setVisibility(result && newerAction != null ? View.VISIBLE : View.GONE);
         askLayout.setVisibility(result && askAction != null ? View.VISIBLE : View.GONE);
@@ -458,6 +518,29 @@ public class SummaryBottomSheet extends BottomSheet {
         return scrollView == null || scrollView.getVisibility() != View.VISIBLE || !scrollView.canScrollVertically(-1);
     }
 
+    /** @param known tells whether a link of the text comes from the messages: another one can be a trick of one of them */
+    public void setKnownLinks(Predicate<String> known) {
+        knownLinks = known;
+    }
+
+    /** The beginning of a question, the user goes on with it. */
+    public void suggest(String words) {
+        askField.setText(words);
+        askField.setSelection(words.length());
+        askField.requestFocus();
+        AndroidUtilities.showKeyboard(askField);
+    }
+
+    /** The keyboard opens at once. */
+    public void focusAsk() {
+        askField.postDelayed(() -> {
+            if (askLayout.getVisibility() == View.VISIBLE) {
+                askField.requestFocus();
+                AndroidUtilities.showKeyboard(askField);
+            }
+        }, 250);
+    }
+
     private void showText(CharSequence text, CharSequence note, boolean links, int scrollTo) {
         progressLayout.setVisibility(View.GONE);
         // the text of an error comes from the server as is and gets no links
@@ -470,6 +553,9 @@ public class SummaryBottomSheet extends BottomSheet {
                 int end = spannable.getSpanEnd(span);
                 int flags = spannable.getSpanFlags(span);
                 spannable.removeSpan(span);
+                if (!knownLinks.test(spannable.subSequence(start, end).toString())) {
+                    continue;
+                }
                 spannable.setSpan(new URLSpan(span.getURL()) {
                     @Override
                     public void onClick(View widget) {

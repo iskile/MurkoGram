@@ -10,6 +10,7 @@ import com.google.mlkit.genai.prompt.Feature
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.ImagePart
 import com.google.mlkit.genai.prompt.ModelPreference
 import com.google.mlkit.genai.prompt.ModelReleaseStage
 import com.google.mlkit.genai.prompt.SystemInstruction
@@ -226,12 +227,12 @@ object AiCoreClient {
 
     /** Blocks until the model has answered. Worker thread. */
     @Throws(IOException::class)
-    internal fun execute(task: AiClient.Task, model: AiCoreModel, system: String, user: String): AiProtocol.Answer {
+    internal fun execute(task: AiClient.Task, model: AiCoreModel, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isInstalled) {
             throw RefusedException(LocaleController.getString(R.string.AiCoreMissing))
         }
         val request = scope.async {
-            withTimeoutOrNull(TIMEOUT_MS) { use(model) { ask(it, model, system, user) } }
+            withTimeoutOrNull(TIMEOUT_MS) { use(model) { ask(it, model, system, user, pictures) } }
                 ?: throw IOException(LocaleController.formatString(R.string.AiDeviceTimeout, resolve(model).title))
         }
         return runBlocking {
@@ -260,7 +261,7 @@ object AiCoreClient {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private suspend fun ask(client: GenerativeModel, model: AiCoreModel, system: String, user: String): AiProtocol.Answer {
+    private suspend fun ask(client: GenerativeModel, model: AiCoreModel, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
         val state = readState(client, model)
         setState(model, state)
         when (state.status) {
@@ -282,10 +283,14 @@ object AiCoreClient {
                 candidateCount = 1
                 maxOutputTokens = maxOutput
             }
-            return if (instruction) {
-                generateContentRequest(SystemInstruction(system), TextPart(user), options)
-            } else {
-                generateContentRequest(TextPart("$system\n\n$user"), options)
+            // no more than one picture goes there, see AiClient.Target
+            val picture = pictures.firstOrNull()?.let { ImagePart(it) }
+            val text = TextPart(if (instruction) user else "$system\n\n$user")
+            return when {
+                instruction && picture != null -> generateContentRequest(SystemInstruction(system), picture, text, options)
+                instruction -> generateContentRequest(SystemInstruction(system), text, options)
+                picture != null -> generateContentRequest(picture, text, options)
+                else -> generateContentRequest(text, options)
             }
         }
         // the length of the question was only estimated before

@@ -11,7 +11,6 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
@@ -21,13 +20,16 @@ import org.telegram.ui.Components.TypefaceSpan;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * Explains one message, or retells it if it is long, together with the article that it links to. The model is the one
- * chosen for this type of chats. The user can ask more about it.
+ * Explains one message, or a part of it, or retells it if it is long, together with its pictures and the article that it
+ * links to. The model is the one chosen for this type of chats. The user can ask more about it.
  */
 public final class MessageExplainer {
 
@@ -37,7 +39,10 @@ public final class MessageExplainer {
     // messages of the conversation before it
     private static final int BEFORE = 8;
     private static final int PROMPT_TEMPLATE_TOKENS = 100;
+    // of one picture for a model on the phone, at most
+    private static final int PICTURE_TOKENS = 300;
     private static final int MAX_SHORTENED = 3;
+    private static final int MAX_PICTURES = 4;
 
     // an explanation that was closed is shown again
     private static final Map<String, MessageExplainer> kept = new LinkedHashMap<>(16, 0.75f, true) {
@@ -64,15 +69,29 @@ public final class MessageExplainer {
     private final String language;
     private final String selfName;
     private final AiPrompts.Message message = new AiPrompts.Message();
+    // what the message says itself, without the marks of attachments
+    private final String caption;
     private final ArrayList<String> before = new ArrayList<>();
     private final boolean noforwards;
     private final ArrayList<Question> questions = new ArrayList<>();
     // the explanation itself, the first question
     private final Question explanation = new Question("");
     private AiClient.Target target;
+    // the user has a question of their own: the message is not explained first
+    private final boolean askOnly;
     // what has to be loaded first, null when it is
     private MessageObject voice;
     private String articleUrl;
+    private final ArrayList<PictureLoader.Picture> pictures = new ArrayList<>();
+    // what they are, for the model
+    private final ArrayList<String> descriptions = new ArrayList<>();
+    // the files of the pictures, null while they are not loaded; not kept without a window
+    private List<byte[]> files;
+    // the model sees no pictures
+    private boolean blind;
+    // people with one name have a number, as in SummaryPrompt
+    private final HashMap<String, ArrayList<Long>> names = new HashMap<>();
+    private final LinkedHashSet<People.Person> people = new LinkedHashSet<>();
     private String note = "";
 
     // null while the explanation is kept without a window
@@ -83,6 +102,7 @@ public final class MessageExplainer {
     private int requestToken;
     private AiClient.Task aiTask;
     private VoiceReader voiceReader;
+    private PictureLoader pictureLoader;
 
     static void forgetUser(long user) {
         kept.keySet().removeIf(key -> key.startsWith(user + "|"));
@@ -94,10 +114,11 @@ public final class MessageExplainer {
                 || !message.isSent() || DialogObject.isEncryptedDialog(message.getDialogId())) {
             return false;
         }
-        if (VoiceReader.Voice.canRead(message) || message.isPoll() || message.messageOwner.rich_message != null) {
-            return true;
-        }
-        var text = UnreadSummaryHelper.getText(message.messageOwner);
+        return VoiceReader.Voice.canRead(message) || message.isPoll() || message.messageOwner.rich_message != null
+                || PictureLoader.find(message) != null || hasWords(UnreadSummaryHelper.getText(message.messageOwner));
+    }
+
+    private static boolean hasWords(String text) {
         for (int i = 0; i < text.length(); i += Character.charCount(text.codePointAt(i))) {
             if (Character.isLetterOrDigit(text.codePointAt(i))) {
                 return true;
@@ -108,6 +129,14 @@ public final class MessageExplainer {
 
     /** @param messages the loaded messages of the chat */
     public static void explain(BaseFragment fragment, MessageObject message, List<MessageObject> messages) {
+        explain(fragment, message, messages, "", false);
+    }
+
+    /**
+     * @param selected the part of the message that the user has selected, empty for all of it
+     * @param ask      the user writes a question instead of getting the explanation
+     */
+    public static void explain(BaseFragment fragment, MessageObject message, List<MessageObject> messages, String selected, boolean ask) {
         if (fragment.getParentActivity() == null) {
             return;
         }
@@ -115,36 +144,39 @@ public final class MessageExplainer {
         if (!UnreadSummaryHelper.checkReady(fragment, target)) {
             return;
         }
-        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), message.getDialogId() + "|" + message.getId() + "|" + message.messageOwner.edit_date + "|" + target.key);
+        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), message.getDialogId() + "|" + message.getId() + "|" + message.messageOwner.edit_date + "|" + selected + "|" + ask + "|" + target.key);
         var explainer = kept.get(key);
-        if (explainer == null || explainer.explanation.answer == null) {
-            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, message, messages);
+        if (explainer == null || explainer.explanation.answer == null && explainer.questions.isEmpty()) {
+            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, message, messages, selected, ask);
             kept.put(key, explainer);
         }
         explainer.open(fragment);
     }
 
-    private MessageExplainer(int account, AiClient.Target target, MessageObject source, List<MessageObject> messages) {
+    private MessageExplainer(int account, AiClient.Target target, MessageObject source, List<MessageObject> messages, String selected, boolean ask) {
         this.account = account;
         this.target = target;
+        askOnly = ask;
+        message.selected = selected.trim();
         var controller = MessagesController.getInstance(account);
         long dialogId = source.getDialogId();
         var owner = source.messageOwner;
         noforwards = owner.noforwards || controller.isPeerNoForwards(dialogId);
         language = UnreadSummaryHelper.getLanguage();
         var self = UserConfig.getInstance(account).getCurrentUser();
-        selfName = self == null ? "" : UserObject.getUserName(self);
+        selfName = self == null ? "" : UnreadSummaryHelper.getPersonName(self);
 
         message.chat = UnreadSummaryHelper.getDialogTitle(controller, dialogId);
         message.type = UnreadSummaryHelper.getDialogType(controller, dialogId);
         String sender = getSender(source);
         title = sender.equals(message.chat) || source.isOut() ? message.chat : sender + " · " + message.chat;
-        message.sender = source.isOut() ? "the user" : sender;
+        message.sender = source.isOut() ? "the user" : getNumbered(source);
         String author = getForwardedFrom(source);
         if (!author.isEmpty()) {
             message.sender += ", forwarded from " + author;
         }
         message.text = getText(source);
+        caption = UnreadSummaryHelper.getText(source.messageOwner);
         if (VoiceReader.Voice.canRead(source)) {
             message.voice = true;
             voice = source;
@@ -155,7 +187,53 @@ public final class MessageExplainer {
                 articleUrl = page.url;
             }
         }
+        findPictures(source, messages);
         readConversation(source, messages);
+    }
+
+    /** Of the message or its album, then of the one that it replies to. */
+    private void findPictures(MessageObject source, List<MessageObject> messages) {
+        addPicture(source, "of the message");
+        if (source.getGroupId() != 0) {
+            var album = new ArrayList<MessageObject>();
+            for (var other : messages) {
+                if (other != null && other.getGroupId() == source.getGroupId() && other.getId() != source.getId() && other.getDialogId() == source.getDialogId()) {
+                    album.add(other);
+                }
+            }
+            Collections.sort(album, (a, b) -> Integer.compare(a.getId(), b.getId()));
+            for (var other : album) {
+                addPicture(other, "of the message");
+            }
+        }
+        addPicture(source.replyMessageObject, "of the message that it replies to");
+    }
+
+    private void addPicture(MessageObject owner, String of) {
+        var picture = pictures.size() >= MAX_PICTURES ? null : PictureLoader.find(owner);
+        if (picture != null) {
+            pictures.add(picture);
+            descriptions.add(switch (picture.kind()) {
+                case PHOTO -> "a photo ";
+                case STICKER -> "the sticker ";
+                case VIDEO -> "a frame from the beginning of the video ";
+                case PREVIEW -> "the preview of the link or the file ";
+            } + of);
+        }
+    }
+
+    /** The name for the model: another person with the same one gets a number. */
+    private String getNumbered(MessageObject message) {
+        String name = People.clean(SummaryPrompt.singleLine(getSender(message), 64));
+        var ids = names.computeIfAbsent(name.toLowerCase(Locale.ROOT), key -> new ArrayList<>());
+        long id = message.getFromChatId();
+        if (!ids.contains(id)) {
+            ids.add(id);
+        }
+        int number = ids.indexOf(id) + 1;
+        name = number > 1 ? name + " #" + number : name;
+        people.add(new People.Person(id, name));
+        return name;
     }
 
     private static String getText(MessageObject message) {
@@ -236,25 +314,39 @@ public final class MessageExplainer {
             text += " " + line.messageOwner.voiceTranscription;
         }
         if (!text.isEmpty()) {
-            before.add(prefix + (line.isOut() ? "the user" : getSender(line)) + ": " + text);
+            before.add(prefix + (line.isOut() ? "the user" : getNumbered(line)) + ": " + text);
         }
     }
 
     private void open(BaseFragment fragment) {
-        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.AiExplain), title);
+        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(askOnly ? R.string.AiExplainAsk : R.string.AiExplain), title);
         created.setOnDismissListener((Runnable) () -> close(created));
         created.setNoforwards(noforwards);
-        created.setOnAgain(this::again);
-        created.setOnAsk(LocaleController.getString(R.string.AiExplainAskHint), this::ask);
+        created.setOnAgain(askOnly ? null : this::again);
+        created.setOnAsk(LocaleController.getString(message.selected.isEmpty() ? R.string.AiExplainAskHint : R.string.AiExplainAskPart), this::ask);
+        created.setKnownLinks(this::isKnownLink);
         this.fragment = fragment;
         sheet = created;
         if (fragment.showDialog(created) == null) {
             close(created);
-        } else if (explanation.answer != null) {
+        } else if (explanation.answer != null || askOnly) {
             present(null);
+            if (questions.isEmpty() && askOnly) {
+                created.focusAsk();
+            }
         } else {
             start();
         }
+    }
+
+    /** Any other link is a mistake of the model, or a trick of a message. */
+    private boolean isKnownLink(String url) {
+        for (var line : before) {
+            if (AiLinks.isKnown(url, line)) {
+                return true;
+            }
+        }
+        return AiLinks.isKnown(url, message.text) || AiLinks.isKnown(url, message.article);
     }
 
     private void close(SummaryBottomSheet closed) {
@@ -268,6 +360,7 @@ public final class MessageExplainer {
         }
         sheet = null;
         fragment = null;
+        files = null;
     }
 
     private void cancel() {
@@ -285,27 +378,71 @@ public final class MessageExplainer {
             voiceReader.cancel();
             voiceReader = null;
         }
+        if (pictureLoader != null) {
+            pictureLoader.cancel();
+            pictureLoader = null;
+        }
     }
 
     private void again() {
         questions.clear();
         asking = null;
         explanation.answer = null;
+        blind = false;
         sheet.setAsking(false);
         start();
     }
 
-    /** What the message consists of, and then the explanation. */
+    /** What the message consists of, and then the answer. */
     private void start() {
         cancel();
         if (voice != null) {
             readVoice();
         } else if (articleUrl != null) {
             loadArticle();
+        } else if (files == null && !pictures.isEmpty() && !isBlind()) {
+            loadPictures();
         } else {
-            sheet.showLoading(getStatus(R.string.AiExplaining));
-            request(explanation, 0);
+            showProgress(getStatus(R.string.AiExplaining));
+            request(asking == null ? explanation : asking, 0);
         }
+    }
+
+    /** A question is answered below what is already in the window. */
+    private void showProgress(String status) {
+        if (asking == null) {
+            sheet.showLoading(status);
+        }
+    }
+
+    private void showError(String error) {
+        if (asking == null) {
+            sheet.showError(error, this::start);
+            return;
+        }
+        var question = asking;
+        question.error = error;
+        asking = null;
+        sheet.setAsking(false);
+        present(question);
+    }
+
+    private boolean isBlind() {
+        return blind || target.maxPictures == 0;
+    }
+
+    private void loadPictures() {
+        showProgress(LocaleController.getString(R.string.AiExplainLoadingPictures));
+        pictureLoader = new PictureLoader(account, pictures, target.pictureSize, loaded -> {
+            pictureLoader = null;
+            files = loaded;
+            start();
+        });
+    }
+
+    /** There is something to explain besides the pictures. */
+    private boolean hasText() {
+        return message.voice || !message.article.isEmpty() || !message.selected.isEmpty() || hasWords(caption);
     }
 
     private String getStatus(int text) {
@@ -314,13 +451,13 @@ public final class MessageExplainer {
     }
 
     private void readVoice() {
-        sheet.showLoading(LocaleController.formatString(R.string.AiVoicesProgress, 0, 1));
+        showProgress(LocaleController.formatString(R.string.AiVoicesProgress, 0, 1));
         var one = new VoiceReader.Voice(voice, target.isDevice);
         voiceReader = new VoiceReader(account, Collections.singletonList(one), (done, total) -> {
         }, lost -> {
             voiceReader = null;
             if (TextUtils.isEmpty(one.text)) {
-                sheet.showError(LocaleController.getString(one.text == null ? R.string.AiExplainNoText : R.string.AiExplainNoSpeech), this::start);
+                showError(LocaleController.getString(one.text == null ? R.string.AiExplainNoText : R.string.AiExplainNoSpeech));
                 return;
             }
             message.text = voice.messageOwner.message == null ? one.text : (one.text + "\n" + voice.messageOwner.message).trim();
@@ -332,7 +469,7 @@ public final class MessageExplainer {
 
     /** The message has only the beginning of a long article. */
     private void loadArticle() {
-        sheet.showLoading(LocaleController.getString(R.string.AiExplainLoadingArticle));
+        showProgress(LocaleController.getString(R.string.AiExplainLoadingArticle));
         var request = new TLRPC.TL_messages_getWebPage();
         request.url = articleUrl;
         int current = generation;
@@ -351,7 +488,7 @@ public final class MessageExplainer {
     }
 
     private void ask(String text) {
-        if (asking != null || sheet == null || explanation.answer == null) {
+        if (asking != null || sheet == null || explanation.answer == null && !askOnly) {
             return;
         }
         var question = new Question(text);
@@ -364,14 +501,18 @@ public final class MessageExplainer {
             return;
         }
         asking = question;
+        question.error = null;
         sheet.setAsking(true);
-        request(question, 0);
         present(question);
+        // the voice message or the pictures can still be unknown
+        start();
     }
 
     private ArrayList<AiPrompts.Asked> getAsked(Question last) {
         var asked = new ArrayList<AiPrompts.Asked>();
-        asked.add(new AiPrompts.Asked("Explain the message.", explanation.answer));
+        if (explanation.answer != null) {
+            asked.add(new AiPrompts.Asked("Explain it.", explanation.answer));
+        }
         for (var question : questions) {
             if (question == last) {
                 break;
@@ -387,6 +528,20 @@ public final class MessageExplainer {
         cancel();
         question.error = null;
         question.planLimit = false;
+        var attached = new ArrayList<byte[]>();
+        message.pictures.clear();
+        for (int i = 0; files != null && !isBlind() && i < files.size() && attached.size() < target.maxPictures; i++) {
+            if (files.get(i) != null) {
+                attached.add(files.get(i));
+                message.pictures.add(descriptions.get(i));
+            }
+        }
+        if (attached.isEmpty() && !pictures.isEmpty() && !hasText()) {
+            // the model would only guess
+            showError(isBlind() ? LocaleController.formatString(R.string.AiExplainNoPictures, target.getTitle()) : LocaleController.getString(R.string.AiExplainPicturesLost));
+            return;
+        }
+        boolean unseen = attached.isEmpty() && !pictures.isEmpty();
         String system = AiPrompts.explain(language, selfName);
         String more = question == explanation ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         int maxTokens = target.getMaxPromptTokens();
@@ -397,7 +552,7 @@ public final class MessageExplainer {
             if (target.isDevice) {
                 prompt = SummaryPrompt.basicPlane(prompt);
             }
-            if (maxTokens == 0 || chars <= MIN_CHARS || SummaryPrompt.estimateTokens(system) + SummaryPrompt.estimateTokens(prompt) + PROMPT_TEMPLATE_TOKENS <= maxTokens) {
+            if (maxTokens == 0 || chars <= MIN_CHARS || SummaryPrompt.estimateTokens(system) + SummaryPrompt.estimateTokens(prompt) + PROMPT_TEMPLATE_TOKENS + attached.size() * PICTURE_TOKENS <= maxTokens) {
                 break;
             }
             chars = Math.max(MIN_CHARS, Math.min(chars, message.text.length() + message.article.length()) * 4 / 5);
@@ -406,7 +561,7 @@ public final class MessageExplainer {
         int tokens = SummaryPrompt.estimateTokens(system) + SummaryPrompt.estimateTokens(prompt);
         var asked = target;
         int current = generation;
-        aiTask = AiClient.complete(asked, system, prompt, (answer, error) -> {
+        aiTask = AiClient.complete(asked, system, prompt, attached, (answer, error) -> {
             if (current != generation) {
                 return;
             }
@@ -414,6 +569,11 @@ public final class MessageExplainer {
             if (error instanceof AiProtocol.TooLongException tooLong && !asked.isDevice && shortened < MAX_SHORTENED) {
                 asked.learn(tooLong, tokens);
                 request(question, shortened + 1);
+                return;
+            }
+            if (error instanceof AiProtocol.PicturesException && !attached.isEmpty() && hasText()) {
+                blind = true;
+                request(question, 0);
                 return;
             }
             if (error instanceof AiCoreClient.BlockedException) {
@@ -429,12 +589,17 @@ public final class MessageExplainer {
                 question.planLimit = error instanceof ChatGptClient.LimitException;
                 String text = error == null ? null : error.getLocalizedMessage();
                 question.error = TextUtils.isEmpty(text) ? LocaleController.getString(R.string.ErrorOccurred) : text;
+                if (error instanceof AiProtocol.PicturesException && !attached.isEmpty()) {
+                    // there is nothing but the pictures
+                    question.error = LocaleController.formatString(R.string.AiExplainNoPictures, asked.getTitle()) + "\n" + question.error;
+                }
             } else {
                 question.answer = AiPrompts.withoutMarkdown(answer.getText()).trim();
                 if (question == explanation) {
                     note = "";
                     addNote(isPart ? LocaleController.getString(R.string.AiExplainPart) : null);
                     addNote(answer.getCut() ? LocaleController.getString(R.string.AiSummaryCut) : null);
+                    addNote(unseen ? LocaleController.formatString(isBlind() ? R.string.AiExplainBlind : R.string.AiExplainPicturesLeft, asked.getTitle()) : null);
                     addNote(asked.isDevice ? LocaleController.formatString(R.string.AiExplainByDevice, asked.getDestination()) : null);
                 }
             }
@@ -462,10 +627,18 @@ public final class MessageExplainer {
 
     /** @param scrollTo the question to show, null to stay */
     private void present(Question scrollTo) {
-        var text = new SpannableStringBuilder(explanation.answer);
+        var text = new SpannableStringBuilder();
+        if (!message.selected.isEmpty()) {
+            text.append("«").append(message.selected).append("»");
+            text.setSpan(new TypefaceSpan(null, AndroidUtilities.dp(14), Theme.key_dialogTextGray2, fragment.getResourceProvider()), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (explanation.answer != null) {
+            text.append(text.length() == 0 ? "" : "\n\n");
+            appendAnswer(text, explanation.answer);
+        }
         int offset = -1;
         for (var question : questions) {
-            text.append("\n\n");
+            text.append(text.length() == 0 ? "" : "\n\n");
             if (question == scrollTo) {
                 offset = text.length();
             }
@@ -482,10 +655,21 @@ public final class MessageExplainer {
                 appendAction(text, R.string.Retry, () -> ask(question));
                 appendPlanUsage(text, question);
             } else {
-                text.append(question.answer);
+                appendAnswer(text, question.answer);
             }
         }
+        sheet.setCopyable(explanation.answer != null || !questions.isEmpty());
         sheet.showResult(text, note, null, null, offset);
+    }
+
+    private void appendAnswer(SpannableStringBuilder text, String answer) {
+        SummaryBottomSheet.appendNamed(text, answer, people, People.isMarked(answer), fragment, id -> {
+            var from = fragment;
+            if (from != null) {
+                sheet.dismiss();
+                UnreadSummaryHelper.openProfile(from, id);
+            }
+        });
     }
 
     private void appendPlanUsage(SpannableStringBuilder text, Question question) {

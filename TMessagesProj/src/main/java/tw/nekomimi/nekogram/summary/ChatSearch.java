@@ -62,6 +62,9 @@ final class ChatSearch implements MessageSearch {
     private final String selfName;
     private final String question;
     private final String earlier;
+    // the time that the user has chosen, 0 without a limit
+    private final int from;
+    private final int to;
     private final Listener listener;
 
     private final HashMap<Integer, TLRPC.Message> messages = new HashMap<>();
@@ -88,7 +91,7 @@ final class ChatSearch implements MessageSearch {
     private AiClient.Task aiTask;
     private boolean cancelled;
 
-    ChatSearch(int account, AiClient.Target target, long dialogId, long topicId, String title, String type, String selfName, String question, String earlier, Listener listener) {
+    ChatSearch(int account, AiClient.Target target, long dialogId, long topicId, String title, String type, String selfName, String question, String earlier, int from, int to, Listener listener) {
         this.account = account;
         this.target = target;
         this.dialogId = dialogId;
@@ -98,6 +101,8 @@ final class ChatSearch implements MessageSearch {
         this.selfName = selfName;
         this.question = question;
         this.earlier = earlier;
+        this.from = from;
+        this.to = to;
         this.listener = listener;
         maxWords = target.isDevice ? 5 : SearchPlan.MAX_WORDS;
         maxHits = target.isDevice ? 12 : 48;
@@ -168,9 +173,15 @@ final class ChatSearch implements MessageSearch {
         lastError = null;
         if (round == 1) {
             listener.onProgress(LocaleController.getString(R.string.AiAskPlanning));
-            request(getHistory(0, 0, 0, PAGE), found -> {
-                for (var message : found) {
-                    latest.add(message.id);
+            request(getHistory(0, to, 0, PAGE), found -> {
+                for (var message : new ArrayList<>(found)) {
+                    if (isInTime(message)) {
+                        latest.add(message.id);
+                    } else {
+                        // what is older is not needed
+                        complete |= message.date < from;
+                        found.remove(message);
+                    }
                 }
                 if (complete && !found.isEmpty() && fits(found)) {
                     // the model gets the whole chat
@@ -241,6 +252,7 @@ final class ChatSearch implements MessageSearch {
                 return;
             }
             plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, names, words, TimeZone.getDefault());
+            plan.limit(from, to);
             findPeople();
         });
     }
@@ -474,6 +486,10 @@ final class ChatSearch implements MessageSearch {
         next();
     }
 
+    private boolean isInTime(TLRPC.Message message) {
+        return message.date >= from && (to == 0 || message.date < to);
+    }
+
     private void addLatest(int count, int after) {
         for (int i = 0; i < Math.min(count, latest.size()); i++) {
             int id = latest.get(i);
@@ -496,6 +512,8 @@ final class ChatSearch implements MessageSearch {
             // the last hope
             addLatest(maxLatest, 0);
         }
+        // also around a found one, and what it replies to
+        chosen.keySet().removeIf(id -> !isInTime(messages.get(id)));
         var result = new TLRPC.TL_messages_messages();
         var ids = new ArrayList<>(chosen.keySet());
         Collections.sort(ids);

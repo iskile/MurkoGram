@@ -19,6 +19,10 @@ public final class Digest {
 
     public static final int DEFAULT_TIME = 8 * 60;
     static final int MAX_NAME = 64;
+    /** The id of a digest that is not saved: of the posts that a search has found. */
+    static final int ONCE = 0;
+    /** Of a digest that is made with a search: there is nothing unread to begin with. */
+    static final Period SEARCH_PERIOD = Period.ofLast(Period.DAY);
     private static final int MAX_TAGS = 5;
     private static final int MAX_REACHED = 400;
 
@@ -41,6 +45,12 @@ public final class Digest {
     /** Hashtags without the sign, with spaces between them. */
     public String tags = "";
     public boolean pictures = true;
+    /** One point for what several chats write about the same thing, and not one chat after another. */
+    public boolean topics = true;
+    /** The only thing it is about, empty for everything. */
+    public String query = "";
+    /** Null for the unread messages. */
+    public Period period;
     /** The last post: a tap on the notification opens it. */
     public int posted;
     /** The post is being sent. After a restart of the app it must not be sent again. */
@@ -112,6 +122,20 @@ public final class Digest {
         return chats.isEmpty() && folders.isEmpty();
     }
 
+    /** One subject in all the channels: the posts are found by words, and not chat by chat. */
+    public boolean isSearch() {
+        return !query.isEmpty() && isAboutAll();
+    }
+
+    /** Null for the unread messages, or for the posts of all the time if the digest is made only once. */
+    public Period getPeriod() {
+        return period == null && isSearch() && id != ONCE ? SEARCH_PERIOD : period;
+    }
+
+    public void setQuery(String text) {
+        query = text.length() > AiPrompts.MAX_QUESTION_CHARS ? text.substring(0, AiPrompts.MAX_QUESTION_CHARS).trim() : text.trim();
+    }
+
     static int nextId(List<Digest> digests) {
         int id = 0;
         for (var digest : digests) {
@@ -137,6 +161,9 @@ public final class Digest {
                         .put("postTopic", digest.postTopic)
                         .put("tags", digest.tags)
                         .put("pictures", digest.pictures)
+                        .put("topics", digest.topics)
+                        .put("query", digest.query)
+                        .put("period", digest.period == null ? "" : digest.period.write())
                         .put("posted", digest.posted)
                         .put("posting", digest.posting)
                         .put("reached", new JSONObject(digest.reached)));
@@ -184,6 +211,9 @@ public final class Digest {
             digest.postTopic = json.optLong("postTopic");
             digest.tags = json.optString("tags");
             digest.pictures = json.optBoolean("pictures", true);
+            digest.topics = json.optBoolean("topics", true);
+            digest.query = json.optString("query");
+            digest.period = Period.read(json.optString("period"));
             digest.posted = json.optInt("posted");
             digest.posting = json.optBoolean("posting");
             var reached = json.optJSONObject("reached");

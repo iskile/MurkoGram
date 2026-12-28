@@ -27,6 +27,9 @@ public class DigestTest {
         digest.tags = "news ранок";
         digest.pictures = false;
         digest.posted = 345;
+        digest.topics = false;
+        digest.setQuery(" новини \"Києва\" ");
+        digest.period = Period.ofLast(2 * Period.DAY);
         var other = new Digest(1, 6);
 
         var read = Digest.read(Digest.write(List.of(digest, other)));
@@ -39,12 +42,34 @@ public class DigestTest {
         assertEquals("#news #ранок", copy.getHashtags());
         assertTrue(copy.isPosted());
         assertFalse(copy.isAboutAll());
+        assertFalse(copy.topics);
+        assertEquals("новини \"Києва\"", copy.query);
+        assertEquals(digest.period, copy.getPeriod());
+        // from the chosen chats and not from all the channels
+        assertFalse(copy.isSearch());
 
         assertEquals(Digest.DEFAULT_TIME, read.get(1).minutes);
         assertTrue(read.get(1).isAboutAll());
         assertTrue(read.get(1).pictures);
         assertFalse(read.get(1).on);
         assertEquals("", read.get(1).getHashtags());
+        assertTrue(read.get(1).topics);
+        assertFalse(read.get(1).isSearch());
+        assertNull(read.get(1).getPeriod());
+    }
+
+    @Test
+    public void searchHasAPeriod() {
+        var digest = new Digest(4, 1);
+        digest.setQuery("я".repeat(5000));
+        assertEquals(AiPrompts.MAX_QUESTION_CHARS, digest.query.length());
+        assertTrue(digest.isSearch());
+        assertEquals(Period.ofLast(Period.DAY), digest.getPeriod());
+        digest.period = Period.ofLast(Period.HOUR);
+        assertEquals(Period.ofLast(Period.HOUR), digest.getPeriod());
+        var once = new Digest(Digest.ONCE, 1);
+        once.setQuery("Київ");
+        assertNull(once.getPeriod());
     }
 
     @Test

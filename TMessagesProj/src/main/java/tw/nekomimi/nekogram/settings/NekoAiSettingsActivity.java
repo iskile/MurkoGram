@@ -69,6 +69,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int instructionsRow = rowId++;
     private final int skipMutedRow = rowId++;
     private final int skipPostsRow = rowId++;
+    private final int skipAdsRow = rowId++;
+    private final int byTopicsRow = rowId++;
     private final int voicesRow = rowId++;
     private final int voiceModelRow = rowId++;
     private final int showButtonRow = rowId++;
@@ -335,6 +337,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
         items.add(TextSettingsCellFactory.of(languageRow, LocaleController.getString(R.string.AiSummaryLanguage), NekoLanguagesSelectActivity.getName(NekoConfig.aiSummaryLanguage)).slug("aiSummaryLanguage"));
         items.add(TextSettingsCellFactory.of(instructionsRow, LocaleController.getString(R.string.AiSummaryInstructions), getInstructionsValue()).slug("aiSummaryInstructions"));
+        if (DailyDigest.canGoByTopics(DailyDigest.getTargets())) {
+            items.add(UItem.asCheck(byTopicsRow, LocaleController.getString(R.string.AiSummaryByTopics), LocaleController.getString(R.string.AiSummaryByTopicsAbout)).slug("aiSummaryByTopics").setChecked(NekoConfig.aiSummaryByTopics));
+        }
+        items.add(UItem.asCheck(skipAdsRow, LocaleController.getString(R.string.AiSummarySkipAds), LocaleController.getString(R.string.AiSummarySkipAdsAbout)).slug("aiSummarySkipAds").setChecked(NekoConfig.aiSummarySkipAds));
         items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted), LocaleController.getString(R.string.AiSummarySkipMutedAbout)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
         items.add(UItem.asCheck(skipPostsRow, LocaleController.getString(R.string.AiSummarySkipPosts), LocaleController.getString(R.string.AiSummarySkipPostsAbout)).slug("aiSummarySkipPosts").setChecked(NekoConfig.aiSummarySkipPosts));
         items.add(UItem.asCheck(voicesRow, LocaleController.getString(R.string.AiSummaryVoices)).slug("aiSummaryVoices").setChecked(NekoConfig.aiSummaryVoices));
@@ -687,6 +693,18 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             item.checked = NekoConfig.aiSummarySkipMuted;
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipMuted);
+            }
+        } else if (id == skipAdsRow) {
+            NekoConfig.toggleAiSummarySkipAds();
+            item.checked = NekoConfig.aiSummarySkipAds;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipAds);
+            }
+        } else if (id == byTopicsRow) {
+            NekoConfig.toggleAiSummaryByTopics();
+            item.checked = NekoConfig.aiSummaryByTopics;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiSummaryByTopics);
             }
         } else if (id == skipPostsRow) {
             NekoConfig.toggleAiSummarySkipPosts();

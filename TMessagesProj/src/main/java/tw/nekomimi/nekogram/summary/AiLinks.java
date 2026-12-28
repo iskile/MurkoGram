@@ -21,6 +21,7 @@ final class AiLinks {
     private static final Pattern SCHEME = Pattern.compile("^[a-z][a-z0-9+.-]*://");
     /** With a scheme, or a name with a dot in it. */
     private static final Pattern LINK = Pattern.compile("(?i)(?:[a-z][a-z0-9+.-]*://|mailto:|tel:)\\S+|[\\p{L}\\p{N}_%+@-]+(?:\\.[\\p{L}\\p{N}_-]+)*\\.\\p{L}{2,}(?:[:/?#]\\S*)?");
+    private static final Pattern INVITATION = Pattern.compile("(?i)[a-z]://|\\.\\p{L}{2,}/\\S|(?<![\\p{L}\\p{N}])@[a-z]\\w{3,}");
     private static final Pattern SIGN = Pattern.compile("(?<![\\p{L}\\p{N}_/])([@#$/])(?=[\\p{L}\\p{N}_])");
 
     private AiLinks() {
@@ -39,6 +40,11 @@ final class AiLinks {
             }
         }
         return false;
+    }
+
+    /** Leads somewhere: an address with a path, or somebody's name. "News.ua" alone can be the title of a chat. */
+    static boolean isInvitation(String text) {
+        return INVITATION.matcher(text).find();
     }
 
     private static String normalize(String url) {

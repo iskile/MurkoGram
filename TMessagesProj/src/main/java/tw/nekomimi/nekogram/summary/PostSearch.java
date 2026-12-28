@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.TimeZone;
+import java.util.function.Predicate;
 
 import tw.nekomimi.nekogram.NekoConfig;
 
@@ -68,6 +69,9 @@ final class PostSearch implements MessageSearch {
     // what is new is not older, if there is something
     private static final int NEW_SECONDS = 7 * 24 * 60 * 60;
     private static final int MAX_SHOWN_CHARS = 400;
+    // a digest tells about all of them, an answer needs only the best ones
+    private static final int DIGEST_FOUND_BY_WORDS = 100;
+    private static final int DIGEST_POSTS = 150;
 
     private final int account;
     private final AiClient.Target target;
@@ -75,7 +79,12 @@ final class PostSearch implements MessageSearch {
     private final String earlier;
     private final Listener listener;
     private final int maxWords;
-    private final int maxPosts;
+    private int maxPosts;
+    private int foundByWords = FOUND_BY_WORDS;
+    // the time that the user has chosen, 0 without a limit
+    private final int from;
+    private final int to;
+    private Predicate<TLRPC.Message> wanted = message -> true;
 
     // of this round
     private final LinkedHashMap<Key, Found> found = new LinkedHashMap<>();
@@ -96,14 +105,26 @@ final class PostSearch implements MessageSearch {
     private boolean comparing;
     private boolean cancelled;
 
-    PostSearch(int account, AiClient.Target target, String question, String earlier, Listener listener) {
+    PostSearch(int account, AiClient.Target target, String question, String earlier, int from, int to, Listener listener) {
         this.account = account;
         this.target = target;
         this.question = question;
         this.earlier = earlier;
+        this.from = from;
+        this.to = to;
         this.listener = listener;
         maxWords = target.isDevice ? 5 : SearchPlan.MAX_WORDS;
         maxPosts = target.isDevice ? 10 : 40;
+    }
+
+    /** @param wanted leaves out the posts that the digest is not about */
+    PostSearch forDigest(Predicate<TLRPC.Message> wanted) {
+        this.wanted = wanted;
+        if (!target.isDevice) {
+            maxPosts = DIGEST_POSTS;
+        }
+        foundByWords = DIGEST_FOUND_BY_WORDS;
+        return this;
     }
 
     /** The best ones first. */
@@ -176,6 +197,7 @@ final class PostSearch implements MessageSearch {
                 return;
             }
             plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, Collections.emptyList(), words, TimeZone.getDefault());
+            plan.limit(from, to);
             if (plan.words.isEmpty() && words.isEmpty()) {
                 plan.addWordsOf(question);
             }
@@ -203,7 +225,7 @@ final class PostSearch implements MessageSearch {
         request.min_date = plan.after;
         request.max_date = plan.before;
         request.offset_peer = new TLRPC.TL_inputPeerEmpty();
-        request.limit = FOUND_BY_WORDS;
+        request.limit = foundByWords;
         requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (cancelled) {
                 return;
@@ -234,7 +256,7 @@ final class PostSearch implements MessageSearch {
             long dialogId = MessageObject.getDialogId(message);
             String text = UnreadSummaryHelper.getText(message);
             var key = new Key(dialogId, message.id);
-            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && message.date >= plan.after && (plan.before == 0 || message.date < plan.before)) {
+            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && message.date >= plan.after && (plan.before == 0 || message.date < plan.before) && wanted.test(message)) {
                 found.computeIfAbsent(key, k -> new Found(message, dialogId, text)).score++;
             }
         }

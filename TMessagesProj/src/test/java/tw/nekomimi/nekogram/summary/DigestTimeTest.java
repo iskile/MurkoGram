@@ -43,6 +43,15 @@ public class DigestTimeTest {
     }
 
     @Test
+    public void lateOneGoesBackFromItsHour() {
+        assertEquals(0, DigestTime.getDelay(time(5, 10, 8, 0), EIGHT, KYIV));
+        assertEquals(5 * 60 * 60 * 1000L, DigestTime.getDelay(time(5, 10, 13, 0), EIGHT, KYIV));
+        // over midnight, and over the change of the clocks
+        assertEquals(2 * 60 * 60 * 1000L, DigestTime.getDelay(time(5, 11, 1, 0), 23 * 60, KYIV));
+        assertEquals(5 * 60 * 60 * 1000L, DigestTime.getDelay(time(3, 29, 5, 0), 23 * 60, KYIV));
+    }
+
+    @Test
     public void theHourStaysWhenTheClocksChange() {
         assertEquals(time(3, 29, 8, 0), DigestTime.next(time(3, 28, 9, 0), EIGHT, time(3, 28, 8, 0), KYIV));
         assertEquals(23 * 60 * 60 * 1000L, time(3, 29, 8, 0) - time(3, 28, 8, 0));

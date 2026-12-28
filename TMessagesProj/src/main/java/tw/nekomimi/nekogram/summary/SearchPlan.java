@@ -31,6 +31,7 @@ final class SearchPlan {
     private static final int FURTHER = 3;
 
     private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|FROM|AFTER|BEFORE|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
+    private static final Pattern TIME = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})(?:[ T]+(\\d{1,2}:\\d{2}))?");
     private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
 
     /** One or two words each, the most telling ones first. */
@@ -51,14 +52,18 @@ final class SearchPlan {
         prompt.append("the subject of the question, its synonyms and short forms, in every language of the chat, never the words that only ask. ");
         prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: проєкт; проєкту; project\n");
         prompt.append("FROM: the names of the people whose own messages are needed, separated by \";\", only if the question names them; otherwise -\n");
-        prompt.append("AFTER: the first day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
-        prompt.append("BEFORE: the last day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
+        appendTime(prompt);
         prompt.append("LATEST: yes if the question is about what is new, last or going on now; otherwise no\n");
         var name = SummaryPrompt.singleLine(selfName, 64).replace('"', '\'');
         if (!name.isEmpty()) {
             prompt.append("The user is called \"").append(name).append("\" in the chat.\n");
         }
         return prompt.append(SummaryPrompt.protect("The messages, the names and the title of the chat")).toString().trim();
+    }
+
+    private static void appendTime(StringBuilder prompt) {
+        prompt.append("AFTER: the first day as YYYY-MM-DD, or YYYY-MM-DD HH:MM if the question tells hours or minutes, only if the question tells a time; otherwise -\n");
+        prompt.append("BEFORE: the last day in the same form, only if the question tells when the time ends; otherwise -\n");
     }
 
     /** As {@link #system}, for the posts of all the channels of the user. */
@@ -70,8 +75,7 @@ final class SearchPlan {
         prompt.append("Write them as an author of such a post would, not as the question does: other names of the subject, synonyms, short and official forms, the place, the people. ");
         prompt.append("Most of them in the language of the question, one or two in another language that the news about it is written in. ");
         prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: новий міст; моста відкрили; міст Поділ; рух мостом\n");
-        prompt.append("AFTER: the first day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
-        prompt.append("BEFORE: the last day as YYYY-MM-DD, only if the question tells a time; otherwise -\n");
+        appendTime(prompt);
         prompt.append("LATEST: yes if the question is about what is new, last or going on now; otherwise no");
         return prompt.toString();
     }
@@ -136,11 +140,8 @@ final class SearchPlan {
         }
         addAll(plan.words, get(answer, "WORDS"), tried, MAX_WORDS);
         addAll(plan.people, People.plain(get(answer, "FROM")), Collections.emptyList(), MAX_PEOPLE);
-        plan.after = getDay(get(answer, "AFTER"), timeZone);
-        plan.before = getDay(get(answer, "BEFORE"), timeZone);
-        if (plan.before > 0) {
-            plan.before += DAY;
-        }
+        plan.after = getTime(get(answer, "AFTER"), timeZone, false);
+        plan.before = getTime(get(answer, "BEFORE"), timeZone, true);
         if (plan.after > 0 && plan.before > 0 && plan.after >= plan.before) {
             plan.after = plan.before = 0;
         }
@@ -216,17 +217,38 @@ final class SearchPlan {
         return false;
     }
 
-    private static int getDay(String value, TimeZone timeZone) {
-        var matcher = Pattern.compile("\\d{4}-\\d{2}-\\d{2}").matcher(value);
+    /**
+     * Only inside of the time that the user has chosen.
+     *
+     * @param from 0 without a limit
+     * @param to   the first second after it, 0 without a limit
+     */
+    void limit(int from, int to) {
+        after = Math.max(after, from);
+        before = before == 0 ? to : to == 0 ? before : Math.min(before, to);
+        if (before > 0 && after >= before) {
+            // the question is about another time, the choice is newer
+            after = from;
+            before = to;
+        }
+    }
+
+    /** @param end the moment after it: a day without an hour is a whole one */
+    private static int getTime(String value, TimeZone timeZone, boolean end) {
+        var matcher = TIME.matcher(value);
         if (!matcher.find()) {
             return 0;
         }
+        boolean exact = matcher.group(2) != null;
         try {
-            var format = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            var format = new SimpleDateFormat(exact ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd", Locale.US);
             format.setTimeZone(timeZone);
             format.setLenient(false);
-            long time = format.parse(matcher.group()).getTime() / 1000;
-            return time > 0 && time < Integer.MAX_VALUE - DAY ? (int) time : 0;
+            long time = format.parse(exact ? matcher.group(1) + " " + matcher.group(2) : matcher.group(1)).getTime() / 1000;
+            if (time <= 0 || time >= Integer.MAX_VALUE - DAY) {
+                return 0;
+            }
+            return (int) time + (end ? exact ? 60 : DAY : 0);
         } catch (ParseException e) {
             return 0;
         }

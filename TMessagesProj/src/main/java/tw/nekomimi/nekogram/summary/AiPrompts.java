@@ -52,6 +52,16 @@ public class AiPrompts {
         return "The message was written on " + format(DAY_FORMAT, date, timeZone) + " at " + format("HH:mm", date, timeZone) + ".\n";
     }
 
+    /**
+     * The user has chosen the time that a question is about, see {@link Period}.
+     *
+     * @param to 0 until now
+     */
+    public static String limited(long from, long to, TimeZone timeZone) {
+        String format = DAY_FORMAT + " HH:mm";
+        return "The user asks only about the time from " + format(format, from, timeZone) + " to " + (to == 0 ? "now" : format(format, to, timeZone)) + ", and all the messages are from it.\n";
+    }
+
     private static String format(String pattern, long date, TimeZone timeZone) {
         var format = new SimpleDateFormat(pattern, Locale.US);
         format.setTimeZone(timeZone);

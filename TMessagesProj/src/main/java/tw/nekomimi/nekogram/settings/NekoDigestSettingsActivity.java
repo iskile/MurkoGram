@@ -38,6 +38,7 @@ import java.util.LinkedHashSet;
 
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.Digest;
+import tw.nekomimi.nekogram.summary.PeriodPicker;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 
 /** One of the daily digests: what it is about, when it comes and where to. */
@@ -50,6 +51,9 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     private final int timeRow = rowId++;
     private final int chatsRow = rowId++;
     private final int foldersRow = rowId++;
+    private final int queryRow = rowId++;
+    private final int periodRow = rowId++;
+    private final int topicsRow = rowId++;
     private final int postRow = rowId++;
     private final int tagsRow = rowId++;
     private final int picturesRow = rowId++;
@@ -58,9 +62,29 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     private final int deleteRow = rowId++;
 
     private AlertDialog creating;
+    // the last known one, see save()
+    private boolean search;
+    // ask as soon as the screen is there
+    private boolean confirms;
 
     public NekoDigestSettingsActivity(Digest digest) {
         this.digest = digest;
+        search = digest.isSearch();
+    }
+
+    /** The user wants to have it, only the time and the models are to be confirmed. */
+    public NekoDigestSettingsActivity turnOnAtOnce() {
+        confirms = true;
+        return this;
+    }
+
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        super.onTransitionAnimationEnd(isOpen, backward);
+        if (isOpen && confirms) {
+            confirms = false;
+            confirm();
+        }
     }
 
     @Override
@@ -85,11 +109,16 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigestSources)));
-        items.add(TextDetailSettingsCellFactory.of(chatsRow, LocaleController.getString(R.string.AiDigestChats), getChats(currentAccount, digest)));
+        items.add(TextDetailSettingsCellFactory.of(queryRow, LocaleController.getString(R.string.AiDigestQuery), digest.query.isEmpty() ? LocaleController.getString(R.string.AiDigestQueryNone) : digest.query));
+        items.add(TextDetailSettingsCellFactory.of(chatsRow, LocaleController.getString(R.string.AiDigestChats), digest.isSearch() ? LocaleController.getString(R.string.AiDigestSearch) : getChats(currentAccount, digest)));
         if (!getFolders().isEmpty()) {
             items.add(TextDetailSettingsCellFactory.of(foldersRow, LocaleController.getString(R.string.AiDigestFolders), getFolderNames(currentAccount, digest)));
         }
-        items.add(UItem.asShadow(LocaleController.getString(R.string.AiDigestSourcesAbout)));
+        items.add(TextDetailSettingsCellFactory.of(periodRow, LocaleController.getString(R.string.AiPeriod), digest.getPeriod() == null ? LocaleController.getString(R.string.AiPeriodUnread) : PeriodPicker.describeAlone(digest.getPeriod())));
+        if (DailyDigest.canGoByTopics(DailyDigest.getTargets(digest))) {
+            items.add(UItem.asCheck(topicsRow, LocaleController.getString(R.string.AiDigestTopics), LocaleController.getString(R.string.AiDigestTopicsAbout)).setChecked(digest.topics));
+        }
+        items.add(UItem.asShadow(LocaleController.getString(digest.isSearch() ? R.string.AiDigestSearchAbout : digest.query.isEmpty() ? R.string.AiDigestSourcesAbout : R.string.AiDigestQueryAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigestPost)));
         items.add(TextDetailSettingsCellFactory.of(postRow, LocaleController.getString(R.string.AiDigestPostTo), getDestination(currentAccount, digest)));
@@ -134,6 +163,28 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
             chooseChats();
         } else if (id == foldersRow) {
             chooseFolders();
+        } else if (id == queryRow) {
+            showInput(LocaleController.getString(R.string.AiDigestQuery), digest.query, LocaleController.getString(R.string.AiDigestQueryHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, false, null, value -> {
+                digest.setQuery(value);
+                save();
+            });
+        } else if (id == periodRow) {
+            var picker = new PeriodPicker(getParentActivity(), resourcesProvider, period -> {
+                digest.period = period;
+                save();
+            }).setCurrent(digest.getPeriod()).setOnlyLast();
+            if (!digest.isSearch()) {
+                // nothing is unread for a search
+                picker.setUsual(LocaleController.getString(R.string.AiPeriodUnread));
+            }
+            picker.show();
+        } else if (id == topicsRow) {
+            digest.topics = !digest.topics;
+            DailyDigest.save(digest);
+            item.checked = digest.topics;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(digest.topics);
+            }
         } else if (id == postRow) {
             chooseDestination(view);
         } else if (id == tagsRow) {
@@ -172,6 +223,19 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     }
 
     private void save() {
+        boolean wider = search && !digest.isSearch();
+        search = digest.isSearch();
+        if (digest.on && wider) {
+            // not only posts of channels from now on: the user has not agreed to the models of the other chats
+            DailyDigest.turnOff(digest);
+            update();
+            if (isLastFragment()) {
+                confirm();
+            } else {
+                confirms = true;
+            }
+            return;
+        }
         DailyDigest.save(digest);
         update();
     }
@@ -188,7 +252,15 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     static CharSequence getInfo(int account, Digest digest) {
         var parts = new ArrayList<String>();
         parts.add(digest.on ? getTime(digest) : LocaleController.getString(R.string.AiDigestOff));
-        if (digest.isAboutAll()) {
+        if (!digest.query.isEmpty() && (digest.name.isEmpty() || !digest.query.startsWith(digest.name))) {
+            parts.add(digest.query);
+        }
+        if (digest.period != null) {
+            parts.add(PeriodPicker.describe(digest.period));
+        }
+        if (digest.isSearch()) {
+            parts.add(LocaleController.getString(R.string.AiDigestSearch));
+        } else if (digest.isAboutAll()) {
             parts.add(LocaleController.getString(R.string.FilterAllChats));
         } else {
             if (!digest.chats.isEmpty()) {
@@ -407,7 +479,7 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     /** The services that will get the messages; null after a message about the one that is not ready. */
     private String getServices() {
         var services = new LinkedHashSet<String>();
-        for (var target : DailyDigest.getTargets()) {
+        for (var target : DailyDigest.getTargets(digest)) {
             var real = DailyDigest.getBackgroundTarget(target);
             if (real != null && !real.isReady()) {
                 BulletinFactory.of(this).createErrorBulletin(real.getNotReadyText()).show();
@@ -421,8 +493,8 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     }
 
     /** The one that works only with the app on the screen, null if there is none. */
-    private static String getForegroundService() {
-        for (var target : DailyDigest.getTargets()) {
+    private String getForegroundService() {
+        for (var target : DailyDigest.getTargets(digest)) {
             if (DailyDigest.getBackgroundTarget(target) == null) {
                 return target.getDestination();
             }

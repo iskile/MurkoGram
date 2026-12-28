@@ -369,6 +369,7 @@ import tw.nekomimi.nekogram.summary.MessageExplainer;
 import tw.nekomimi.nekogram.summary.OriginalFinder;
 import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.TagWatch;
+import tw.nekomimi.nekogram.summary.Period;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.tlv.TlViewer;
 import tw.nekomimi.nekogram.translator.Translator;
@@ -1750,6 +1751,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int ai_summary = 93;
     private final static int ai_ask = 94;
     private final static int ai_watch = 95;
+    private final static int ai_summary_period = 96;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -4269,6 +4271,8 @@ public class ChatActivity extends BaseFragment implements
                     presentFragment(new ChannelAdminLogActivity(currentChat));
                 } else if (id == ai_summary) {
                     openUnreadSummary(false);
+                } else if (id == ai_summary_period) {
+                    openPeriodSummary();
                 } else if (id == ai_ask) {
                     UnreadSummaryHelper.askChat(ChatActivity.this, dialog_id, isTopic ? getTopicId() : 0, getUnreadSummaryTitle());
                 } else if (id == ai_watch) {
@@ -4672,6 +4676,7 @@ public class ChatActivity extends BaseFragment implements
             }
             if (isUnreadSummaryAvailable()) {
                 headerItem.lazilyAddSubItem(ai_summary, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread));
+                headerItem.lazilyAddSubItem(ai_summary_period, R.drawable.msg_calendar2, LocaleController.getString(R.string.AiSummaryPeriod));
             }
             if (isAskAvailable()) {
                 headerItem.lazilyAddSubItem(ai_ask, R.drawable.msg2_ask_question, LocaleController.getString(isTopic ? R.string.AiAskTopic : R.string.AiAskChat));
@@ -18866,8 +18871,18 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
-    private void startUnreadSummary(int afterId, boolean again) {
+    private void openPeriodSummary() {
+        if (isUnreadSummaryAvailable()) {
+            UnreadSummaryHelper.openChatPeriod(this, dialog_id, isTopic ? getTopicId() : 0, this::startUnreadSummary);
+        }
+    }
+
+    private void startUnreadSummary(int afterId, boolean again, Period period) {
         if (!isUnreadSummaryAvailable()) {
+            return;
+        }
+        if (period != null) {
+            UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, getUnreadSummaryTitle(), period, this::startUnreadSummary, again);
             return;
         }
         captureUnreadSummaryStart();

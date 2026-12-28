@@ -60,6 +60,7 @@ import java.util.function.Predicate;
 public class SummaryBottomSheet extends BottomSheet {
 
     private final TextView subtitleView;
+    private final ImageView periodButton;
     private final ImageView copyButton;
     private boolean copyable = true;
     private final ImageView againButton;
@@ -238,6 +239,8 @@ public class SummaryBottomSheet extends BottomSheet {
         headerLayout.setOrientation(LinearLayout.HORIZONTAL);
         headerLayout.setGravity(Gravity.CENTER_VERTICAL);
         headerLayout.addView(titleView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 22, 0, 8, 0));
+        periodButton = createHeaderButton(R.drawable.msg_calendar2, LocaleController.getString(R.string.AiPeriod));
+        headerLayout.addView(periodButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
         copyButton = createHeaderButton(R.drawable.msg_copy, LocaleController.getString(R.string.Copy));
         copyButton.setOnClickListener(v -> copy());
         headerLayout.addView(copyButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
@@ -545,6 +548,12 @@ public class SummaryBottomSheet extends BottomSheet {
                     .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                     .show();
         };
+    }
+
+    /** @param action lets the user choose the time that it is about */
+    public void setOnPeriod(Runnable action) {
+        periodButton.setVisibility(View.VISIBLE);
+        periodButton.setOnClickListener(v -> action.run());
     }
 
     /** @param text about the messages that came after this summary and what can be done with them, null if there are none */

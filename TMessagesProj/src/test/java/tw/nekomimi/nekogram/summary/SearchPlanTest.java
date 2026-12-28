@@ -121,4 +121,34 @@ public class SearchPlanTest {
         assertTrue(plan.people.isEmpty());
         assertTrue(plan.latest);
     }
+
+    @Test
+    public void hoursAreUnderstood() {
+        var plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28 09:30\nBEFORE: 2026-12-28 12:00", "?", List.of(), List.of(), UTC);
+        assertEquals(DAY + 9 * 3600 + 1800, plan.after);
+        assertEquals(DAY + 12 * 3600 + 60, plan.before);
+        plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28T09:30\nBEFORE: -", "?", List.of(), List.of(), UTC);
+        assertEquals(DAY + 9 * 3600 + 1800, plan.after);
+        assertEquals(0, plan.before);
+        assertEquals(0, SearchPlan.parse("WORDS: a\nAFTER: 2026-99-28 45:00", "?", List.of(), List.of(), UTC).after);
+    }
+
+    @Test
+    public void chosenTimeLimitsThePlan() {
+        var plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28\nBEFORE: 2026-12-28", "?", List.of(), List.of(), UTC);
+        plan.limit(DAY + 3600, 0);
+        assertEquals(DAY + 3600, plan.after);
+        assertEquals(DAY + 86400, plan.before);
+        plan.limit(0, DAY + 7200);
+        assertEquals(DAY + 3600, plan.after);
+        assertEquals(DAY + 7200, plan.before);
+        // the question is about a day outside of it
+        plan.limit(DAY + 864000, 0);
+        assertEquals(DAY + 864000, plan.after);
+        assertEquals(0, plan.before);
+        plan = SearchPlan.parse("WORDS: a", "?", List.of(), List.of(), UTC);
+        plan.limit(0, 0);
+        assertEquals(0, plan.after);
+        assertEquals(0, plan.before);
+    }
 }

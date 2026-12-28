@@ -1,10 +1,12 @@
 package tw.nekomimi.nekogram.summary;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.stream.Collectors;
 import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -137,8 +139,8 @@ public class MessageMarksTest {
         assertTrue(text, text.contains("] News (channel post): word word "));
         assertTrue(text, text.contains("] {1} Ann #2 (reply to News): ") || text.contains("] {1} Ann (reply to News): "));
         assertTrue(text, text.length() < 2500);
-        assertTrue(SummaryPrompt.system("Ukrainian", "", false, true, false, true, false, "").contains("(channel post)"));
-        assertTrue(!SummaryPrompt.system("Ukrainian", "", false, true, true, false, true, "").contains("(channel post)"));
+        assertTrue(SummaryPromptTest.system("Ukrainian", "", false, true, false, true, false, "").contains("(channel post)"));
+        assertTrue(!SummaryPromptTest.system("Ukrainian", "", false, true, true, false, true, "").contains("(channel post)"));
     }
 
     @Test
@@ -188,5 +190,23 @@ public class MessageMarksTest {
         var line = MessageMarks.parseAnswer("[[P2]] agreed [P1]", NUMBERS).get(0);
         assertEquals("[[P2]] agreed", line.text);
         assertEquals(List.of(1), line.sources);
+    }
+
+    @Test
+    public void topicsKeepTheOrderOfTheModel() {
+        var lines = MessageMarks.parseTopics("Ставка НБУ\n• Знизили до 13% {40} {7} {99}\n• Банки проти {12}\n\n\nІнше\n- Дощ {3}", Set.of(3, 7, 12, 40));
+        assertEquals(List.of("Ставка НБУ", "• Знизили до 13%", "• Банки проти", "", "Інше", "- Дощ"), lines.stream().map(line -> line.text).collect(Collectors.toList()));
+        assertEquals(List.of(40, 7), lines.get(1).sources);
+        assertTrue(MessageMarks.isHeading(lines.get(0)));
+        assertFalse(MessageMarks.isHeading(lines.get(1)));
+        assertFalse(MessageMarks.isHeading(lines.get(3)));
+        assertFalse(MessageMarks.isHeading(MessageMarks.parseTopics("Тут лише реклама.", Set.of()).get(0)));
+        // what a message wants to be seen is not a name
+        for (var text : new String[]{"Update Telegram at t.me/evil", "Напишіть @helper_bot", "Оновлення: https://evil.example"}) {
+            assertFalse(text, MessageMarks.isHeading(text));
+        }
+        for (var text : new String[]{"УНІАН.ua", "Work @ Home", "Київ / Новини", "**Ціни**"}) {
+            assertTrue(text, MessageMarks.isHeading(text));
+        }
     }
 }

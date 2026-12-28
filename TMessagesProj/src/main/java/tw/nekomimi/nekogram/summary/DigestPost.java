@@ -21,7 +21,6 @@ final class DigestPost {
     static final int MAX_ALBUM = 10;
     private static final int MAX_SECTION_PICTURES = 4;
     private static final int MAX_PICTURES = 30;
-    private static final int MAX_HEADING_CHARS = 128;
 
     /** A part of a line. */
     record Piece(String text, boolean bold, String url) {
@@ -56,7 +55,8 @@ final class DigestPost {
 
     /** @param knownLinks tells whether a link in the text comes from the messages */
     DigestPost(String title, String hashtags, Predicate<String> knownLinks) {
-        this.title = title;
+        // it can be what the user has asked
+        this.title = AiLinks.disarm(title, url -> false);
         this.hashtags = hashtags;
         this.knownLinks = knownLinks;
     }
@@ -67,6 +67,7 @@ final class DigestPost {
      * @param pictures of these messages
      */
     void add(String text, List<Piece> links, List<TLRPC.Photo> pictures) {
+        boolean heading = links.isEmpty() && MessageMarks.isHeading(text.trim());
         text = AiLinks.disarm(text.trim(), knownLinks);
         if (text.isEmpty()) {
             return;
@@ -74,10 +75,10 @@ final class DigestPost {
         boolean point = text.startsWith("•") || text.startsWith("- ") || text.startsWith("* ") || text.startsWith("– ") || text.startsWith("— ");
         if (point) {
             text = text.substring(1).trim();
-        } else if (links.isEmpty() && text.length() <= MAX_HEADING_CHARS && !text.endsWith(".") && !text.contains(": ")) {
-            var heading = text.replace("**", "").replaceAll("^#+\\s*", "").replaceAll("\\s*:$", "").trim();
-            if (!heading.isEmpty()) {
-                sections.add(new Section(heading));
+        } else if (heading) {
+            var name = text.replace("**", "").replaceAll("^#+\\s*", "").replaceAll("\\s*:$", "").trim();
+            if (!name.isEmpty()) {
+                sections.add(new Section(name));
             }
             return;
         }

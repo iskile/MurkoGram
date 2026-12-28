@@ -17,6 +17,7 @@ public class MessageMarks {
 
     /** The user gets a list of them; more would mean that the point is about everything. */
     private static final int MAX_SOURCES = 12;
+    private static final int MAX_HEADING_CHARS = 128;
 
     // small models write the letter in the language of the chat and put several numbers into one mark
     // "{4-7}" of some models means all of these
@@ -98,7 +99,7 @@ public class MessageMarks {
      * @param headings the titles the lines get later: a model adds the same ones on its own
      */
     public static Answer parse(String text, Set<Integer> numbers, Set<Integer> popular, String... headings) {
-        var answer = parseLines(text, numbers, popular, headings);
+        var answer = parseLines(text, numbers, popular, true, headings);
         Collections.sort(answer.top, (a, b) -> Integer.compare(a.sources.get(0), b.sources.get(0)));
         var sorted = sortPoints(answer.rest);
         answer.rest.clear();
@@ -108,10 +109,31 @@ public class MessageMarks {
 
     /** The answer to a question: its lines stay in the order of the model, the first one is the answer itself. */
     public static List<Line> parseAnswer(String text, Set<Integer> numbers) {
-        return parseLines(text, numbers, Collections.emptySet()).rest;
+        return parseLines(text, numbers, Collections.emptySet(), true).rest;
     }
 
-    private static Answer parseLines(String text, Set<Integer> numbers, Set<Integer> popular, String... headings) {
+    /**
+     * A digest by topics: its points are about messages of several chats, so the numbers do not tell their order. The
+     * messages of a point stay as the model has named them too, the one that tells the most is the first.
+     */
+    public static List<Line> parseTopics(String text, Set<Integer> numbers) {
+        return parseLines(text, numbers, Collections.emptySet(), false).rest;
+    }
+
+    /** The name of a chat or of a topic, its points are below it. */
+    static boolean isHeading(Line line) {
+        return line.sources.isEmpty() && !BULLET.matcher(line.text).lookingAt() && isHeading(line.text.trim());
+    }
+
+    /**
+     * @param text a line that names no messages. With a link it is not a name but something that a message wants to
+     *             be seen, and it must not look like the words of the app.
+     */
+    static boolean isHeading(String text) {
+        return !text.isEmpty() && text.length() <= MAX_HEADING_CHARS && !text.endsWith(".") && !text.contains(": ") && !AiLinks.isInvitation(text);
+    }
+
+    private static Answer parseLines(String text, Set<Integer> numbers, Set<Integer> popular, boolean sorted, String... headings) {
         var answer = new Answer();
         var used = new ArrayList<Integer>();
         for (var line : text.split("\n", -1)) {
@@ -163,8 +185,10 @@ public class MessageMarks {
         while (!answer.rest.isEmpty() && answer.rest.get(answer.rest.size() - 1).text.isEmpty()) {
             answer.rest.remove(answer.rest.size() - 1);
         }
-        sortSources(answer.top);
-        sortSources(answer.rest);
+        if (sorted) {
+            sortSources(answer.top);
+            sortSources(answer.rest);
+        }
         return answer;
     }
 

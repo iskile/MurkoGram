@@ -284,6 +284,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
 import tw.nekomimi.nekogram.folder.FolderIconHelper;
+import tw.nekomimi.nekogram.summary.Period;
 import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.forward.ForwardContext;
@@ -3038,13 +3039,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         this.onReturn = onReturn;
     }
 
-    private void openUnreadSummary(String list, ArrayList<TLRPC.Dialog> dialogs, CharSequence title) {
-        UnreadSummaryHelper.openDialogs(this, list, new UnreadSummaryHelper.Starter() {
+    /** @param choose the user chooses the time that it is about */
+    private void openUnreadSummary(String list, ArrayList<TLRPC.Dialog> dialogs, CharSequence title, boolean choose) {
+        UnreadSummaryHelper.Starter starter = new UnreadSummaryHelper.Starter() {
             @Override
-            public void start(int afterId, boolean again) {
-                UnreadSummaryHelper.summarizeDialogs(DialogsActivity.this, list, dialogs, title, this, again);
+            public void start(int afterId, boolean again, Period period) {
+                UnreadSummaryHelper.summarizeDialogs(DialogsActivity.this, list, dialogs, title, period, this, again);
             }
-        });
+        };
+        if (choose) {
+            UnreadSummaryHelper.openDialogsPeriod(this, list, starter);
+        } else {
+            UnreadSummaryHelper.openDialogs(this, list, starter);
+        }
+    }
+
+    private void openUnreadSummary(MessagesController.DialogFilter filter, ArrayList<TLRPC.Dialog> dialogs, boolean choose) {
+        openUnreadSummary(filter == null ? "folder" + folderId : "filter" + filter.id, dialogs, filter == null || TextUtils.isEmpty(filter.name) ? LocaleController.getString(R.string.FilterAllChats) : filter.name, choose);
     }
 
     @Override
@@ -3792,7 +3803,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 markDialogsAsRead(dialogs);
                             })
                             .addIf(hasUnread, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread), () -> {
-                                openUnreadSummary(dialogFilter == null ? "folder" + folderId : "filter" + dialogFilter.id, dialogs, dialogFilter == null || TextUtils.isEmpty(dialogFilter.name) ? LocaleController.getString(R.string.FilterAllChats) : dialogFilter.name);
+                                openUnreadSummary(dialogFilter, dialogs, false);
+                            })
+                            .addIf(!dialogs.isEmpty(), R.drawable.msg_calendar2, LocaleController.getString(R.string.AiSummaryPeriod), () -> {
+                                openUnreadSummary(dialogFilter, dialogs, true);
                             })
                             .addIf(unreadOnlyFilter != null, unreadOnly ? R.drawable.msg_discussion : R.drawable.msg_markunread, LocaleController.getString(unreadOnly ? R.string.FilterShowAllChats : R.string.FilterShowUnread), () -> {
                                 getMessagesController().setFilterUnreadOnly(unreadOnlyFilter, !unreadOnly);
@@ -13755,7 +13769,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             });
         }
         io.add(R.drawable.ai_summary, getString(R.string.AiSummaryUnread), () -> {
-            openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats));
+            openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats), false);
+        });
+        io.add(R.drawable.msg_calendar2, getString(R.string.AiSummaryPeriod), () -> {
+            openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats), true);
         });
         io.add(R.drawable.msg_search, getString(R.string.AiFindPosts), () -> UnreadSummaryHelper.askChannels(this));
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {

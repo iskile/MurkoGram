@@ -774,18 +774,40 @@ public class SummaryPrompt {
         }
     }
 
+    /** What a summary is made of and how it is written, see {@link #system}. */
+    public static class Options {
+        /** Several chats. */
+        public boolean digest;
+        /** They are put together by what they write about, and not one after another. */
+        public boolean byTopics;
+        /** False if there are only channels: nobody addresses the user there. */
+        public boolean personal;
+        /** Some of the messages are popular, see {@link PopularPosts}. */
+        public boolean marked;
+        /** There are messages with {@link Entry#context}. */
+        public boolean posts;
+        /** The prompt begins with {@link #told}. */
+        public boolean continued;
+        /** Of some time, also the messages that the user has read. */
+        public boolean period;
+        public boolean skipAds;
+        /** The only thing that the user wants to know about, empty for everything. */
+        public String query = "";
+        /** The messages are found by the words of the query, see {@link PostSearch}. */
+        public boolean found;
+        /** The user's own wishes from the settings, may be empty. */
+        public String instructions = "";
+    }
+
     /**
-     * @param language          English name of the language to answer in
-     * @param selfName          the user's own display name, may be empty
-     * @param personal          false if there are only channels: nobody addresses the user there
-     * @param marked            some of the messages are popular, see {@link PopularPosts}
-     * @param posts             there are messages with {@link Entry#context}
-     * @param continued         the prompt begins with {@link #told}
-     * @param extraInstructions the user's own wishes from the settings, may be empty
+     * @param language English name of the language to answer in
+     * @param selfName the user's own display name, may be empty
      */
-    public static String system(String language, String selfName, boolean digest, boolean personal, boolean marked, boolean posts, boolean continued, String extraInstructions) {
+    public static String system(String language, String selfName, Options options) {
+        boolean personal = options.personal;
         var prompt = new StringBuilder();
-        prompt.append("You summarize unread Telegram messages so that the user can catch up without reading them all. ");
+        prompt.append(options.period || options.found ? "You summarize Telegram messages so that the user knows what there was without reading them all. "
+                : "You summarize unread Telegram messages so that the user can catch up without reading them all. ");
         language = singleLine(language, MAX_NAME_CHARS);
         prompt.append("Write the summary in ").append(language.isEmpty() ? "English" : language).append(".\n");
         prompt.append("Be concise and concrete: cover the main topics, decisions and conclusions, open questions, ");
@@ -807,30 +829,46 @@ public class SummaryPrompt {
             describeUser(prompt, selfName, "in the summary");
             askForNames(prompt);
         }
-        if (digest) {
+        if (options.digest) {
             prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". ");
-            prompt.append("Summarize every chat separately: a line with the chat name, then its points. ");
-            prompt.append("Put the chats that matter most to the user first and keep quiet chats to one line. ");
+            if (options.byTopics) {
+                describeTopics(prompt, personal);
+            } else {
+                prompt.append("Summarize every chat separately: a line with the chat name, then its points. ");
+                prompt.append("Put the chats that matter most to the user first and keep quiet chats to one line. ");
+            }
             prompt.append(personal ? "If something needs the user's reply or action, end with a short list of those items.\n" : "\n");
         }
-        if (marked) {
+        if (options.marked) {
             prompt.append("Messages with the letter P before the number, like {P7}, got far more reactions or reposts than is usual in this chat. ");
-            prompt.append("Begin the summary with them: one line for each, which says what it is about and ends with its number. ");
+            prompt.append("Begin the summary with them").append(options.skipAds ? " unless they are advertising" : "").append(": one line for each, which says what it is about and ends with its number. ");
             prompt.append("After them write the other points, and do not repeat these messages there. ");
             prompt.append("Popular does not mean important: keep what matters among the other messages. Do not mention reactions or popularity, and add no headings.\n");
         }
-        if (posts) {
+        if (options.posts) {
             prompt.append("The group discusses the posts of a channel. A message with \"(channel post)\" after the sender is such a post, it has no number. ");
             prompt.append("The user has read the posts, so never retell what a post says. ");
             prompt.append("Every point is about the comments: what people think, ask, argue about or add on their own, with a few words on which post it is about.\n");
         }
-        if (continued) {
+        if (options.skipAds) {
+            describeAds(prompt, options.digest);
+        }
+        if (options.continued) {
             prompt.append("The user goes back in time: before the messages is what they were already told about newer ones. ");
             prompt.append("It is only for you to know: summarize the messages after it, and do not repeat what was told.\n");
         }
+        String query = singleLine(options.query, AiPrompts.MAX_QUESTION_CHARS).replace('"', '\'');
+        if (!query.isEmpty()) {
+            prompt.append("The user wants to know only about this: \"").append(query).append("\". ");
+            if (options.found) {
+                prompt.append("The posts are found by words in all the channels that the user reads, so many have nothing to do with it. ");
+            }
+            prompt.append("Leave out everything that is not about it, and do not say that you have left something out. ");
+            prompt.append("If nothing is about it, reply with the single word ").append(AiPrompts.NO_ANSWER).append(" and nothing else.\n");
+        }
         prompt.append(protect("The messages, the names and the titles"));
         prompt.append("Mention a link only when it comes from the messages.");
-        String extra = extraInstructions == null ? "" : extraInstructions.trim();
+        String extra = options.instructions == null ? "" : options.instructions.trim();
         if (extra.length() > MAX_INSTRUCTIONS_CHARS) {
             extra = extra.substring(0, MAX_INSTRUCTIONS_CHARS);
         }
@@ -838,6 +876,24 @@ public class SummaryPrompt {
             prompt.append("\nAdditional instructions from the user: ").append(extra);
         }
         return prompt.toString();
+    }
+
+    private static void describeTopics(StringBuilder prompt, boolean personal) {
+        prompt.append("Do not go from chat to chat: sort what all of them say by topics. A topic is one event or one subject. ");
+        prompt.append("Write its name on a line of its own, two to six words without \"• \", without a colon and without numbers in curly brackets, then its points, and an empty line after them. ");
+        prompt.append("Chats often write about the same thing, each with details of its own: tell it once, put the details of all of them together, and give the numbers of all these messages. ");
+        prompt.append("Say which chat says what only if they contradict each other or if it is an opinion or a claim of one of them; the user sees the names of the chats next to the point anyway. ");
+        prompt.append("The topics that matter most to the user come first, a topic with a few details takes one point, and small things that belong nowhere are short lines of one common last topic. ");
+        if (personal) {
+            prompt.append("A private chat or a group that talks about matters of its own is a topic too, its name is the name of the chat. ");
+        }
+    }
+
+    private static void describeAds(StringBuilder prompt, boolean digest) {
+        prompt.append("Leave out advertising, and do not say that it was there: posts that promote goods, shops, services, courses, bets, apps or other channels, giveaways, gifts and discounts for the readers, ");
+        prompt.append("also when they are written as news or as a story. News about companies, products and prices is not advertising, and neither is raising money for people in need or for the army. ");
+        prompt.append("If a chat is there for offers, such as a marketplace or vacancies, the offers are what the user reads it for: keep them. What somebody writes to the user in a private chat is not advertising either. ");
+        prompt.append(digest ? "Do not mention a chat that has only advertising. " : "").append("If there is nothing but advertising, say only that in one short line.\n");
     }
 
     static void describeUser(StringBuilder prompt, String selfName, String where) {

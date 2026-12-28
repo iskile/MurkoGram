@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.TimeZone;
 
 import tw.nekomimi.nekogram.NekoConfig;
@@ -148,6 +149,14 @@ public final class DailyDigest {
         schedule();
     }
 
+    /** A new one about what the user has just looked for, not saved yet. */
+    static Digest createAbout(int account, String query) {
+        var digest = create(account);
+        digest.setQuery(query);
+        digest.setName(digest.query);
+        return digest;
+    }
+
     /** The first one after a change of the time comes at the next hour and not at once. */
     public static void restart(Digest digest) {
         digest.last = System.currentTimeMillis();
@@ -185,6 +194,16 @@ public final class DailyDigest {
         return digest.name.isEmpty() ? LocaleController.getString(R.string.AiDigest) : digest.name;
     }
 
+    /** A digest is not made of digests. */
+    static boolean hasPosts(int account, long dialogId) {
+        for (var digest : getDigests(account)) {
+            if (digest.postTo == dialogId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Why the digest cannot be posted to this chat, null if it can. */
     public static String getPostProblem(int account, long dialogId) {
         return DigestSender.getProblem(account, dialogId);
@@ -192,7 +211,7 @@ public final class DailyDigest {
 
     /** The digest among the other summaries, see {@link UnreadSummaryHelper#openDialogs}. */
     static String getList(Digest digest) {
-        return "digest" + digest.id;
+        return "digest" + digest.id + (digest.id == Digest.ONCE ? "|" + digest.query + "|" + (digest.period == null ? "" : digest.period.write()) : "");
     }
 
     /** All the chosen folders have been deleted: other chats must not get into the digest instead. */
@@ -222,11 +241,29 @@ public final class DailyDigest {
         });
     }
 
-    /** The models that get the chats; a digest can have all the types of them. */
+    /** The models that get the chats; a digest can have all the types of them, and the found posts are only of channels. */
+    public static ArrayList<AiClient.Target> getTargets(Digest digest) {
+        return digest.isSearch() ? getTargets(NekoConfig.AI_CHATS_CHANNELS) : getTargets();
+    }
+
+    /** The models on the phone go through the chats one by one. */
+    public static boolean canGoByTopics(List<AiClient.Target> targets) {
+        for (var target : targets) {
+            if (!target.isDevice) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static ArrayList<AiClient.Target> getTargets() {
+        return getTargets(NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS);
+    }
+
+    private static ArrayList<AiClient.Target> getTargets(int... types) {
         var targets = new ArrayList<AiClient.Target>();
         var seen = new HashSet<String>();
-        for (int chats : new int[]{NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS}) {
+        for (int chats : types) {
             var target = AiClient.getTarget(chats);
             if (seen.add(target.key)) {
                 targets.add(target);
@@ -524,6 +561,10 @@ public final class DailyDigest {
                 controller.getDifference();
                 return false;
             }
+            if (task.isSearch()) {
+                // the server finds the posts
+                return true;
+            }
             int now = 0;
             for (var dialog : getDialogs(account, task)) {
                 now += dialog.unread_count;
@@ -534,12 +575,30 @@ public final class DailyDigest {
             return settledTicks >= SETTLED_TICKS;
         }
 
+        /** 0 for the unread messages */
+        private int getSince() {
+            return task.period == null ? 0 : task.period.getStart(ConnectionsManager.getInstance(account).getCurrentTime()) - getDelay();
+        }
+
+        /** In seconds, see {@link DigestTime#getDelay}. */
+        private int getDelay() {
+            return now ? 0 : (int) (DigestTime.getDelay(System.currentTimeMillis(), task.minutes, TimeZone.getDefault()) / 1000);
+        }
+
+        private static boolean isDue(TLRPC.Dialog dialog, int since) {
+            return since == 0 ? dialog.unread_count > 0 : dialog.last_message_date >= since;
+        }
+
         /** The unread messages of a forum are counted by its topics, and whether a private chat may be copied is not in the list of chats. */
         private boolean hasDetails() {
+            if (task.isSearch()) {
+                return true;
+            }
             boolean all = true;
             int users = 0;
+            int since = getSince();
             for (var dialog : getDialogs(account, task)) {
-                if (dialog.unread_count <= 0) {
+                if (!isDue(dialog, since)) {
                     continue;
                 }
                 if (dialog.id > 0) {
@@ -574,7 +633,7 @@ public final class DailyDigest {
                 finish();
                 return;
             }
-            var started = UnreadSummaryHelper.summarizeInBackground(account, task, getDialogs(account, task), now && LaunchActivity.isResumed, (text, error, hidden, post) -> {
+            var started = UnreadSummaryHelper.summarizeInBackground(account, task, getDialogs(account, task), now && LaunchActivity.isResumed, getDelay(), (text, error, hidden, post) -> {
                 if (error != null) {
                     notifyFailed(account, digest, error);
                 } else if (text != null && post != null) {
@@ -584,7 +643,7 @@ public final class DailyDigest {
                     notifyDone(account, digest, text, hidden);
                 } else if (now) {
                     // the user waits for an answer
-                    DailyDigest.notify(account, digest, LocaleController.getString(hasOnlyMuted() ? R.string.AiSummaryOnlyMuted : R.string.AiSummaryNoUnread), false, false);
+                    DailyDigest.notify(account, digest, LocaleController.getString(hasOnlyMuted() ? R.string.AiSummaryOnlyMuted : !task.query.isEmpty() ? R.string.AiAskNotFoundChat : task.period != null ? R.string.AiPeriodNothing : R.string.AiSummaryNoUnread), false, false);
                 }
                 finish();
             });
@@ -593,11 +652,12 @@ public final class DailyDigest {
             }
         }
 
-        /** There are unread messages, and they are left out. */
+        /** There are messages for it, and they are left out. */
         private boolean hasOnlyMuted() {
-            if (NekoConfig.aiSummarySkipMuted && task.isAboutAll()) {
+            if (NekoConfig.aiSummarySkipMuted && task.isAboutAll() && !task.isSearch()) {
+                int since = getSince();
                 for (var dialog : getDialogs(account, task)) {
-                    if (dialog.unread_count > 0 && MessagesController.getInstance(account).isDialogMuted(dialog.id, 0)) {
+                    if (isDue(dialog, since) && MessagesController.getInstance(account).isDialogMuted(dialog.id, 0)) {
                         return true;
                     }
                 }
@@ -704,7 +764,6 @@ public final class DailyDigest {
     private static void notify(int account, Digest digest, String text, boolean isPrivate, boolean isHidden, boolean isMissing) {
         var context = ApplicationLoader.applicationContext;
         try {
-            String title = getTitle(digest);
             int id = BASE_ID + digest.id;
             if (Build.VERSION.SDK_INT >= 26) {
                 var channel = new NotificationChannel(CHANNEL, LocaleController.getString(R.string.AiDigest), NotificationManager.IMPORTANCE_DEFAULT);
@@ -721,7 +780,7 @@ public final class DailyDigest {
             boolean hidden = isHidden || isPrivate && (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter);
             var builder = new NotificationCompat.Builder(context, CHANNEL)
                     .setSmallIcon(R.drawable.notification)
-                    .setContentTitle(title)
+                    .setContentTitle(hidden ? getPublicTitle(digest) : getTitle(digest))
                     .setContentText(hidden ? ready : text)
                     .setAutoCancel(true)
                     .setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -730,13 +789,18 @@ public final class DailyDigest {
                 builder.setStyle(new NotificationCompat.BigTextStyle().bigText(text));
             }
             if (isPrivate) {
-                builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(createPublic(context, title, ready));
+                builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(createPublic(context, getPublicTitle(digest), ready));
             }
             NotificationManagerCompat.from(context).notify(id, builder.build());
         } catch (Exception e) {
             // the notifications are not allowed
             FileLog.e(e);
         }
+    }
+
+    /** What the user asks about is not for everybody who sees the phone. */
+    private static String getPublicTitle(Digest digest) {
+        return digest.query.isEmpty() ? getTitle(digest) : LocaleController.getString(R.string.AiDigest);
     }
 
     private static Notification createPublic(Context context, String title, String text) {
@@ -824,8 +888,8 @@ public final class DailyDigest {
         UnreadSummaryHelper.loadSavedDigest(account, digest);
         return UnreadSummaryHelper.openDialogs(fragment, getList(digest), new UnreadSummaryHelper.Starter() {
             @Override
-            public void start(int afterId, boolean again) {
-                UnreadSummaryHelper.summarizeDialogs(fragment, digest, getDialogs(account, digest), this, again);
+            public void start(int afterId, boolean again, Period period) {
+                UnreadSummaryHelper.summarizeDialogs(fragment, digest, getDialogs(account, digest), period, this, again);
             }
         });
     }

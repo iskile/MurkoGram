@@ -83,4 +83,20 @@ public class PeopleTest {
         assertEquals("-🦊", People.getSigns("- 🦊"));
         assertEquals("Ann (x)", People.clean("\uD835\uDC00nn [x]"));
     }
+
+    @Test
+    public void signsOfPeopleWithoutNameStay() {
+        assertEquals("Без імені «🔥»", People.clean("Без імені «🔥»"));
+        assertEquals("Ann", People.clean("Ann 🔥"));
+        assertEquals("Без імені «🔥»|7:Без імені «🔥»,", readNoName("Без імені «🔥»"));
+    }
+
+    private static String readNoName(String text) {
+        var read = People.read(text, List.of(new Person(7, text), new Person(8, "Без імені «-»")), false);
+        var found = new StringBuilder(read.text()).append('|');
+        for (var name : read.names()) {
+            found.append(name.id()).append(':').append(read.text(), name.start(), name.end()).append(',');
+        }
+        return found.toString();
+    }
 }

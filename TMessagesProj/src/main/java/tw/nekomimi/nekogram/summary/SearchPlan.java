@@ -28,6 +28,8 @@ final class SearchPlan {
     // messages of one conversation
     private static final int GAP_IDS = 8;
     private static final int GAP_SECONDS = 10 * 60;
+    // a message next to a found one matters as much as the third one after it
+    private static final int FURTHER = 3;
 
     private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|FROM|AFTER|BEFORE|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
     private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
@@ -42,11 +44,11 @@ final class SearchPlan {
     /** The question is about what is new. */
     boolean latest;
 
-    static String system(String selfName) {
+    static String system(String selfName, int maxWords) {
         var prompt = new StringBuilder();
         prompt.append("The user asks a question about a Telegram chat. The chat is long, so its messages are found with a search by words. ");
         prompt.append("You do not answer the question: you only say what to look for. Reply with these five lines and nothing else:\n");
-        prompt.append("WORDS: up to ").append(MAX_WORDS).append(" searches separated by \";\", the most telling ones first. Each is one word, or two that stand together, as people would write them in this chat: ");
+        prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is one word, or two that stand together, as people would write them in this chat: ");
         prompt.append("the subject of the question, its synonyms and short forms, in every language of the chat, never the words that only ask. ");
         prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: проєкт; проєкту; project\n");
         prompt.append("FROM: the names of the people whose own messages are needed, separated by \";\", only if the question names them; otherwise -\n");
@@ -71,12 +73,12 @@ final class SearchPlan {
         var day = new SimpleDateFormat("EEEE, yyyy-MM-dd", Locale.US);
         day.setTimeZone(timeZone);
         var prompt = new StringBuilder("=== The chat ===\n");
-        prompt.append(SummaryPrompt.singleLine(chat, 128)).append(" (").append(type).append("). Today is ").append(day.format(new Date(now * 1000))).append(".\n");
+        prompt.append(getLine(chat, 128)).append(" (").append(type).append("). Today is ").append(day.format(new Date(now * 1000))).append(".\n");
         if (!names.isEmpty()) {
             var shown = new ArrayList<String>();
             for (var name : names) {
                 if (shown.size() < MAX_NAMES) {
-                    shown.add(SummaryPrompt.singleLine(name, 40));
+                    shown.add(getLine(name, 40));
                 }
             }
             prompt.append("=== Some of the people in it ===\n").append(String.join("; ", shown)).append('\n');
@@ -84,7 +86,7 @@ final class SearchPlan {
         if (!messages.isEmpty()) {
             prompt.append("=== Its latest messages, only to know the languages ===\n");
             for (var message : messages) {
-                prompt.append(SummaryPrompt.singleLine(message, MAX_LINE_CHARS)).append('\n');
+                prompt.append("- ").append(getLine(message, MAX_LINE_CHARS)).append('\n');
             }
         }
         prompt.append(earlier);
@@ -92,6 +94,11 @@ final class SearchPlan {
             prompt.append("=== These searches have not found the answer, give other words ===\n").append(String.join("; ", tried)).append('\n');
         }
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
+    }
+
+    /** It cannot look like a heading of the prompt. */
+    private static String getLine(String text, int maxChars) {
+        return SummaryPrompt.singleLine(text, maxChars).replaceAll("={3,}", "=");
     }
 
     /**
@@ -228,6 +235,25 @@ final class SearchPlan {
         }
         Collections.sort(clusters, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.to, a.to));
         return new ArrayList<>(clusters.subList(0, Math.min(max, clusters.size())));
+    }
+
+    /**
+     * The messages around the found ones: the closer, the more important.
+     *
+     * @param ranks of the found messages, gets the others
+     * @param ids   in the order of the chat, in any direction
+     * @param byId  the ids tell the distance, there can be other messages between them
+     */
+    static void spread(Map<Integer, Integer> ranks, List<Integer> ids, boolean byId) {
+        for (int step : new int[]{1, -1}) {
+            for (int i = step > 0 ? 1 : ids.size() - 2; i >= 0 && i < ids.size(); i += step) {
+                int id = ids.get(i);
+                int last = ids.get(i - step);
+                if (ranks.containsKey(last)) {
+                    ranks.merge(id, ranks.get(last) + FURTHER * (byId ? Math.abs(id - last) : 1), Math::min);
+                }
+            }
+        }
     }
 
     /** For {@link #choose}: a message counts once for every search that finds it. */

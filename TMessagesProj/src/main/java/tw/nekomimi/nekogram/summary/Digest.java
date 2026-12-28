@@ -5,8 +5,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 /**
  * One of the daily digests as the settings keep it, see {@link DailyDigest}.
@@ -17,6 +20,7 @@ public final class Digest {
     public static final int DEFAULT_TIME = 8 * 60;
     static final int MAX_NAME = 64;
     private static final int MAX_TAGS = 5;
+    private static final int MAX_REACHED = 400;
 
     public final int id;
     /** The id of the user in whose account it is made: the chats and the folders are of that account. */
@@ -39,6 +43,10 @@ public final class Digest {
     public boolean pictures = true;
     /** The last post: a tap on the notification opens it. */
     public int posted;
+    /** The post is being sent. After a restart of the app it must not be sent again. */
+    public boolean posting;
+    /** The newest messages of the chats that have been in a post: the next one is about later ones, also if nobody has read these. */
+    private final LinkedHashMap<String, Integer> reached = new LinkedHashMap<>();
 
     public Digest(int id, long user) {
         this.id = id;
@@ -51,6 +59,53 @@ public final class Digest {
 
     public boolean isPosted() {
         return postTo != 0;
+    }
+
+    /** The user can change the settings while the digest is made. */
+    Digest copy() {
+        return read(write(Collections.singletonList(this))).get(0);
+    }
+
+    static String getKey(long dialogId, long topicId) {
+        return topicId == 0 ? String.valueOf(dialogId) : dialogId + "_" + topicId;
+    }
+
+    /** 0 if the chat has not been in a post. */
+    int getReached(long dialogId, long topicId) {
+        var id = reached.get(getKey(dialogId, topicId));
+        return id == null ? 0 : id;
+    }
+
+    Map<String, Integer> getReached() {
+        return new LinkedHashMap<>(reached);
+    }
+
+    /** @param ids by {@link #getKey} */
+    void addReached(Map<String, Integer> ids) {
+        for (var id : ids.entrySet()) {
+            // the last ones stay the longest
+            reached.remove(id.getKey());
+            reached.put(id.getKey(), id.getValue());
+        }
+        var oldest = reached.keySet().iterator();
+        for (int extra = reached.size() - MAX_REACHED; extra > 0; extra--) {
+            oldest.next();
+            oldest.remove();
+        }
+    }
+
+    void setReached(Map<String, Integer> ids) {
+        reached.clear();
+        addReached(ids);
+    }
+
+    /** Another chat gets everything that is unread. */
+    public void setDestination(long dialogId, long topicId) {
+        postTo = dialogId;
+        postTopic = topicId;
+        posted = 0;
+        posting = false;
+        reached.clear();
     }
 
     public boolean isAboutAll() {
@@ -82,7 +137,9 @@ public final class Digest {
                         .put("postTopic", digest.postTopic)
                         .put("tags", digest.tags)
                         .put("pictures", digest.pictures)
-                        .put("posted", digest.posted));
+                        .put("posted", digest.posted)
+                        .put("posting", digest.posting)
+                        .put("reached", new JSONObject(digest.reached)));
             }
         } catch (JSONException e) {
             // only for numbers that are not finite
@@ -128,6 +185,12 @@ public final class Digest {
             digest.tags = json.optString("tags");
             digest.pictures = json.optBoolean("pictures", true);
             digest.posted = json.optInt("posted");
+            digest.posting = json.optBoolean("posting");
+            var reached = json.optJSONObject("reached");
+            for (var keys = reached == null ? Collections.<String>emptyIterator() : reached.keys(); keys.hasNext(); ) {
+                var key = keys.next();
+                digest.reached.put(key, reached.optInt(key));
+            }
             digests.add(digest);
         }
         return digests;

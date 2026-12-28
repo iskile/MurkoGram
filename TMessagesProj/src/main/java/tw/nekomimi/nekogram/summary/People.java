@@ -230,7 +230,8 @@ final class People {
 
     /** With usual letters instead of the ones that only look like them, without brackets and emoji. */
     static String clean(String name) {
-        var letters = EMOJI.matcher(name).replaceAll(" ").replaceAll("\\s{2,}", " ").trim();
+        // the signs in quotes tell apart the people without a name
+        var letters = name.indexOf('«') >= 0 ? "" : EMOJI.matcher(name).replaceAll(" ").replaceAll("\\s{2,}", " ").trim();
         if (isReadable(letters)) {
             // a model leaves them out or describes them
             name = letters;

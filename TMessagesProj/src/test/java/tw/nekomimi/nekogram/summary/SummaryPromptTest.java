@@ -8,7 +8,9 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TimeZone;
 
 import tw.nekomimi.nekogram.summary.SummaryPrompt.Chat;
@@ -608,5 +610,59 @@ public class SummaryPromptTest {
         assertEquals("Hi\nthere", SummaryPrompt.withoutHidden("Hi\u200b\nthe\u202ere"));
         // a family and a flag consist of joined characters
         assertEquals("\uD83D\uDC68\u200D\uD83D\uDC67 \uD83C\uDDFA\uD83C\uDDE6", SummaryPrompt.singleLine("\uD83D\uDC68\u200D\uD83D\uDC67 \uD83C\uDDFA\uD83C\uDDE6", 100));
+    }
+
+    @Test
+    public void messagesFarFromTheQuestionAreLeftOutFirst() {
+        var entries = many(200, "some words of a usual message ");
+        var ranks = new HashMap<Integer, Integer>();
+        for (var entry : entries) {
+            // the third one is found, the others are only new
+            ranks.put(entry.id, entry.id == 3 ? 0 : 1000 - entry.id);
+        }
+        var limits = new SummaryPrompt.Limits(VOLUME, 1200, 1, 1, true);
+        var best = SummaryPrompt.keepBest(entries, ranks, limits);
+        assertTrue(best.size() > 10 && best.size() < 100);
+        var results = SummaryPrompt.buildAll(List.of(new Chat("T", "group", best)), UTC, limits);
+        // they really have a room
+        assertEquals(best.size(), results.get(0).messages);
+        assertFalse(results.get(0).truncated);
+        assertTrue(results.get(0).text.contains("] S: some words of a usual message 3\n") || results.get(0).text.contains("S: some words of a usual message 3\n"));
+        assertTrue(results.get(0).text.contains("message 200\n"));
+        // all of them if there is enough of it
+        assertEquals(200, SummaryPrompt.keepBest(entries, ranks, new SummaryPrompt.Limits(VOLUME, 0, 1, 1, false)).size());
+    }
+
+    @Test
+    public void longMessagesAreCutBeforeOthersAreLeftOut() {
+        var entries = List.of(entry(1, T0, "A", "a".repeat(9000)), entry(2, T0, "B", "b"));
+        assertEquals(2, SummaryPrompt.keepBest(entries, Map.of(1, 0, 2, 1), new SummaryPrompt.Limits(2500, 0, 1, 1, false)).size());
+        // one is there in any case
+        assertEquals(1, SummaryPrompt.keepBest(entries, Map.of(1, 0, 2, 1), new SummaryPrompt.Limits(500, 0, 1, 1, false)).size());
+    }
+
+    @Test
+    public void fancyDigitsAreNoMarks() {
+        var bold = "{\uD835\uDFCF}";
+        for (boolean plane : new boolean[]{true, false}) {
+            var text = SummaryPrompt.buildAll(List.of(new Chat("T", "group", List.of(entry(1, T0, "N" + bold, "see " + bold + " 🔥")))), UTC, new SummaryPrompt.Limits(VOLUME, 3000, 1, 1, plane)).get(0).text;
+            assertFalse(text, SummaryPrompt.basicPlane(text).replaceFirst("\\{1\\} N", "").contains("{1}"));
+        }
+    }
+
+    @Test
+    public void signsInsteadOfNameComeBack() {
+        var entry = entry(1, T0, "Без імені «🔥»", "x");
+        SummaryPrompt.buildAll(List.of(new Chat("T", "group", List.of(entry))), UTC, new SummaryPrompt.Limits(VOLUME, 3000, 1, 1, true));
+        assertEquals("[[Без імені «🔥»]] пише", SummaryPrompt.nameSigns("[[" + SummaryPrompt.basicPlane(entry.name) + "]] пише", List.of(entry)));
+    }
+
+    @Test
+    public void namesakeOfTheUserHasNumber() {
+        var names = SummaryPrompt.createNames("Taras");
+        assertEquals("taras #2", SummaryPrompt.getName("taras", 5, names));
+        assertEquals("Ann", SummaryPrompt.getName("Ann", 6, names));
+        assertEquals("taras #2", SummaryPrompt.getName("taras", 5, names));
+        assertEquals("Ann #2", SummaryPrompt.getName("Ann", 7, names));
     }
 }

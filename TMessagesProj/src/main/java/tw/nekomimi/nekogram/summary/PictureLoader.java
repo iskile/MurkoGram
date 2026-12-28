@@ -4,7 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Rect;
+import android.graphics.RectF;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLoader;
@@ -12,6 +12,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 
@@ -22,11 +23,15 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /** The pictures of messages as small JPEG files, for a question to a model. UI thread. */
-final class PictureLoader {
+final class PictureLoader implements NotificationCenter.NotificationCenterDelegate {
 
     enum Kind {PHOTO, STICKER, VIDEO, PREVIEW}
 
-    record Picture(MessageObject message, ImageLocation location, Kind kind) {
+    /**
+     * @param file the name of it, a failure is told by it
+     * @param size as in the chat itself: with another one it is loaded again and to another folder
+     */
+    record Picture(MessageObject message, ImageLocation location, Kind kind, String file, long size) {
     }
 
     // the network can be slow or gone: the question goes on without the picture
@@ -37,11 +42,14 @@ final class PictureLoader {
     private static final int MAX_BYTES = 200 * 1024;
     private static final Set<String> TYPES = Set.of("image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/bmp");
 
+    private final int account;
+    private final List<Picture> pictures;
     private final int side;
     private final Consumer<List<byte[]>> onDone;
     private final ArrayList<ImageReceiver> receivers = new ArrayList<>();
     private final Runnable timeout = this::finish;
     private final byte[][] results;
+    private final boolean[] done;
     private int left;
     private boolean finished;
 
@@ -63,33 +71,58 @@ final class PictureLoader {
         }
         var kind = message.isAnyKindOfSticker() ? Kind.STICKER : message.isVideo() || message.isGif() ? Kind.VIDEO : Kind.PHOTO;
         if (kind != Kind.VIDEO && !message.isAnimatedSticker() && !message.isVideoSticker() && document.mime_type != null && TYPES.contains(document.mime_type.toLowerCase()) && document.size <= MAX_FILE_BYTES) {
-            return new Picture(message, ImageLocation.getForDocument(document), kind);
+            return new Picture(message, ImageLocation.getForDocument(document), kind, FileLoader.getAttachFileName(document), 0);
         }
         // a file that is not a picture has a preview too, of its first page
         var frame = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, MAX_SIDE, false, null, true);
-        return frame == null ? null : new Picture(message, ImageLocation.getForDocument(frame, document), kind == Kind.PHOTO ? Kind.PREVIEW : kind);
+        return frame == null ? null : new Picture(message, ImageLocation.getForDocument(frame, document), kind == Kind.PHOTO ? Kind.PREVIEW : kind, FileLoader.getAttachFileName(frame), 0);
     }
 
     private static Picture find(MessageObject message, TLRPC.Photo photo, Kind kind) {
         var size = photo == null ? null : FileLoader.getClosestPhotoSizeWithSize(photo.sizes, MAX_SIDE, false, null, true);
-        return size == null ? null : new Picture(message, ImageLocation.getForPhoto(size, photo), kind);
+        return size == null ? null : new Picture(message, ImageLocation.getForPhoto(size, photo), kind, FileLoader.getAttachFileName(size), kind == Kind.PHOTO ? size.size : 0);
     }
 
     /** @param onDone gets a file for each of the pictures, null for one that has not been loaded */
     PictureLoader(int account, List<Picture> pictures, int side, Consumer<List<byte[]>> onDone) {
+        this.account = account;
+        this.pictures = pictures;
         this.side = side;
         this.onDone = onDone;
         results = new byte[pictures.size()][];
+        done = new boolean[results.length];
         left = results.length;
         AndroidUtilities.runOnUIThread(timeout, TIMEOUT_MS);
+        NotificationCenter.getInstance(account).addObserver(this, NotificationCenter.fileLoadFailed);
         for (int i = 0; i < results.length; i++) {
-            load(account, pictures.get(i), i);
+            load(pictures.get(i), i);
+        }
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        for (int i = 0; i < results.length && !finished; i++) {
+            if (pictures.get(i).file.equals(args[0])) {
+                setDone(i, null);
+            }
+        }
+    }
+
+    private void setDone(int index, byte[] file) {
+        if (finished || done[index]) {
+            return;
+        }
+        done[index] = true;
+        results[index] = file;
+        if (--left == 0) {
+            finish();
         }
     }
 
     void cancel() {
         finished = true;
         AndroidUtilities.cancelRunOnUIThread(timeout);
+        NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.fileLoadFailed);
         for (var receiver : receivers) {
             receiver.clearImage();
         }
@@ -107,12 +140,12 @@ final class PictureLoader {
         }
     }
 
-    private void load(int account, Picture picture, int index) {
+    private void load(Picture picture, int index) {
         var receiver = new ImageReceiver();
         receivers.add(receiver);
         receiver.setCurrentAccount(account);
         receiver.setDelegate((view, set, thumb, memCache) -> {
-            if (!set || thumb || finished || results[index] != null) {
+            if (!set || thumb || finished || done[index]) {
                 return;
             }
             var holder = view.getBitmapSafe();
@@ -121,35 +154,38 @@ final class PictureLoader {
             }
             // the delegate can be called again for the same picture
             view.setDelegate(null);
+            int orientation = view.getOrientation();
+            int invert = view.getInvert();
             Utilities.globalQueue.postRunnable(() -> {
-                var file = compress(holder.bitmap, side);
+                var file = compress(holder.bitmap, side, orientation, invert);
                 AndroidUtilities.runOnUIThread(() -> {
                     holder.release();
-                    if (finished) {
-                        return;
-                    }
-                    results[index] = file;
-                    if (--left == 0) {
-                        finish();
-                    }
+                    setDone(index, file);
                 });
             });
         });
         // the filter counts in density-independent pixels
         String filter = Math.max(1, Math.round(MAX_SIDE / AndroidUtilities.density)) + "_" + Math.max(1, Math.round(MAX_SIDE / AndroidUtilities.density));
-        receiver.setImage(picture.location, filter, null, null, picture.kind == Kind.STICKER ? "webp" : null, picture.message, picture.message.shouldEncryptPhotoOrVideo() ? 2 : 0);
+        receiver.setImage(picture.location, filter, null, null, picture.size, picture.kind == Kind.STICKER ? "webp" : null, picture.message, picture.message.shouldEncryptPhotoOrVideo() ? 2 : 0);
     }
 
-    private static byte[] compress(Bitmap bitmap, int side) {
+    /** @param orientation and invert, how {@link ImageReceiver} turns the bitmap when it draws it */
+    private static byte[] compress(Bitmap bitmap, int side, int orientation, int invert) {
         try {
             float scale = Math.min(1f, (float) side / Math.max(bitmap.getWidth(), bitmap.getHeight()));
-            int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
-            int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
+            boolean lies = orientation % 180 != 0;
+            int width = Math.max(1, Math.round((lies ? bitmap.getHeight() : bitmap.getWidth()) * scale));
+            int height = Math.max(1, Math.round((lies ? bitmap.getWidth() : bitmap.getHeight()) * scale));
             var scaled = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             var canvas = new Canvas(scaled);
             // a sticker is transparent
             canvas.drawColor(Color.WHITE);
-            canvas.drawBitmap(bitmap, null, new Rect(0, 0, width, height), new Paint(Paint.FILTER_BITMAP_FLAG));
+            canvas.scale(invert == 1 ? -1 : 1, invert == 2 ? -1 : 1, width / 2f, height / 2f);
+            canvas.translate(width / 2f, height / 2f);
+            canvas.rotate(orientation);
+            float halfWidth = (lies ? height : width) / 2f;
+            float halfHeight = (lies ? width : height) / 2f;
+            canvas.drawBitmap(bitmap, null, new RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), new Paint(Paint.FILTER_BITMAP_FLAG));
             var stream = new ByteArrayOutputStream();
             for (int quality = 85; quality >= 40; quality -= 15) {
                 stream.reset();

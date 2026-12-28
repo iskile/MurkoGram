@@ -197,8 +197,16 @@ object AiClient {
         internal fun execute(handle: Task, system: String, user: String, pictures: List<ByteArray> = emptyList()): AiProtocol.Answer {
             return config?.let { execute(handle, it, system, user, pictures) } ?: when {
                 isChatGpt -> ChatGptClient.execute(handle, model, system, user, pictures)
-                isAiCore -> AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user, pictures)
-                else -> AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user, pictures)
+                else -> try {
+                    if (isAiCore) {
+                        AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user, pictures)
+                    } else {
+                        AiDeviceClient.execute(handle, AiDeviceModel.byId(model), system, user, pictures)
+                    }
+                } catch (e: IOException) {
+                    val isOther = pictures.isEmpty() || handle.isCanceled || e is AiCoreClient.RefusedException || e is AiCoreClient.BlockedException
+                    throw if (isOther) e else AiProtocol.PicturesException(e)
+                }
             }
         }
     }

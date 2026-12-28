@@ -31,7 +31,7 @@ internal class AiEngine {
     val isBusy: Boolean
         get() = conversation != null
 
-    /** Loads the model if another one, or none, is loaded. [onNoGpu]: the GPU did not work and the CPU is used. */
+    /** Loads the model if another one, or none, is loaded. [onNoGpu]: the GPU did not work, also without pictures, and the CPU is used. */
     fun prepare(path: String, cache: String, contextTokens: Int, gpu: Boolean, pictures: Int, onNoGpu: (Throwable) -> Unit) {
         val key = "$path|$contextTokens|$gpu"
         engine?.let {
@@ -44,24 +44,30 @@ internal class AiEngine {
         File(cache).mkdirs()
         engine = if (gpu) {
             try {
-                load(path, cache, contextTokens, pictures) { Backend.GPU() }
-            } catch (e: Throwable) {
-                onNoGpu(e)
-                load(path, cache, contextTokens, pictures) { Backend.CPU() }
+                load(path, cache, contextTokens, pictures, Backend.GPU(), Backend.GPU())
+            } catch (first: Throwable) {
+                try {
+                    if (pictures == 0) throw first
+                    // the GPU can be able to write and not to see
+                    load(path, cache, contextTokens, pictures, Backend.GPU(), Backend.CPU())
+                } catch (e: Throwable) {
+                    onNoGpu(e)
+                    load(path, cache, contextTokens, pictures, Backend.CPU(), Backend.CPU())
+                }
             }
         } else {
-            load(path, cache, contextTokens, pictures) { Backend.CPU() }
+            load(path, cache, contextTokens, pictures, Backend.CPU(), Backend.CPU())
         }
         engineKey = key
         enginePictures = pictures
     }
 
-    private fun load(path: String, cache: String, contextTokens: Int, pictures: Int, backend: () -> Backend): Engine {
+    private fun load(path: String, cache: String, contextTokens: Int, pictures: Int, backend: Backend, visionBackend: Backend): Engine {
         val engine = Engine(
             EngineConfig(
                 modelPath = path,
-                backend = backend(),
-                visionBackend = if (pictures > 0) backend() else null,
+                backend = backend,
+                visionBackend = if (pictures > 0) visionBackend else null,
                 maxNumTokens = contextTokens,
                 maxNumImages = if (pictures > 0) pictures else null,
                 cacheDir = cache,

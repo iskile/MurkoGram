@@ -18,7 +18,6 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.messenger.UserObject;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.CheckBoxCell;
@@ -322,9 +321,7 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     }
 
     private void setDestination(long dialogId, long topicId) {
-        digest.postTo = dialogId;
-        digest.postTopic = topicId;
-        digest.posted = 0;
+        digest.setDestination(dialogId, topicId);
         save();
     }
 
@@ -484,7 +481,7 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
                     DailyDigest.save(digest);
                     DailyDigest.makeNow(digest);
                     if (checkNotifications()) {
-                        BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.AiDigestMaking)).show();
+                        DailyDigest.showMaking(this);
                     }
                 })
                 .create());

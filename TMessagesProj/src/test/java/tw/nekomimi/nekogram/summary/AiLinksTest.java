@@ -44,4 +44,18 @@ public class AiLinksTest {
             assertEquals(text, AiLinks.disarm(text, url -> false));
         }
     }
+
+    @Test
+    public void boldSignsHideNothing() {
+        for (var text : new String[]{"@**durov**", "evil**.com/x**", "/**start** now", "#**news**", "t**.me/**joinchat", "https:**//evil.com**", "**@durov", "e**v**il.com", "see **evil**.com"}) {
+            var plain = text.replace("**", "");
+            var safe = AiLinks.disarm(text, url -> false);
+            // the same for the reader, and nothing that the server takes for a link
+            assertEquals(text, safe.replace("\u2060", ""));
+            assertFalse(text, safe.replace("**", "").contains(plain));
+            assertEquals(text, AiLinks.disarm(plain, url -> false), safe.replace("**", ""));
+        }
+        assertEquals("**example.com**/a", AiLinks.disarm("**example.com**/a", url -> url.equals("example.com/a")));
+        assertEquals("**a** and **b**", AiLinks.disarm("**a** and **b**", url -> false));
+    }
 }

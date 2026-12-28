@@ -87,6 +87,10 @@ internal object AiDeviceClient {
     @Volatile
     private var lastId = 0
 
+    // the driver has taken the process down, but there were pictures: a text alone can still be answered by the GPU
+    @Volatile
+    private var diedOfPictures = false
+
     /** Tokens for the question and the answer together. More of them need more memory. */
     fun getContextTokens(model: AiDeviceModel): Int {
         val room = if (AiModelStore.memoryGb >= 10) 16384 else 8192
@@ -121,12 +125,14 @@ internal object AiDeviceClient {
                 throw IOException(LocaleController.formatString(R.string.AiDeviceNotDownloaded, model.title))
             }
             AndroidUtilities.runOnUIThread { AndroidUtilities.cancelRunOnUIThread(stopIdle) }
-            val gpu = NekoConfig.aiDeviceGpu
+            val gpu = NekoConfig.aiDeviceGpu && !(diedOfPictures && pictures.isNotEmpty())
             return try {
                 request(task, model, system, user, pictures, gpu)
             } catch (e: EngineDiedException) {
                 checkCanceled(task)
-                if (gpu && e.guilty) {
+                if (gpu && e.guilty && pictures.isNotEmpty()) {
+                    diedOfPictures = true
+                } else if (gpu && e.guilty) {
                     // a driver that takes the process down would do it every time
                     AndroidUtilities.runOnUIThread { NekoConfig.setAiDeviceGpu(false) }
                 }

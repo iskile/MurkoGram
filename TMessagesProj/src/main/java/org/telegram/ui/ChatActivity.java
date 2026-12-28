@@ -3568,6 +3568,7 @@ public class ChatActivity extends BaseFragment implements
         AndroidUtilities.cancelRunOnUIThread(addToChatsOfferEnd); // [NEWS-ADD-CHATS]
         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
+        UnreadSummaryHelper.onChatClosed(currentAccount, dialog_id, isTopic ? getTopicId() : 0);
         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
         super.onFragmentDestroy();
         if (messageMetricsView != null) {
@@ -4262,7 +4263,7 @@ public class ChatActivity extends BaseFragment implements
                 } else if (id == recent_actions) {
                     presentFragment(new ChannelAdminLogActivity(currentChat));
                 } else if (id == ai_summary) {
-                    openUnreadSummary();
+                    openUnreadSummary(false);
                 } else if (id == ai_ask) {
                     UnreadSummaryHelper.askChat(ChatActivity.this, dialog_id, isTopic ? getTopicId() : 0, getUnreadSummaryTitle());
                 } else if (id == topic_close) {
@@ -9198,7 +9199,10 @@ public class ChatActivity extends BaseFragment implements
                 if (actionBar != null && actionBar.isActionModeShowed()) {
                     clearSelectionMode();
                 }
-                MessageExplainer.explain(ChatActivity.this, messageObject, messages, selected.toString(), ask);
+                // the caption of an album is drawn by another message of it
+                final MessageObject.GroupedMessages group = getGroup(messageObject.getGroupId());
+                final MessageObject captioned = group == null || group.isDocuments ? null : group.findCaptionMessageObject();
+                MessageExplainer.explain(ChatActivity.this, captioned != null ? captioned : messageObject, messages, selected.toString(), ask);
             }
         });
 
@@ -18843,9 +18847,10 @@ public class ChatActivity extends BaseFragment implements
         return NekoConfig.aiExplain && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && MessageExplainer.canExplain(message);
     }
 
-    private void openUnreadSummary() {
+    /** @param back with the button that is shown next to the message of an answer too */
+    private void openUnreadSummary(boolean back) {
         if (isUnreadSummaryAvailable()) {
-            UnreadSummaryHelper.openChat(this, dialog_id, isTopic ? getTopicId() : 0, this::startUnreadSummary);
+            UnreadSummaryHelper.openChat(this, dialog_id, isTopic ? getTopicId() : 0, this::startUnreadSummary, back);
         }
     }
 
@@ -49715,7 +49720,7 @@ public class ChatActivity extends BaseFragment implements
 
     private void onSideControlButtonOnClick(int buttonId, View v) {
         if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY) {
-            openUnreadSummary();
+            openUnreadSummary(true);
         } else if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN) {
             onPageDownClicked(false);
         } else if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_MENTION) {

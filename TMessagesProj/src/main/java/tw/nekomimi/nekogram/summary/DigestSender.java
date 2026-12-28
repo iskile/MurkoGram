@@ -1,6 +1,5 @@
 package tw.nekomimi.nekogram.summary;
 
-import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
@@ -171,18 +170,23 @@ final class DigestSender implements NotificationCenter.NotificationCenterDelegat
         return message;
     }
 
+    private void send(SendMessagesHelper.SendMessageParams params) {
+        // what the user is writing in the chat stays there
+        params.keepDraft = true;
+        SendMessagesHelper.getInstance(account).sendMessage(params);
+    }
+
     private void sendRich() {
         var message = new TL_iv.RichMessage();
         message.rtl = LocaleController.isRTL;
         message.blocks.addAll(post.getBlocks());
         message.photos.addAll(post.getPictures());
         var topic = getTopic();
-        SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.ofRichMessage(message, dialogId, topic, topic, null, null, true, 0, 0));
+        send(SendMessagesHelper.SendMessageParams.ofRichMessage(message, dialogId, topic, topic, null, null, true, 0, 0));
     }
 
     private void sendUsual() {
-        var accountInstance = AccountInstance.getInstance(account);
-        var controller = accountInstance.getMessagesController();
+        var controller = MessagesController.getInstance(account);
         var album = canSendPhotos(controller) ? post.getAlbum() : new ArrayList<TLRPC.Photo>();
         var topic = getTopic();
         if (!album.isEmpty()) {
@@ -198,7 +202,7 @@ final class DigestSender implements NotificationCenter.NotificationCenterDelegat
                         params.put("final", "1");
                     }
                 }
-                accountInstance.getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of((TLRPC.TL_photo) album.get(i), null, dialogId, topic, topic, i == 0 ? text.text() : null, i == 0 ? text.entities() : null, null, params, true, 0, 0, 0, null, false));
+                send(SendMessagesHelper.SendMessageParams.of((TLRPC.TL_photo) album.get(i), null, dialogId, topic, topic, i == 0 ? text.text() : null, i == 0 ? text.entities() : null, null, params, true, 0, 0, 0, null, false));
             }
             if (fits) {
                 return;
@@ -206,7 +210,7 @@ final class DigestSender implements NotificationCenter.NotificationCenterDelegat
         }
         for (var text : post.getTexts(controller.getMaxMessageLength(), album.isEmpty())) {
             // without a preview of the first link
-            accountInstance.getSendMessagesHelper().sendMessage(SendMessagesHelper.SendMessageParams.of(text.text(), dialogId, topic, topic, null, false, text.entities(), null, null, album.isEmpty(), 0, 0, null, false));
+            send(SendMessagesHelper.SendMessageParams.of(text.text(), dialogId, topic, topic, null, false, text.entities(), null, null, album.isEmpty(), 0, 0, null, false));
         }
     }
 

@@ -35,6 +35,7 @@ import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
@@ -127,6 +128,26 @@ public class SummaryBottomSheet extends BottomSheet {
                 paint.setColor(color);
             }
         }
+    }
+
+    /** Appends a link that does something here. */
+    static void appendAction(SpannableStringBuilder text, int name, Runnable action) {
+        int start = text.length();
+        text.append(LocaleController.getString(name));
+        text.setSpan(new ActionSpan(true, action), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** Appends a line about the answer and not of it. */
+    static void appendGray(SpannableStringBuilder text, CharSequence line, int size, Theme.ResourcesProvider resourcesProvider) {
+        int start = text.length();
+        text.append(line);
+        text.setSpan(new TypefaceSpan(null, dp(size), Theme.key_dialogTextGray2, resourcesProvider), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** The limit of the ChatGPT plan is used up: where to look when it is renewed. */
+    static void appendPlanUsage(SpannableStringBuilder text, BaseFragment fragment) {
+        text.append("\n");
+        appendAction(text, R.string.ChatGptUsage, () -> Browser.openUrlInSystemBrowser(fragment.getParentActivity(), ChatGptProtocol.USAGE_URL));
     }
 
     /**
@@ -539,6 +560,18 @@ public class SummaryBottomSheet extends BottomSheet {
                 AndroidUtilities.showKeyboard(askField);
             }
         }, 250);
+    }
+
+    /** The text stays as it is, only this part of it changes: the last one if there are several. False if it is not there. */
+    public boolean replaceText(String old, String text) {
+        var changed = new SpannableStringBuilder(textView.getText());
+        int start = changed.toString().lastIndexOf(old);
+        if (start < 0) {
+            return false;
+        }
+        changed.replace(start, start + old.length(), text);
+        textView.setText(changed);
+        return true;
     }
 
     private void showText(CharSequence text, CharSequence note, boolean links, int scrollTo) {

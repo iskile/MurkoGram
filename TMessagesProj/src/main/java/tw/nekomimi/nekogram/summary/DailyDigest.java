@@ -63,6 +63,11 @@ public final class DailyDigest {
     private static final int BASE_ID = 73200;
     // the user has asked for it now
     private static final String EXTRA_NOW = "now";
+    // how many times the system has stopped it
+    private static final String EXTRA_TRIES = "tries";
+    private static final int MAX_TRIES = 2;
+    // of a notification: there is no digest behind it yet
+    private static final String EXTRA_MISSING = "missing";
     private static final int MAX_NOTIFICATION_CHARS = 1500;
     // the system does not take a shorter one
     private static final long WINDOW_MS = 10 * 60 * 1000L;
@@ -71,9 +76,11 @@ public final class DailyDigest {
     private static final int LOAD_DIALOGS = 500;
     private static final int TICK_MS = 500;
     private static final int READY_TICKS = 120;
-    private static final int TOPICS_TICKS = 20;
+    private static final int DETAILS_TICKS = 20;
     // the counters come after the answer of the server, one chat after another
     private static final int SETTLED_TICKS = 5;
+    // more chats than a digest takes
+    private static final int MAX_USERS = 60;
     // the connection goes to sleep in the background
     private static final int RESUME_TICKS = 20;
 
@@ -150,7 +157,7 @@ public final class DailyDigest {
     public static void turnOff(Digest digest) {
         digest.on = false;
         save(digest);
-        stopRun(digest);
+        cancelJob(digest);
         UnreadSummaryHelper.forgetDigest(digest);
     }
 
@@ -158,7 +165,7 @@ public final class DailyDigest {
         getAll().remove(digest);
         saveAll();
         schedule();
-        stopRun(digest);
+        cancelJob(digest);
         UnreadSummaryHelper.forgetDigest(digest);
         NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancel(BASE_ID + digest.id);
     }
@@ -288,6 +295,8 @@ public final class DailyDigest {
     public static class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
+            // the accounts are not known before that, for example after a restart of the phone
+            ApplicationLoader.postInitApplication();
             long now = System.currentTimeMillis();
             var due = new ArrayList<Digest>();
             // otherwise the phone was started, its clock was changed or the app was updated
@@ -304,36 +313,57 @@ public final class DailyDigest {
             }
             schedule();
             for (var digest : due) {
-                startJob(context, digest, false);
+                if (findRun(digest.id) == null) {
+                    startJob(context, digest, false, 0);
+                }
             }
         }
     }
 
     /** At once, whatever the time is. A notification tells about the end. */
     public static void makeNow(Digest digest) {
-        if (findRun(digest.id) == null) {
-            startJob(ApplicationLoader.applicationContext, digest, true);
+        if (findRun(digest.id) != null) {
+            return;
         }
+        long time = System.currentTimeMillis();
+        if (digest.on && DigestTime.isDue(time, digest.minutes, digest.last, TimeZone.getDefault())) {
+            // the alarm is only late
+            digest.last = time;
+            saveAll();
+            schedule();
+        }
+        startJob(ApplicationLoader.applicationContext, digest, true, 0);
     }
 
-    private static JobInfo.Builder createJob(Context context, Digest digest, boolean now) {
+    private static void cancelJob(Digest digest) {
+        stopRun(digest);
+        // it can still be waiting for the network
+        ((JobScheduler) ApplicationLoader.applicationContext.getSystemService(Context.JOB_SCHEDULER_SERVICE)).cancel(BASE_ID + digest.id);
+    }
+
+    private static JobInfo.Builder createJob(Context context, Digest digest, boolean now, int tries) {
         var extras = new PersistableBundle();
         extras.putInt(EXTRA_NOW, now ? 1 : 0);
+        extras.putInt(EXTRA_TRIES, tries);
         // it can wait for the network longer than the phone is on
         return new JobInfo.Builder(BASE_ID + digest.id, new ComponentName(context, Service.class)).setExtras(extras).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true);
     }
 
-    private static void startJob(Context context, Digest digest, boolean now) {
+    private static void startJob(Context context, Digest digest, boolean now, int tries) {
+        if (digest.posting) {
+            digest.posting = false;
+            saveAll();
+        }
         var scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         try {
             // at once and with the network, also while the phone sleeps; the system limits the time of such jobs
-            if (Build.VERSION.SDK_INT >= 31 && scheduler.schedule(createJob(context, digest, now).setExpedited(true).build()) == JobScheduler.RESULT_SUCCESS) {
+            if (Build.VERSION.SDK_INT >= 31 && scheduler.schedule(createJob(context, digest, now, tries).setExpedited(true).build()) == JobScheduler.RESULT_SUCCESS) {
                 return;
             }
         } catch (Exception e) {
             FileLog.e(e);
         }
-        scheduler.schedule(createJob(context, digest, now).build());
+        scheduler.schedule(createJob(context, digest, now, tries).build());
     }
 
     public static class Service extends JobService {
@@ -346,17 +376,36 @@ public final class DailyDigest {
             if (account < 0 || PasscodeHelper.isAccountHidden(account)) {
                 return false;
             }
-            runs.add(new Run(account, digest, params.getExtras().getInt(EXTRA_NOW) != 0, () -> jobFinished(params, false)));
+            boolean now = params.getExtras().getInt(EXTRA_NOW) != 0;
+            if (!digest.on && !now) {
+                return false;
+            }
+            if (digest.posting) {
+                // the app was stopped while the post was on its way, and the system repeats the job
+                digest.posting = false;
+                saveAll();
+                DailyDigest.notify(account, digest, LocaleController.getString(R.string.AiDigestReady), false, false);
+                return false;
+            }
+            runs.add(new Run(account, digest, now, () -> jobFinished(params, false)));
             startNext();
             return true;
         }
 
         @Override
         public boolean onStopJob(JobParameters params) {
+            // no time or no network any more
             var run = findRun(params.getJobId() - BASE_ID);
-            if (run != null) {
-                // no time or no network any more
-                run.stop();
+            if (run == null) {
+                return false;
+            }
+            int tries = params.getExtras().getInt(EXTRA_TRIES) + 1;
+            run.stop();
+            if (run.onSent != null) {
+                run.onSent.run();
+            } else if (tries < MAX_TRIES) {
+                startJob(this, run.digest, run.now, tries);
+            } else {
                 notifyFailed(run.account, run.digest, null);
             }
             return false;
@@ -391,13 +440,17 @@ public final class DailyDigest {
     private static class Run {
         final int account;
         final Digest digest;
+        final boolean now;
         boolean started;
-        private final boolean now;
+        // the post is on its way: it arrives even if nobody waits for it
+        Runnable onSent;
+        // the user can change the digest meanwhile
+        private Digest task;
         private final MessagesController controller;
         private final Runnable onDone;
         private final Runnable tick = this::tick;
         private int ticks;
-        private int topicsTicks;
+        private int detailsTicks;
         private boolean asked;
         private int settledTicks;
         private int unread;
@@ -417,6 +470,7 @@ public final class DailyDigest {
             UnreadSummaryHelper.forgetDigest(digest);
             digest.posted = 0;
             saveAll();
+            task = digest.copy();
             loadDialogs(account);
             tick();
         }
@@ -448,7 +502,7 @@ public final class DailyDigest {
             }
             if (cancel == null) {
                 // after a minute what is known by then has to do
-                if (isLoaded(account) && (isSynced() && (hasTopics() || topicsTicks++ >= TOPICS_TICKS) || asked && ticks > READY_TICKS)) {
+                if (isLoaded(account) && (isSynced() && (hasDetails() || detailsTicks++ >= DETAILS_TICKS) || asked && ticks > READY_TICKS)) {
                     summarize();
                 } else if (ticks > READY_TICKS) {
                     notifyFailed(account, digest, LocaleController.getString(R.string.AiDigestNoConnection));
@@ -471,7 +525,7 @@ public final class DailyDigest {
                 return false;
             }
             int now = 0;
-            for (var dialog : getDialogs(account, digest)) {
+            for (var dialog : getDialogs(account, task)) {
                 now += dialog.unread_count;
             }
             boolean changing = controller.gettingDifference || controller.isGettingChannelDifference() || now != unread;
@@ -480,17 +534,30 @@ public final class DailyDigest {
             return settledTicks >= SETTLED_TICKS;
         }
 
-        /** The unread messages of a forum are counted by its topics. */
-        private boolean hasTopics() {
+        /** The unread messages of a forum are counted by its topics, and whether a private chat may be copied is not in the list of chats. */
+        private boolean hasDetails() {
             boolean all = true;
-            for (var dialog : getDialogs(account, digest)) {
-                if (dialog.unread_count <= 0 || !ChatObject.isForum(controller.getChat(-dialog.id))) {
+            int users = 0;
+            for (var dialog : getDialogs(account, task)) {
+                if (dialog.unread_count <= 0) {
+                    continue;
+                }
+                if (dialog.id > 0) {
+                    if (task.isPosted() && controller.getUserFull(dialog.id) == null && ++users <= MAX_USERS) {
+                        all = false;
+                        if (detailsTicks == 0) {
+                            controller.loadFullUser(controller.getUser(dialog.id), 0, true);
+                        }
+                    }
+                    continue;
+                }
+                if (!ChatObject.isForum(controller.getChat(-dialog.id))) {
                     continue;
                 }
                 var topics = controller.getTopicsController().getTopics(-dialog.id);
                 if (topics == null || topics.isEmpty()) {
                     all = false;
-                    if (topicsTicks == 0) {
+                    if (detailsTicks == 0) {
                         controller.getTopicsController().preloadTopics(-dialog.id);
                     }
                 }
@@ -502,12 +569,12 @@ public final class DailyDigest {
             // it can be done, or fail, before it returns
             cancel = () -> {
             };
-            if (areFoldersGone(account, digest)) {
+            if (areFoldersGone(account, task)) {
                 DailyDigest.notify(account, digest, LocaleController.getString(R.string.AiDigestFoldersGone), false, false);
                 finish();
                 return;
             }
-            var started = UnreadSummaryHelper.summarizeInBackground(account, digest, getDialogs(account, digest), now && LaunchActivity.isResumed, (text, error, hidden, post) -> {
+            var started = UnreadSummaryHelper.summarizeInBackground(account, task, getDialogs(account, task), now && LaunchActivity.isResumed, (text, error, hidden, post) -> {
                 if (error != null) {
                     notifyFailed(account, digest, error);
                 } else if (text != null && post != null) {
@@ -527,14 +594,28 @@ public final class DailyDigest {
         }
 
         private void post(String text, boolean hidden, DigestPost post) {
-            var sender = new DigestSender(account, digest.postTo, digest.postTopic, post, (messageId, error) -> {
+            var reached = digest.getReached();
+            digest.addReached(post.reached);
+            digest.posting = true;
+            saveAll();
+            onSent = () -> {
+                digest.posting = false;
+                saveAll();
+                notifyDone(account, digest, text, hidden);
+            };
+            var sender = new DigestSender(account, task.postTo, task.postTopic, post, (messageId, error) -> {
+                boolean same = digest.postTo == task.postTo && digest.postTopic == task.postTopic;
                 if (error != null) {
+                    if (same) {
+                        digest.setReached(reached);
+                    }
+                    digest.posting = false;
+                    saveAll();
                     // the summary itself is there
                     DailyDigest.notify(account, digest, error + "\n\n" + text, true, hidden);
                 } else {
-                    digest.posted = messageId;
-                    saveAll();
-                    notifyDone(account, digest, text, hidden);
+                    digest.posted = same ? messageId : 0;
+                    onSent.run();
                 }
                 finish();
             });
@@ -600,10 +681,15 @@ public final class DailyDigest {
     /** @param reason null if the system has stopped it */
     private static void notifyFailed(int account, Digest digest, String reason) {
         String text = LocaleController.getString(R.string.AiDigestTap);
-        notify(account, digest, TextUtils.isEmpty(reason) ? text : reason + "\n" + text, false, false);
+        notify(account, digest, TextUtils.isEmpty(reason) ? text : reason + "\n" + text, false, false, true);
     }
 
     private static void notify(int account, Digest digest, String text, boolean isPrivate, boolean isHidden) {
+        notify(account, digest, text, isPrivate, isHidden, false);
+    }
+
+    /** @param isMissing a tap makes the digest */
+    private static void notify(int account, Digest digest, String text, boolean isPrivate, boolean isHidden, boolean isMissing) {
         var context = ApplicationLoader.applicationContext;
         try {
             String title = getTitle(digest);
@@ -616,7 +702,8 @@ public final class DailyDigest {
                     .setAction(ACTION_OPEN)
                     .setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .putExtra("currentAccount", account)
-                    .putExtra(EXTRA_ID, digest.id);
+                    .putExtra(EXTRA_ID, digest.id)
+                    .putExtra(EXTRA_MISSING, isMissing);
             String ready = LocaleController.getString(R.string.AiDigestReady);
             // as with the messages themselves
             boolean hidden = isHidden || isPrivate && (AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter);
@@ -661,20 +748,32 @@ public final class DailyDigest {
         var digest = find(intent.getIntExtra(EXTRA_ID, 0));
         if (digest != null) {
             loadDialogs(account);
-            openFromNotification(account, digest, OPEN_TRIES);
+            openFromNotification(account, digest, intent.getBooleanExtra(EXTRA_MISSING, false), OPEN_TRIES);
         }
     }
 
-    private static void openFromNotification(int account, Digest digest, int tries) {
+    private static void openFromNotification(int account, Digest digest, boolean isMissing, int tries) {
         AndroidUtilities.runOnUIThread(() -> {
             if (UserConfig.selectedAccount != account || tries <= 0) {
                 return;
             }
             var fragment = LaunchActivity.isResumed ? LaunchActivity.getLastFragmentIncludeMainTabs() : null;
-            if (fragment == null || fragment.getParentActivity() == null || fragment.isPaused() || !isLoaded(account) || !openPost(fragment, digest) && !show(fragment, digest)) {
-                openFromNotification(account, digest, tries - 1);
+            if (fragment == null || fragment.getParentActivity() == null || fragment.isPaused() || !isLoaded(account)) {
+                openFromNotification(account, digest, isMissing, tries - 1);
+                return;
+            }
+            if (isMissing && digest.isPosted()) {
+                // it belongs to the chat and not only to a window
+                makeNow(digest);
+                showMaking(fragment);
+            } else if (!openPost(fragment, digest) && !show(fragment, digest)) {
+                openFromNotification(account, digest, isMissing, tries - 1);
             }
         }, OPEN_DELAY_MS);
+    }
+
+    public static void showMaking(BaseFragment fragment) {
+        BulletinFactory.of(fragment).createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.AiDigestMaking)).show();
     }
 
     private static boolean openPost(BaseFragment fragment, Digest digest) {
@@ -701,10 +800,12 @@ public final class DailyDigest {
             BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(R.string.AiDigestFoldersGone)).show();
             return true;
         }
-        if (!digest.isPosted()) {
-            // the user does not wait for the notification
-            stopRun(digest);
+        if (digest.isPosted() && findRun(digest.id) != null) {
+            showMaking(fragment);
+            return true;
         }
+        // the user does not wait for the notification
+        stopRun(digest);
         UnreadSummaryHelper.loadSavedDigest(account, digest);
         return UnreadSummaryHelper.openDialogs(fragment, getList(digest), new UnreadSummaryHelper.Starter() {
             @Override

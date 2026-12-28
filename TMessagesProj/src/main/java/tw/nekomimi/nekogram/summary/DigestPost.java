@@ -5,6 +5,7 @@ import org.telegram.tgnet.tl.TL_iv;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Predicate;
@@ -47,6 +48,8 @@ final class DigestPost {
     private final String hashtags;
     private final ArrayList<Section> sections = new ArrayList<>();
     private final HashSet<Long> seen = new HashSet<>();
+    /** The newest messages that it is about, see {@link Digest#addReached}. */
+    final HashMap<String, Integer> reached = new HashMap<>();
 
     // the words come from other people, and the post from the user
     private final Predicate<String> knownLinks;
@@ -60,7 +63,7 @@ final class DigestPost {
 
     /**
      * @param text     a line of the answer without the marks
-     * @param links    to the messages it is about, these are shown after it
+     * @param links    to the messages it is about, these are shown after it; without an address if there cannot be a link
      * @param pictures of these messages
      */
     void add(String text, List<Piece> links, List<TLRPC.Photo> pictures) {
@@ -85,7 +88,7 @@ final class DigestPost {
         var pieces = parse(text);
         var shown = new HashSet<Piece>();
         for (var link : links) {
-            if (shown.add(link)) {
+            if (link.url != null && shown.add(link)) {
                 pieces.add(new Piece(shown.size() == 1 ? "  " : ", ", false, null));
                 pieces.add(link);
             }
@@ -96,15 +99,6 @@ final class DigestPost {
                 section.pictures.add(picture);
             }
         }
-    }
-
-    boolean isEmpty() {
-        for (var section : sections) {
-            if (!section.lines.isEmpty()) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /** "**bold**" is the only sign that the models use here. */

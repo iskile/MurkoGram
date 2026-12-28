@@ -17,14 +17,17 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.TimeZone;
-import java.util.TreeMap;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 /**
  * Finds the messages of a chat that can answer a question: a model tells what to look for, see {@link SearchPlan}, the
@@ -36,8 +39,11 @@ final class ChatSearch {
     interface Listener {
         void onProgress(String status);
 
-        /** The messages are in the order of time; there are none if nothing is found. */
-        void onFound(TLRPC.messages_Messages found);
+        /**
+         * @param found in the order of time; there are none if nothing is found
+         * @param ranks by the ids: the lower, the more the message has to do with the question
+         */
+        void onFound(TLRPC.messages_Messages found, Map<Integer, Integer> ranks);
 
         void onFailed(Throwable error, String message);
     }
@@ -48,11 +54,17 @@ final class ChatSearch {
     private static final int WORDS_WITH_PERSON = 3;
     private static final int AROUND = 8;
     private static final int EXAMPLES = 8;
+    // of the newest message, when they are only read because of the time
+    private static final int LATEST_RANK = 10;
+    // between two messages: the time, the number, the name
+    private static final int LINE_TOKENS = 15;
     // a model on the phone reads less
     private final int maxWords;
     private final int maxHits;
     private final int maxClusters;
     private final int maxLatest;
+    // messages of the days that are asked about
+    private final int maxPeriod;
 
     private final int account;
     private final AiClient.Target target;
@@ -65,7 +77,7 @@ final class ChatSearch {
     private final String earlier;
     private final Listener listener;
 
-    private final TreeMap<Integer, TLRPC.Message> messages = new TreeMap<>();
+    private final HashMap<Integer, TLRPC.Message> messages = new HashMap<>();
     private final LinkedHashMap<Long, TLRPC.User> users = new LinkedHashMap<>();
     private final HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
     private final ArrayList<Integer> latest = new ArrayList<>();
@@ -75,12 +87,16 @@ final class ChatSearch {
     private final LinkedHashMap<Long, String> people = new LinkedHashMap<>();
     // of this round
     private final HashMap<Integer, SearchPlan.Hit> hits = new HashMap<>();
-    private final LinkedHashSet<Integer> chosen = new LinkedHashSet<>();
+    // with the ranks
+    private final HashMap<Integer, Integer> chosen = new HashMap<>();
     private final ArrayDeque<Runnable> steps = new ArrayDeque<>();
     private SearchPlan plan;
     private int round;
+    // of the searches
     private int answered;
     private String lastError;
+    // the latest messages are the whole chat
+    private boolean complete;
     private int requestToken;
     private AiClient.Task aiTask;
     private boolean cancelled;
@@ -100,6 +116,7 @@ final class ChatSearch {
         maxHits = target.isDevice ? 12 : 48;
         maxClusters = target.isDevice ? 4 : 10;
         maxLatest = target.isDevice ? 30 : PAGE;
+        maxPeriod = target.isDevice ? 60 : 3 * PAGE;
     }
 
     boolean isBusy() {
@@ -107,7 +124,25 @@ final class ChatSearch {
     }
 
     boolean canGoOn() {
-        return round < MAX_ROUNDS;
+        return round < MAX_ROUNDS && !latest.isEmpty();
+    }
+
+    /** The model has got these messages, the next round is about others. */
+    void setRead(Collection<Integer> ids) {
+        given.addAll(ids);
+    }
+
+    /** Only {@link #describe} is needed after the answer. */
+    void release() {
+        cancel();
+        messages.clear();
+        users.clear();
+        chats.clear();
+        latest.clear();
+        given.clear();
+        hits.clear();
+        chosen.clear();
+        steps.clear();
     }
 
     void cancel() {
@@ -145,15 +180,35 @@ final class ChatSearch {
                 for (var message : found) {
                     latest.add(message.id);
                 }
-                makePlan();
+                if (complete && !found.isEmpty() && fits(found)) {
+                    // the model gets the whole chat
+                    round = MAX_ROUNDS;
+                    addLatest(latest.size(), 0);
+                    deliver();
+                } else {
+                    makePlan();
+                }
             });
         } else {
             makePlan();
         }
     }
 
+    private boolean fits(List<TLRPC.Message> messages) {
+        int chars = 0;
+        int tokens = 0;
+        for (var message : messages) {
+            String text = UnreadSummaryHelper.getText(message);
+            chars += text.length();
+            tokens += SummaryPrompt.estimateTokens(text) + LINE_TOKENS;
+        }
+        // some room is left for the names and for the earlier questions
+        int maxTokens = target.getMaxPromptTokens();
+        return chars < SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8 && (maxTokens == 0 || tokens < maxTokens * 0.6);
+    }
+
     private void makePlan() {
-        if (latest.isEmpty() && round == 1) {
+        if (latest.isEmpty()) {
             if (lastError != null) {
                 listener.onFailed(null, lastError);
             } else {
@@ -167,8 +222,12 @@ final class ChatSearch {
         var examples = new ArrayList<String>();
         for (int id : latest) {
             var message = messages.get(id);
-            if (message.message != null && message.message.length() > 3 && examples.size() < EXAMPLES) {
-                examples.add(message.message);
+            if (new MessageObject(account, message, false, false).shouldBlockMessage()) {
+                continue;
+            }
+            String text = UnreadSummaryHelper.getText(message);
+            if (text.length() > 3 && examples.size() < EXAMPLES) {
+                examples.add(text);
             }
             var user = users.get(MessageObject.getFromChatId(message));
             if (user != null && !user.self) {
@@ -177,7 +236,7 @@ final class ChatSearch {
         }
         Collections.reverse(examples);
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        var system = SearchPlan.system(selfName);
+        var system = SearchPlan.system(selfName, maxWords);
         var user = SearchPlan.user(title, type, now, TimeZone.getDefault(), names, examples, earlier, question, words);
         aiTask = AiClient.complete(target, system, user, (answer, error) -> {
             if (cancelled) {
@@ -204,7 +263,7 @@ final class ChatSearch {
             }
             var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
             if (!ChatObject.isChannel(chat) || !chat.megagroup) {
-                plan.words.add(name);
+                plan.words.add(0, name);
                 continue;
             }
             steps.add(() -> {
@@ -227,7 +286,7 @@ final class ChatSearch {
                         people.put(found, name);
                     } else {
                         // somebody who is only spoken about
-                        plan.words.add(name);
+                        plan.words.add(0, name);
                     }
                     next();
                 }));
@@ -265,6 +324,8 @@ final class ChatSearch {
     }
 
     private void addSearches() {
+        answered = 0;
+        lastError = null;
         var searched = new ArrayList<>(plan.words.subList(0, Math.min(maxWords, plan.words.size())));
         words.addAll(searched);
         for (var word : searched) {
@@ -278,18 +339,34 @@ final class ChatSearch {
                 addSearch("", person, 1);
             }
         }
-        if (searched.isEmpty() && people.isEmpty() && plan.before > 0) {
-            // everything of these days
-            steps.add(() -> request(getHistory(0, plan.before, 0, PAGE), found -> {
-                for (var message : found) {
-                    hit(message, 1);
-                }
-                next();
-            }));
+        if (searched.isEmpty() && people.isEmpty() && (plan.after > 0 || plan.before > 0)) {
+            steps.add(() -> readPeriod(0));
         }
         steps.add(() -> {
             choose();
             next();
+        });
+    }
+
+    /** Everything of the days that are asked about, the newest messages first. */
+    private void readPeriod(int offsetId) {
+        listener.onProgress(LocaleController.getString(R.string.AiAskReading));
+        request(getHistory(offsetId, offsetId == 0 ? plan.before : 0, 0, PAGE), found -> {
+            int lowest = Integer.MAX_VALUE;
+            boolean goesOn = !found.isEmpty();
+            for (var message : found) {
+                lowest = Math.min(lowest, message.id);
+                if (message.date < plan.after || chosen.size() >= maxPeriod) {
+                    goesOn = false;
+                } else if (!given.contains(message.id)) {
+                    chosen.put(message.id, LATEST_RANK + chosen.size());
+                }
+            }
+            if (goesOn && lowest != offsetId) {
+                readPeriod(lowest);
+            } else {
+                next();
+            }
         });
     }
 
@@ -334,39 +411,84 @@ final class ChatSearch {
     /** The best of the found messages, what is written around them and what they reply to. */
     private void choose() {
         var best = SearchPlan.choose(hits.values(), maxHits);
-        var replied = new ArrayList<Integer>();
-        for (var hit : best) {
-            chosen.add(hit.id());
-            var reply = messages.get(hit.id()).reply_to;
+        var replied = new LinkedHashMap<Integer, Integer>();
+        for (int i = 0; i < best.size(); i++) {
+            int id = best.get(i).id();
+            chosen.put(id, i);
+            var reply = messages.get(id).reply_to;
             if (reply != null && reply.reply_to_peer_id == null && reply.reply_to_msg_id > 0 && reply.reply_to_msg_id != topicId) {
-                replied.add(reply.reply_to_msg_id);
+                replied.putIfAbsent(reply.reply_to_msg_id, i + 1);
             }
         }
         if (plan.latest) {
-            for (int id : latest.subList(0, Math.min(maxLatest, latest.size()))) {
-                if (!given.contains(id) && messages.get(id).date >= plan.after) {
-                    chosen.add(id);
-                }
-            }
+            addLatest(maxLatest, plan.after);
         }
         if (best.isEmpty()) {
             return;
         }
         listener.onProgress(LocaleController.getString(R.string.AiAskReading));
+        var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
+        boolean ownIds = topicId == 0 && ChatObject.isChannel(chat);
+        var ids = new LinkedHashSet<Integer>();
         for (var cluster : SearchPlan.cluster(best, maxClusters)) {
-            steps.add(() -> request(getHistory(cluster.to(), 0, -AROUND, AROUND * 2 + Math.min(PAGE / 2, cluster.to() - cluster.from())), this::add));
+            int newest = latest.indexOf(cluster.to());
+            int oldest = latest.indexOf(cluster.from());
+            if (newest >= 0 && oldest >= 0 && (complete || oldest + AROUND < latest.size())) {
+                // loaded already
+                SearchPlan.spread(chosen, latest.subList(Math.max(0, newest - AROUND), Math.min(latest.size(), oldest + AROUND + 1)), false);
+            } else if (ownIds) {
+                // the messages of a channel are numbered without gaps: many places with one request
+                for (int id = Math.max(1, cluster.from() - AROUND); id <= Math.min(cluster.to(), cluster.from() + PAGE / 2) + AROUND; id++) {
+                    ids.add(id);
+                }
+            } else {
+                steps.add(() -> request(getHistory(cluster.to(), 0, -AROUND, AROUND * 2 + Math.min(PAGE / 2, cluster.to() - cluster.from())), around -> addAround(around, false)));
+            }
         }
-        replied.removeIf(chosen::contains);
-        if (!replied.isEmpty()) {
-            steps.add(() -> request(getMessages(replied), this::add));
+        replied.keySet().removeIf(id -> {
+            if (messages.containsKey(id)) {
+                chosen.merge(id, replied.get(id), Math::min);
+            }
+            return chosen.containsKey(id);
+        });
+        if (ownIds) {
+            ids.addAll(replied.keySet());
+        } else if (!replied.isEmpty()) {
+            addMessages(new ArrayList<>(replied.keySet()), replied);
+        }
+        var wanted = new ArrayList<>(ids);
+        for (int from = 0; from < wanted.size(); from += PAGE) {
+            addMessages(wanted.subList(from, Math.min(wanted.size(), from + PAGE)), replied);
         }
     }
 
-    private void add(List<TLRPC.Message> around) {
+    private void addMessages(List<Integer> ids, Map<Integer, Integer> replied) {
+        steps.add(() -> request(getMessages(ids), found -> {
+            for (var message : found) {
+                if (replied.containsKey(message.id)) {
+                    chosen.merge(message.id, replied.get(message.id), Math::min);
+                }
+            }
+            addAround(found, true);
+        }));
+    }
+
+    private void addAround(List<TLRPC.Message> around, boolean byId) {
+        var ids = new ArrayList<Integer>();
         for (var message : around) {
-            chosen.add(message.id);
+            ids.add(message.id);
         }
+        SearchPlan.spread(chosen, ids, byId);
         next();
+    }
+
+    private void addLatest(int count, int after) {
+        for (int i = 0; i < Math.min(count, latest.size()); i++) {
+            int id = latest.get(i);
+            if (!given.contains(id) && messages.get(id).date >= after) {
+                chosen.merge(id, LATEST_RANK + i, Math::min);
+            }
+        }
     }
 
     private void deliver() {
@@ -380,18 +502,17 @@ final class ChatSearch {
         }
         if (chosen.isEmpty() && given.isEmpty()) {
             // the last hope
-            chosen.addAll(latest.subList(0, Math.min(maxLatest, latest.size())));
+            addLatest(maxLatest, 0);
         }
         var result = new TLRPC.TL_messages_messages();
-        var ids = new ArrayList<>(chosen);
+        var ids = new ArrayList<>(chosen.keySet());
         Collections.sort(ids);
         for (int id : ids) {
             result.messages.add(messages.get(id));
         }
         result.users.addAll(users.values());
         result.chats.addAll(chats.values());
-        given.addAll(ids);
-        listener.onFound(result);
+        listener.onFound(result, new HashMap<>(chosen));
     }
 
     // --- requests ---
@@ -418,7 +539,6 @@ final class ChatSearch {
     }
 
     private TLObject getMessages(List<Integer> ids) {
-        ids = ids.subList(0, Math.min(PAGE, ids.size()));
         var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
         if (ChatObject.isChannel(chat)) {
             var req = new TLRPC.TL_channels_getMessages();
@@ -441,6 +561,8 @@ final class ChatSearch {
             var found = new ArrayList<TLRPC.Message>();
             if (response instanceof TLRPC.messages_Messages res) {
                 answered++;
+                // the number of all of them is told only if there are more
+                complete |= latest.isEmpty() && res.count <= res.messages.size();
                 remember(res.users, res.chats);
                 for (var message : res.messages) {
                     // the ids of private chats and small groups are common to all of them

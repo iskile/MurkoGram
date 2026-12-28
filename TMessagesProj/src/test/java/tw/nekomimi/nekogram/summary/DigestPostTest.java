@@ -1,7 +1,6 @@
 package tw.nekomimi.nekogram.summary;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -78,12 +77,11 @@ public class DigestPostTest {
     @Test
     public void richPost() {
         var post = create();
-        assertFalse(post.isEmpty());
         assertEquals("# News · 28 Dec\n"
                 + "## City\n"
                 + "[photo 1, photo 2, photo 3]\n"
                 + "- The <b>bridge</b> is open.  <https://t.me/city/5 9:10>, <https://t.me/city/6 9:12>\n"
-                + "- No water  9:30\n"
+                + "- No water\n"
                 + "## Work\n"
                 + "[photo 10, photo 11, photo 12, photo 13]\n"
                 + "Quiet, one report.\n"
@@ -98,7 +96,7 @@ public class DigestPostTest {
         var texts = create().getTexts(4096, true);
         assertEquals(1, texts.size());
         var text = texts.get(0).text();
-        assertEquals("News · 28 Dec\n\nCity\n• The bridge is open.  9:10, 9:12\n• No water  9:30\n\nWork\nQuiet, one report.\n\n#news", text);
+        assertEquals("News · 28 Dec\n\nCity\n• The bridge is open.  9:10, 9:12\n• No water\n\nWork\nQuiet, one report.\n\n#news", text);
         var marked = texts.get(0).entities().stream().map(entity -> entity.getClass().getSimpleName() + " " + text.substring(entity.offset, entity.offset + entity.length) + (entity.url == null ? "" : " " + entity.url)).collect(Collectors.toList());
         assertEquals(List.of("TL_messageEntityBold News · 28 Dec", "TL_messageEntityBold City", "TL_messageEntityBold bridge",
                 "TL_messageEntityTextUrl 9:10 https://t.me/city/5", "TL_messageEntityTextUrl 9:12 https://t.me/city/6", "TL_messageEntityBold Work"), marked);
@@ -137,15 +135,11 @@ public class DigestPostTest {
     }
 
     @Test
-    public void nothingToTell() {
-        assertTrue(new DigestPost("T", "", url -> true).isEmpty());
+    public void pointsWithoutHeading() {
         var post = new DigestPost("T", "", url -> true);
-        post.add("City", List.of(), List.of());
-        assertTrue(post.isEmpty());
-        // points without a heading
-        post = new DigestPost("T", "", url -> true);
         post.add("- one", List.of(), List.of());
-        assertFalse(post.isEmpty());
-        assertEquals("T\n\n• one", post.getTexts(100, true).get(0).text());
+        // about a private chat: there is no link to it, but it is not a heading either
+        post.add("Ann comes at six", List.of(link("9:10", null)), List.of());
+        assertEquals("T\n\n• one\nAnn comes at six", post.getTexts(100, true).get(0).text());
     }
 }

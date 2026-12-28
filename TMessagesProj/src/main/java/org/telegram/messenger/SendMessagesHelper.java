@@ -5397,7 +5397,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         TLRPC.TL_messages_sendMedia reqSend = new TLRPC.TL_messages_sendMedia();
                         reqSend.ephemeralReceiverBotId = ephemeralReceiverBotId;
                         reqSend.message = message;
-                        reqSend.clear_draft = retryMessageObject == null;
+                        reqSend.clear_draft = retryMessageObject == null && !sendMessageParams.keepDraft;
                         reqSend.silent = newMsg.silent;
                         reqSend.peer = sendToPeer;
                         reqSend.random_id = newMsg.random_id;
@@ -5455,14 +5455,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             StarsController.getInstance(currentAccount).beforeSendingMessage(newMsgObj);
                         }
                         performSendMessageRequest(reqSend, newMsgObj, null, null, parentObject, params, scheduleDate != 0);
-                        if (retryMessageObject == null) {
+                        if (retryMessageObject == null && !sendMessageParams.keepDraft) {
                             getMediaDataController().cleanDraft(peer, replyToTopMsg != null ? replyToTopMsg.getId() : 0, false);
                         }
                     } else {
                         final TLRPC.TL_messages_sendMessage reqSend = new TLRPC.TL_messages_sendMessage();
                         reqSend.ephemeralReceiverBotId = ephemeralReceiverBotId;
                         reqSend.message = message;
-                        reqSend.clear_draft = retryMessageObject == null;
+                        reqSend.clear_draft = retryMessageObject == null && !sendMessageParams.keepDraft;
                         reqSend.silent = newMsg.silent;
                         reqSend.peer = sendToPeer;
                         reqSend.random_id = newMsg.random_id;
@@ -5518,7 +5518,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             StarsController.getInstance(currentAccount).beforeSendingMessage(newMsgObj);
                         }
                         performSendMessageRequest(reqSend, newMsgObj, null, null, parentObject, params, scheduleDate != 0);
-                        if (retryMessageObject == null) {
+                        if (retryMessageObject == null && !sendMessageParams.keepDraft) {
                             getMediaDataController().cleanDraft(peer, replyToTopMsg != null ? replyToTopMsg.getId() : 0, false);
                         }
                     }
@@ -5549,7 +5549,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         reqSend.media = new TLRPC.TL_decryptedMessageMediaEmpty();
                     }
                     getSecretChatHelper().performSendEncryptedRequest(reqSend, newMsgObj.messageOwner, encryptedChat, null, null, newMsgObj);
-                    if (retryMessageObject == null) {
+                    if (retryMessageObject == null && !sendMessageParams.keepDraft) {
                         getMediaDataController().cleanDraft(peer, replyToTopMsg != null ? replyToTopMsg.getId() : 0, false);
                     }
                 }
@@ -5557,7 +5557,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 final TLRPC.TL_messages_sendMessage reqSend = new TLRPC.TL_messages_sendMessage();
                 reqSend.ephemeralReceiverBotId = ephemeralReceiverBotId;
                 reqSend.message = "";
-                reqSend.clear_draft = retryMessageObject == null;
+                reqSend.clear_draft = retryMessageObject == null && !sendMessageParams.keepDraft;
                 reqSend.silent = newMsg.silent;
                 reqSend.peer = sendToPeer;
                 reqSend.random_id = newMsg.random_id;
@@ -5602,7 +5602,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                     StarsController.getInstance(currentAccount).beforeSendingMessage(newMsgObj);
                 }
                 performSendMessageRequest(reqSend, newMsgObj, null, null, parentObject, params, scheduleDate != 0);
-                if (retryMessageObject == null) {
+                if (retryMessageObject == null && !sendMessageParams.keepDraft) {
                     getMediaDataController().cleanDraft(peer, replyToTopMsg != null ? replyToTopMsg.getId() : 0, false);
                 }
             } else if (type >= 1 && type <= 3 || type >= 5 && type <= 8 || type == 9 && encryptedChat != null || type == 10 || type == MEDIA_TYPE_DICE || type == MEDIA_TYPE_STORY) {
@@ -6476,7 +6476,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         request.files.add(encryptedFile);
                         performSendDelayedMessage(delayedMessage);
                     }
-                    if (retryMessageObject == null) {
+                    if (retryMessageObject == null && !sendMessageParams.keepDraft) {
                         getMediaDataController().cleanDraft(peer, replyToTopMsg != null ? replyToTopMsg.getId() : 0, false);
                     }
                 }
@@ -12381,6 +12381,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         public Object parentObject;
         public MessageObject.SendAnimationData sendAnimationData;
         public boolean updateStickersOrder;
+        /** The message is not what the user has written in the field. */
+        public boolean keepDraft;
         public boolean hasMediaSpoilers;
         public TL_stories.StoryItem replyToStoryItem;
         public TL_stories.StoryItem sendingStory;

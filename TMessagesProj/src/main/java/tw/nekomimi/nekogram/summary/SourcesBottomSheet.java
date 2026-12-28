@@ -7,6 +7,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
@@ -34,9 +35,15 @@ class SourcesBottomSheet extends BottomSheet {
     record Source(String sender, int color, String time, String text, Runnable open) {
     }
 
-    /** @param point the text of the point */
-    SourcesBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence point, List<Source> sources) {
+    /**
+     * @param point      the text of the point
+     * @param noforwards the texts must not be copied, also from the screen
+     */
+    SourcesBottomSheet(Context context, Theme.ResourcesProvider resourcesProvider, CharSequence point, List<Source> sources, boolean noforwards) {
         super(context, false, resourcesProvider);
+        if (noforwards) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         fixNavigationBar();
 
         var layout = new LinearLayout(context);

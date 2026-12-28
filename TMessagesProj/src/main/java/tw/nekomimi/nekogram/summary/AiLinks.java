@@ -1,8 +1,10 @@
 package tw.nekomimi.nekogram.summary;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Predicate;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -15,6 +17,7 @@ final class AiLinks {
 
     // invisible, and a word with it is not a link, a mention, a hashtag or a command any more
     private static final String JOINER = "\u2060";
+    private static final String BOLD = "**";
     private static final Pattern SCHEME = Pattern.compile("^[a-z][a-z0-9+.-]*://");
     /** With a scheme, or a name with a dot in it. */
     private static final Pattern LINK = Pattern.compile("(?i)(?:[a-z][a-z0-9+.-]*://|mailto:|tel:)\\S+|[\\p{L}\\p{N}_%+@-]+(?:\\.[\\p{L}\\p{N}_-]+)*\\.\\p{L}{2,}(?:[:/?#]\\S*)?");
@@ -54,19 +57,53 @@ final class AiLinks {
 
     /** For a text that is posted: only {@code known} links work in it, nobody gets a notification, no bot gets a command. */
     static String disarm(String text, Predicate<String> known) {
-        var matcher = LINK.matcher(text);
-        var result = new StringBuilder();
-        int last = 0;
-        while (matcher.find()) {
-            result.append(disarmSigns(text.substring(last, matcher.start())));
-            var link = matcher.group();
-            result.append(known.test(link) ? link : link.replace(".", "." + JOINER).replace("@", "@" + JOINER).replace("://", ":" + JOINER + "//"));
-            last = matcher.end();
+        // "**" is not shown, but it can stand inside of a link
+        var plain = new StringBuilder();
+        var bold = new ArrayList<Integer>();
+        for (int i = 0; i < text.length(); i++) {
+            if (text.startsWith(BOLD, i)) {
+                bold.add(plain.length());
+                i += BOLD.length() - 1;
+            } else {
+                plain.append(text.charAt(i));
+            }
         }
-        return result.append(disarmSigns(text.substring(last))).toString();
+        var joints = new HashSet<Integer>();
+        var links = LINK.matcher(plain);
+        int last = 0;
+        while (links.find()) {
+            findSigns(plain, last, links.start(), joints);
+            last = links.end();
+            if (known.test(links.group())) {
+                continue;
+            }
+            for (int i = links.start(); i < links.end(); i++) {
+                char c = plain.charAt(i);
+                if (c == '.' || c == '@' || c == ':') {
+                    joints.add(i + 1);
+                }
+            }
+        }
+        findSigns(plain, last, plain.length(), joints);
+        var result = new StringBuilder();
+        for (int i = 0, next = 0; i <= plain.length(); i++) {
+            result.append(joints.contains(i) ? JOINER : "");
+            for (; next < bold.size() && bold.get(next) == i; next++) {
+                result.append(BOLD);
+            }
+            if (i < plain.length()) {
+                result.append(plain.charAt(i));
+            }
+        }
+        return result.toString();
     }
 
-    private static String disarmSigns(String text) {
-        return SIGN.matcher(text).replaceAll("$1" + Matcher.quoteReplacement(JOINER));
+    private static void findSigns(CharSequence text, int from, int to, Set<Integer> joints) {
+        var signs = SIGN.matcher(text);
+        signs.region(from, to);
+        signs.useTransparentBounds(true);
+        while (signs.find()) {
+            joints.add(signs.end());
+        }
     }
 }

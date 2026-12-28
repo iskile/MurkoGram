@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class DigestTest {
@@ -91,5 +92,41 @@ public class DigestTest {
         var digest = new Digest(1, 1);
         digest.setName("x".repeat(100));
         assertEquals(Digest.MAX_NAME, digest.name.length());
+    }
+
+    @Test
+    public void remembersWhatHasBeenPosted() {
+        var digest = new Digest(1, 1);
+        digest.setDestination(-5, 3);
+        digest.addReached(Map.of(Digest.getKey(-100, 0), 40, Digest.getKey(-100, 7), 50));
+        digest.posting = true;
+        digest = digest.copy();
+        assertEquals(40, digest.getReached(-100, 0));
+        assertEquals(50, digest.getReached(-100, 7));
+        assertEquals(0, digest.getReached(-100, 8));
+        assertTrue(digest.posting);
+
+        // the sending has failed
+        var before = digest.getReached();
+        digest.addReached(Map.of(Digest.getKey(-100, 0), 60));
+        assertEquals(60, digest.getReached(-100, 0));
+        digest.setReached(before);
+        assertEquals(40, digest.getReached(-100, 0));
+
+        digest.setDestination(-6, 0);
+        assertEquals(0, digest.getReached(-100, 7));
+        assertFalse(digest.posting);
+    }
+
+    @Test
+    public void forgetsTheOldestChats() {
+        var digest = new Digest(1, 1);
+        for (int i = 1; i <= 500; i++) {
+            digest.addReached(Map.of(Digest.getKey(1, 0), i, Digest.getKey(1000 + i, 0), i));
+        }
+        assertEquals(500, digest.getReached(1, 0));
+        assertEquals(500, digest.getReached(1500, 0));
+        assertEquals(0, digest.getReached(1001, 0));
+        assertEquals(400, digest.copy().getReached().size());
     }
 }

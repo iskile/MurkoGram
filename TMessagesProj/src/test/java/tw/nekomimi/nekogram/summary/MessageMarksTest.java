@@ -182,4 +182,11 @@ public class MessageMarksTest {
         assertEquals(List.of(2), line.sources);
         assertEquals("a {16:15} b", MessageMarks.withoutMarks("a {16:15} b"));
     }
+
+    @Test
+    public void nameInDoubleBracketsIsNoMark() {
+        var line = MessageMarks.parseAnswer("[[P2]] agreed [P1]", NUMBERS).get(0);
+        assertEquals("[[P2]] agreed", line.text);
+        assertEquals(List.of(1), line.sources);
+    }
 }

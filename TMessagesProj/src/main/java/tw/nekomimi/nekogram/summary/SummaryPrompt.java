@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 
 /**
@@ -33,6 +34,10 @@ public class SummaryPrompt {
     private static final int MAX_TITLE_CHARS = 100;
     private static final int MAX_INSTRUCTIONS_CHARS = 2000;
     private static final int MAX_TOLD_CHARS = 6000;
+
+    // the time, the number and the signs between them
+    private static final int LINE_CHARS = 18;
+    private static final int LINE_TOKENS = 15;
 
     /** See {@link #halve}. */
     private static final int MIN_HALF_MESSAGES = 5;
@@ -283,6 +288,40 @@ public class SummaryPrompt {
             return results;
         }
         return fill(chats, timeZone, limits);
+    }
+
+    /**
+     * Leaves out the messages that matter least if there is no room for all of them: {@link #buildAll} would leave out
+     * the oldest ones.
+     *
+     * @param ranks by the ids, the lower the better
+     */
+    static List<Entry> keepBest(List<Entry> entries, Map<Integer, Integer> ranks, Limits limits) {
+        // some of the room is for the title, the days and the names of those who are replied to
+        double parts = limits.maxTokens <= 0 ? 0.9 : 0.9 * limits.maxParts;
+        double maxChars = limits.maxChars * parts;
+        double maxTokens = limits.maxTokens <= 0 ? Double.MAX_VALUE : limits.maxTokens * parts;
+        var sorted = new ArrayList<>(entries);
+        Collections.sort(sorted, (a, b) -> Integer.compare(ranks.getOrDefault(a.id, Integer.MAX_VALUE), ranks.getOrDefault(b.id, Integer.MAX_VALUE)));
+        var best = new ArrayList<Entry>();
+        for (int maxMessageChars : new int[]{LONG_MESSAGE_CHARS, MAX_MESSAGE_CHARS}) {
+            best.clear();
+            double chars = 0;
+            double tokens = 0;
+            for (var entry : sorted) {
+                var line = entry.sender + entry.body.substring(0, Math.min(entry.body.length(), maxMessageChars));
+                chars += line.length() + LINE_CHARS;
+                tokens += estimateTokens(line) + LINE_TOKENS;
+                if ((chars > maxChars || tokens > maxTokens) && !best.isEmpty()) {
+                    break;
+                }
+                best.add(entry);
+            }
+            if (best.size() == entries.size()) {
+                break;
+            }
+        }
+        return best;
     }
 
     /**
@@ -553,20 +592,17 @@ public class SummaryPrompt {
             var entries = new ArrayList<>(chat.entries);
             Collections.sort(entries, (a, b) -> Integer.compare(a.id, b.id));
             var senders = new HashMap<Integer, String>();
-            var names = new HashMap<String, ArrayList<Long>>();
-            var selfName = singleLine(chat.selfName, MAX_NAME_CHARS).toLowerCase(Locale.ROOT);
-            if (!selfName.isEmpty()) {
-                names.put(selfName, new ArrayList<>(Collections.singletonList(USER_ID)));
-            }
+            var names = createNames(chat.selfName);
+            var cleaned = new HashMap<String, String>();
             var section = new Section(chat);
             for (var entry : entries) {
-                var sender = getSender(entry, names);
+                var sender = entry.own ? USER : getName(cleaned.computeIfAbsent(entry.sender, SummaryPrompt::cleanName), entry.senderId, names);
                 var line = new StringBuilder();
                 line.append('[').append(timeFormat.format(new Date(entry.date * 1000L))).append("] ");
                 if (entry.number > 0) {
                     line.append(MessageMarks.mark(entry.number, entry.popular));
                 }
-                var body = MessageMarks.withoutMarks(singleLine(People.plain(entry.body), entry.context ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars));
+                var body = withoutMarks(singleLine(People.plain(entry.body), entry.context ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars));
                 if (entry.service) {
                     line.append("* ").append(body);
                 } else {
@@ -655,27 +691,49 @@ public class SummaryPrompt {
         return result;
     }
 
+    /** Also not with digits that {@link #basicPlane} makes usual ones later. */
+    private static String withoutMarks(String text) {
+        text = MessageMarks.withoutMarks(text);
+        if ((text.indexOf('{') >= 0 || text.indexOf('[') >= 0) && text.codePoints().anyMatch(c -> c >= 0x10000)) {
+            var plane = basicPlane(text);
+            var safe = MessageMarks.withoutMarks(plane);
+            return safe.equals(plane) ? text : safe;
+        }
+        return text;
+    }
+
+    /** For {@link #getName}: the name of the user is taken already. */
+    static HashMap<String, ArrayList<Long>> createNames(String selfName) {
+        var names = new HashMap<String, ArrayList<Long>>();
+        selfName = singleLine(selfName, MAX_NAME_CHARS).toLowerCase(Locale.ROOT);
+        if (!selfName.isEmpty()) {
+            names.put(selfName, new ArrayList<>(Collections.singletonList(USER_ID)));
+        }
+        return names;
+    }
+
+    static String cleanName(String name) {
+        name = MessageMarks.withoutMarks(People.clean(singleLine(name, MAX_NAME_CHARS)));
+        return name.isEmpty() ? "Unknown" : name;
+    }
+
     /**
-     * The name the model gets for a sender. The user is not called by name: a model mixes up people with one name,
+     * What a sender is called in a prompt. The user is not called by name: a model mixes up people with one name,
      * whatever is explained about them. The others with an equal name have a number.
+     *
+     * @param name  see {@link #cleanName}
+     * @param names who has which name, see {@link #createNames}
      */
-    private static String getSender(Entry entry, HashMap<String, ArrayList<Long>> names) {
-        if (entry.own) {
-            return USER;
-        }
-        var name = MessageMarks.withoutMarks(People.clean(singleLine(entry.sender, MAX_NAME_CHARS)));
-        if (name.isEmpty()) {
-            name = "Unknown";
-        }
+    static String getName(String name, long id, Map<String, ArrayList<Long>> names) {
         if (name.toUpperCase(Locale.ROOT).contains(USER)) {
             // only this class says who the user is
             name = "(" + name.toLowerCase(Locale.ROOT) + ")";
         }
         var ids = names.computeIfAbsent(name.toLowerCase(Locale.ROOT), key -> new ArrayList<>());
-        if (!ids.contains(entry.senderId)) {
-            ids.add(entry.senderId);
+        if (!ids.contains(id)) {
+            ids.add(id);
         }
-        int number = ids.indexOf(entry.senderId) + 1;
+        int number = ids.indexOf(id) + 1;
         return number > 1 ? name + " #" + number : name;
     }
 
@@ -683,6 +741,17 @@ public class SummaryPrompt {
     public static String nameUser(String answer, String selfName) {
         var name = singleLine(selfName, MAX_NAME_CHARS);
         return name.isEmpty() ? answer : answer.replace(People.mark(USER), USER).replace(USER, People.mark(name));
+    }
+
+    /** The answer of a model on the phone with the signs of the people who have nothing else for a name. */
+    static String nameSigns(String answer, List<Entry> entries) {
+        var seen = new HashSet<String>();
+        for (var entry : entries) {
+            if (entry.name != null && entry.name.indexOf('«') >= 0 && seen.add(entry.name)) {
+                answer = answer.replace(basicPlane(entry.name), entry.name);
+            }
+        }
+        return answer;
     }
 
     /** For the names in an answer. */

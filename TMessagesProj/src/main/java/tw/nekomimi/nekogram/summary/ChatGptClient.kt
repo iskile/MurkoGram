@@ -474,7 +474,7 @@ object ChatGptClient {
             }
             throw when {
                 code in limitCodes -> LimitException(describe(e), e)
-                pictures.isNotEmpty() && code !in noPlanCodes && AiProtocol.canBeAboutPictures((e as? ChatGptProtocol.ApiException)?.status ?: 0) -> AiProtocol.PicturesException(e)
+                pictures.isNotEmpty() && isAboutPictures(e) -> AiProtocol.PicturesException(IOException(describe(e), e))
                 else -> IOException(describe(e), e)
             }
         }
@@ -503,6 +503,12 @@ object ChatGptClient {
     }
 
     /** What to tell the user: the codes are from the documentation of OpenAI, the rest is shown as the server says it. */
+    /** Without the errors that say what is wrong. */
+    private fun isAboutPictures(error: IOException): Boolean {
+        val known = noPlanCodes + setOf("access_denied", "subscription_sharing_user_not_eligible", "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable", "model_not_found")
+        return error is ChatGptProtocol.ApiException && error.code !in known && error.status != 500 && AiProtocol.canBeAboutPictures(error.status)
+    }
+
     private fun describe(error: IOException): String {
         if (error is ChatGptProtocol.NoPlanException) {
             return string(R.string.ChatGptNoPlan)

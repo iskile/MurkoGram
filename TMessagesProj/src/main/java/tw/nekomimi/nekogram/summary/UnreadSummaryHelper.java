@@ -23,7 +23,6 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -282,19 +281,31 @@ public class UnreadSummaryHelper {
         return "ask|" + dialogId + "|" + topicId;
     }
 
-    /** There is a summary that {@link #openChat} shows without asking a model, or answers with a message that the user looks at. */
+    /** There is a summary that {@link #openChat} shows without asking a model, or answers that have led to a message of the chat. */
     public static boolean hasSummary(int account, long dialogId, long topicId) {
         var questions = getKept(account, getQuestionsKey(dialogId, topicId));
         return questions != null && questions.left || getKept(account, getChatKey(dialogId, topicId)) != null;
     }
 
-    /** Shows the last summary of the chat as it was left, or makes the first one. The user goes back to the answers if one of them has led to the chat. */
-    public static void openChat(BaseFragment fragment, long dialogId, long topicId, Starter starter) {
+    /**
+     * Shows the last summary of the chat as it was left, or makes the first one.
+     *
+     * @param back the user goes back to the answers if one of them has led to the message on the screen
+     */
+    public static void openChat(BaseFragment fragment, long dialogId, long topicId, Starter starter, boolean back) {
         var questions = getKept(fragment.getCurrentAccount(), getQuestionsKey(dialogId, topicId));
-        if (questions != null && questions.left && isShown(fragment)) {
+        if (back && questions != null && questions.left && isShown(fragment)) {
             questions.reopen(fragment, null);
         } else {
             open(fragment, getChatKey(dialogId, topicId), starter);
+        }
+    }
+
+    /** The next visit does not begin with the answers of this one. */
+    public static void onChatClosed(int account, long dialogId, long topicId) {
+        var questions = getKept(account, getQuestionsKey(dialogId, topicId));
+        if (questions != null) {
+            questions.left = false;
         }
     }
 
@@ -742,20 +753,29 @@ public class UnreadSummaryHelper {
                 for (var topic : topics) {
                     var target = accept(dialog.id, topic.topicId) ? getTarget(dialog.id) : null;
                     if (target != null) {
-                        sources.add(new Source(target, dialog.id, topic.topicId, title + " / " + topic.title, "forum topic", topic.readMaxId, DIGEST_MESSAGES_PER_CHAT, topic.unreadCount, true));
+                        add(target, dialog.id, topic.topicId, title + " / " + topic.title, "forum topic", topic.readMaxId, topic.unreadCount);
                     }
                 }
                 return;
             }
-            var target = dialog.unread_count > 0 && accept(dialog.id, 0) ? getTarget(dialog.id) : null;
+            if (dialog.unread_count <= 0 || posted && dialog.top_message <= digest.getReached(dialog.id, 0)) {
+                return;
+            }
+            var target = accept(dialog.id, 0) ? getTarget(dialog.id) : null;
             if (target != null) {
-                sources.add(new Source(target, dialog.id, 0, title, getDialogType(controller, dialog.id), getReadInboxMaxId(controller, dialog), DIGEST_MESSAGES_PER_CHAT, dialog.unread_count, true));
+                add(target, dialog.id, 0, title, getDialogType(controller, dialog.id), getReadInboxMaxId(controller, dialog), dialog.unread_count);
             }
         }
 
+        private void add(AiClient.Target target, long dialogId, long topicId, String title, String type, int readMaxId, int unreadCount) {
+            int reached = posted ? digest.getReached(dialogId, topicId) : 0;
+            // how many of the unread messages have not been in a post is not known
+            sources.add(new Source(target, dialogId, topicId, title, type, Math.max(readMaxId, reached), DIGEST_MESSAGES_PER_CHAT, reached > readMaxId ? 0 : unreadCount, true));
+        }
+
         private boolean accept(long dialogId, long topicId) {
-            if (posted && (dialogId == digest.postTo && topicId == digest.postTopic || controller.isPeerNoForwards(dialogId))) {
-                // not about itself, and what may not be copied is not copied
+            if (posted && (dialogId == digest.postTo && topicId == digest.postTopic || controller.isPeerNoForwards(dialogId) || dialogId > 0 && controller.getUserFull(dialogId) == null)) {
+                // not about itself, and what may not be copied, or perhaps may not, is not copied
                 return false;
             }
             if (NekoConfig.aiSummarySkipMuted && (digest == null || !digest.chats.contains(dialogId)) && controller.isDialogMuted(dialogId, topicId)) {
@@ -832,14 +852,15 @@ public class UnreadSummaryHelper {
         return LocaleController.getString(R.string.AiNoName) + (signs.isEmpty() ? "" : " «" + signs + "»");
     }
 
-    static void openProfile(BaseFragment from, long id) {
+    /** After a restart of the app the people of a digest are only in the database. */
+    static boolean hasProfile(BaseFragment from, long id) {
         var controller = from.getMessagesController();
-        if (id > 0 ? controller.getUser(id) == null : controller.getChat(-id) == null) {
-            return;
+        if (id > 0 && controller.getUser(id) == null) {
+            controller.putUser(from.getMessagesStorage().getUserSync(id), true);
+        } else if (id < 0 && controller.getChat(-id) == null) {
+            controller.putChat(from.getMessagesStorage().getChatSync(-id), true);
         }
-        var args = new Bundle();
-        args.putLong(id > 0 ? "user_id" : "chat_id", Math.abs(id));
-        from.presentFragment(new ProfileActivity(args));
+        return id > 0 ? controller.getUser(id) != null : controller.getChat(-id) != null;
     }
 
     static String getDialogTitle(MessagesController controller, long dialogId) {
@@ -1025,7 +1046,10 @@ public class UnreadSummaryHelper {
         String note = "";
         // in the whole chat, null for a question about the messages of the summary
         ChatSearch search;
-        Source found;
+        // in all the topics and not only in the one that is open
+        boolean everywhere;
+        // of the found messages by their ids, see SummaryPrompt.keepBest
+        Map<Integer, Integer> ranks = Collections.emptyMap();
 
         Question(String text) {
             this.text = text;
@@ -1037,6 +1061,28 @@ public class UnreadSummaryHelper {
             parts.clear();
             error = null;
             note = "";
+        }
+
+        /** The messages are there, only the model has not answered. */
+        boolean canRepeat() {
+            for (var part : parts) {
+                if (part.answer == null && part.user != null) {
+                    return error != null;
+                }
+            }
+            return false;
+        }
+
+        /** The answers stay. */
+        void release() {
+            for (var part : parts) {
+                part.release();
+            }
+            groups.clear();
+            ranks = Collections.emptyMap();
+            if (search != null) {
+                search.release();
+            }
         }
 
         /** The answers that say something. */
@@ -1191,6 +1237,11 @@ public class UnreadSummaryHelper {
         /** The finished summary as a post: its links lead to the messages in the chats. */
         private DigestPost getPost() {
             var post = new DigestPost(title + " · " + LocaleController.getInstance().getFormatterDayMonth().format(madeAt * 1000L), digest.getHashtags(), this::isKnownLink);
+            for (var source : sources) {
+                if (source.newestId > 0) {
+                    post.reached.put(Digest.getKey(source.dialogId, source.topicId), source.newestId);
+                }
+            }
             for (var portion : shown) {
                 for (var part : portion.parts) {
                     if (part.answer == null) {
@@ -1248,12 +1299,13 @@ public class UnreadSummaryHelper {
             }
         }
 
-        /** A link that works for everybody who is in the chat; null for a private chat and a small group. */
+        /** A link that works for everybody who is in the chat. A private chat and a small group have none, only the app itself opens them for the user. */
         private String getLink(SummaryPrompt.Entry entry) {
             var controller = MessagesController.getInstance(account);
             var chat = controller.getChat(-entry.dialogId);
             if (!ChatObject.isChannel(chat)) {
-                return null;
+                long self = UserConfig.getInstance(account).getClientUserId();
+                return digest.postTo != self ? null : "tg://openmessage?" + (entry.dialogId > 0 ? "user_id=" : "chat_id=") + Math.abs(entry.dialogId) + "&message_id=" + entry.id + "&account_user_id=" + self;
             }
             String name = ChatObject.getPublicUsername(chat);
             return "https://" + controller.linkPrefix + "/" + (TextUtils.isEmpty(name) ? "c/" + chat.id : name) + (entry.topicId == 0 ? "" : "/" + entry.topicId) + "/" + entry.id;
@@ -1423,6 +1475,9 @@ public class UnreadSummaryHelper {
                 asking.error = LocaleController.getString(R.string.AiAskStopped);
                 endQuestion();
             }
+            for (var question : questions) {
+                question.release();
+            }
             shownScroll = sheet.getTextScroll();
             if (finishedAt > 0 && (leaves || sheet.isLinkOpened()) && fragment instanceof ReturnHost) {
                 watchLeaving(fragment, this, starter, LEAVE_TRIES);
@@ -1494,8 +1549,11 @@ public class UnreadSummaryHelper {
             }
             if (asking != null) {
                 boolean first = asking.status == null;
+                String last = asking.status;
                 asking.status = status;
-                present(presentedError, presentedRetry, first ? getPosition(asking) : -1);
+                if (first || !sheet.replaceText(last, status)) {
+                    present(presentedError, presentedRetry, first ? getPosition(asking) : -1);
+                }
             } else if (shown.isEmpty()) {
                 sheet.showLoading(status);
             } else {
@@ -1744,7 +1802,7 @@ public class UnreadSummaryHelper {
                 entry.reactions = countReactions(message);
                 entry.replies = message.replies == null ? 0 : message.replies.replies;
                 page.entries.add(entry);
-                if (background != null && digest.isPosted() && digest.pictures && message.media instanceof TLRPC.TL_messageMediaPhoto && message.media.ttl_seconds == 0 && message.media.photo instanceof TLRPC.TL_photo) {
+                if (background != null && digest.isPosted() && digest.pictures && message.media instanceof TLRPC.TL_messageMediaPhoto && message.media.ttl_seconds == 0 && !message.media.spoiler && message.media.photo instanceof TLRPC.TL_photo) {
                     page.pictures.add(new Picture(message.id, message.grouped_id, message.media.photo));
                 }
                 if (NekoConfig.aiSummaryVoices && VoiceReader.Voice.canRead(messageObject)) {
@@ -2106,7 +2164,8 @@ public class UnreadSummaryHelper {
                         portion.partError = message;
                     }
                 } else {
-                    part.answer = SummaryPrompt.nameUser(AiPrompts.withoutMarkdown(answer.getText()), selfName);
+                    String text = AiPrompts.withoutMarkdown(answer.getText());
+                    part.answer = SummaryPrompt.nameUser(part.target.isDevice ? SummaryPrompt.nameSigns(text, part.prompt.included) : text, selfName);
                     part.cut = answer.getCut();
                     if (!part.cut) {
                         // a cut answer is not cached: asking again can give the whole one
@@ -2354,9 +2413,15 @@ public class UnreadSummaryHelper {
 
         /** Asks the models about the messages that they have summarized. */
         private void ask(Question question) {
+            boolean repeat = question.canRepeat();
             if (!startQuestion(question)) {
                 return;
             }
+            if (repeat) {
+                requestSummary();
+                return;
+            }
+            question.clear();
             if (kind == KIND_QUESTIONS || question.search != null) {
                 search(question);
                 return;
@@ -2374,7 +2439,7 @@ public class UnreadSummaryHelper {
 
         /** The first words of a question, for the ones who do not know what can be asked. */
         private void appendExamples(SpannableStringBuilder text) {
-            appendGray(text, LocaleController.getString(R.string.AiAskChatInfo));
+            appendGray(text, LocaleController.getString(sources.get(0).topicId != 0 ? R.string.AiAskTopicInfo : R.string.AiAskChatInfo));
             for (int example : new int[]{R.string.AiAskChatNews, R.string.AiAskChatSaid, R.string.AiAskChatDecided, R.string.AiAskChatWho}) {
                 text.append("\n\n");
                 String words = LocaleController.getString(example);
@@ -2384,9 +2449,18 @@ public class UnreadSummaryHelper {
             }
         }
 
+        /** An empty one for the messages that are found. */
+        private Source getSearched(Question question) {
+            var source = sources.get(0);
+            var controller = MessagesController.getInstance(account);
+            // the summary of a forum that is shown as one chat is made of its topics
+            boolean whole = question.everywhere || sources.size() > 1;
+            return new Source(source.target, source.dialogId, whole ? 0 : source.topicId, whole ? getDialogTitle(controller, source.dialogId) : source.title, whole ? getDialogType(controller, source.dialogId) : source.type, 0, 1, 0, false);
+        }
+
         /** The answer can be anywhere in the chat. */
         private void search(Question question) {
-            var source = sources.get(0);
+            var source = getSearched(question);
             String earlier = AiPrompts.earlier(getAsked(source.target), AiPrompts.MAX_EARLIER_CHARS / 5);
             question.search = new ChatSearch(account, source.target, source.dialogId, source.topicId, source.title, source.type, selfName, question.text, earlier, new ChatSearch.Listener() {
                 @Override
@@ -2395,7 +2469,8 @@ public class UnreadSummaryHelper {
                 }
 
                 @Override
-                public void onFound(TLRPC.messages_Messages found) {
+                public void onFound(TLRPC.messages_Messages found, Map<Integer, Integer> ranks) {
+                    question.ranks = ranks;
                     if (found.messages.isEmpty()) {
                         showAnswer();
                     } else {
@@ -2423,9 +2498,8 @@ public class UnreadSummaryHelper {
 
         /** The messages become lines for a model. */
         private void read(Question question, TLRPC.messages_Messages found) {
-            var source = sources.get(0);
-            var copy = new Source(source.target, source.dialogId, source.topicId, source.title, source.type, 0, found.messages.size(), 0, false);
-            question.found = copy;
+            var copy = getSearched(question);
+            boolean forum = copy.topicId == 0 && ChatObject.isForum(MessagesController.getInstance(account).getChat(-copy.dialogId));
             int currentGeneration = generation;
             Utilities.globalQueue.postRunnable(() -> {
                 var page = new Page();
@@ -2433,6 +2507,15 @@ public class UnreadSummaryHelper {
                     parsePage(copy, 0, true, found, page);
                 } catch (Exception e) {
                     FileLog.e(e);
+                }
+                if (forum) {
+                    var topics = new HashMap<Integer, Long>();
+                    for (var message : found.messages) {
+                        topics.put(message.id, MessageObject.getTopicId(account, message, true));
+                    }
+                    for (var entry : page.entries) {
+                        entry.topicId = topics.get(entry.id);
+                    }
                 }
                 AndroidUtilities.runOnUIThread(() -> {
                     if (currentGeneration != generation || asking != question) {
@@ -2463,7 +2546,8 @@ public class UnreadSummaryHelper {
                 // older messages are being summarized
                 return false;
             }
-            question.clear();
+            question.error = null;
+            question.note = "";
             suspended = portion;
             asking = question;
             portion = question;
@@ -2474,11 +2558,8 @@ public class UnreadSummaryHelper {
         /** The question is answered, or not. */
         private void endQuestion() {
             asking.status = null;
-            for (var part : asking.parts) {
-                part.release();
-            }
-            if (asking.found != null) {
-                asking.found.entries.clear();
+            if (asking.error == null) {
+                asking.release();
             }
             portion = suspended;
             suspended = null;
@@ -2515,7 +2596,6 @@ public class UnreadSummaryHelper {
             boolean personal = false;
             for (var source : group) {
                 personal |= !"channel".equals(source.type);
-                chats.add(new SummaryPrompt.Chat(source.title, source.type, source.entries, selfName));
             }
             String system = AiPrompts.question(getLanguage(), selfName, sources.size() > 1, personal, asking.search != null);
             String before = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
@@ -2528,6 +2608,9 @@ public class UnreadSummaryHelper {
             int portions = asking.search != null ? 1 : shown.size();
             var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * portions, getRoom(target, system, before + after),
                     target.isDevice ? DEVICE_CHATS_PER_PROMPT : DIGEST_MAX_CHATS, Math.max(1, target.maxParts) * portions, target.isDevice);
+            for (var source : group) {
+                chats.add(new SummaryPrompt.Chat(source.title, source.type, asking.search != null ? SummaryPrompt.keepBest(source.entries, asking.ranks, limits) : source.entries, selfName));
+            }
             var parts = new ArrayList<Part>();
             for (var prompt : SummaryPrompt.buildAll(chats, TimeZone.getDefault(), limits)) {
                 if (prompt.chats > 0) {
@@ -2561,6 +2644,13 @@ public class UnreadSummaryHelper {
             var question = asking;
             if (question.search != null) {
                 if (question.getFound().isEmpty() && question.search.canGoOn()) {
+                    var read = new ArrayList<Integer>();
+                    for (var part : question.parts) {
+                        for (var entry : part.prompt.included) {
+                            read.add(entry.id);
+                        }
+                    }
+                    question.search.setRead(read);
                     // other words can find it
                     question.clear();
                     question.search.find();
@@ -2581,9 +2671,11 @@ public class UnreadSummaryHelper {
             present(presentedError, presentedRetry, getPosition(question));
         }
 
-        /** The answer is not in the summary. */
+        /** The answer is not in the summary, or not in this topic. */
         private void searchInstead(Question question) {
-            if (asking == null && sheet != null && startQuestion(question)) {
+            if (startQuestion(question)) {
+                question.everywhere = question.search != null;
+                question.clear();
                 search(question);
             }
         }
@@ -2597,7 +2689,7 @@ public class UnreadSummaryHelper {
             }
             if (question.error != null) {
                 text.append(question.error).append("  ");
-                appendAction(text, R.string.Retry, () -> ask(question));
+                SummaryBottomSheet.appendAction(text, R.string.Retry, () -> ask(question));
                 appendPlanUsage(text, question);
                 return;
             }
@@ -2618,9 +2710,10 @@ public class UnreadSummaryHelper {
             }
             if (found.isEmpty()) {
                 text.append(LocaleController.getString(question.search != null ? R.string.AiAskNotFoundChat : R.string.AiAskNotFound));
-                if (kind == KIND_CHAT && question.search == null) {
+                boolean isTopic = sources.size() == 1 && sources.get(0).topicId != 0 && ChatObject.isForum(MessagesController.getInstance(account).getChat(-sources.get(0).dialogId));
+                if (question.search == null ? kind == KIND_CHAT : isTopic && !question.everywhere) {
                     text.append("  ");
-                    appendAction(text, R.string.AiAskWholeChat, () -> searchInstead(question));
+                    SummaryBottomSheet.appendAction(text, R.string.AiAskWholeChat, () -> searchInstead(question));
                 }
             }
             if (!question.note.isEmpty()) {
@@ -2630,9 +2723,7 @@ public class UnreadSummaryHelper {
         }
 
         private void appendGray(SpannableStringBuilder text, String note) {
-            int start = text.length();
-            text.append(note);
-            text.setSpan(new TypefaceSpan(null, AndroidUtilities.dp(13), Theme.key_dialogTextGray2, fragment.getResourceProvider()), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            SummaryBottomSheet.appendGray(text, note, 13, fragment.getResourceProvider());
         }
 
         private void appendPortion(SpannableStringBuilder text, Portion portion) {
@@ -2697,10 +2788,10 @@ public class UnreadSummaryHelper {
 
         private void openPerson(long id) {
             var from = fragment;
-            if (isShown(from)) {
+            if (isShown(from) && hasProfile(from, id)) {
                 leaves = true;
                 dismiss();
-                openProfile(from, id);
+                from.presentFragment(ProfileActivity.of(id));
             }
         }
 
@@ -2770,7 +2861,7 @@ public class UnreadSummaryHelper {
                 String time = formatClock(entry.date);
                 rows.add(new SourcesBottomSheet.Source(getSenderName(entry), SummaryBottomSheet.getNameColor(fragment, entry.senderId), day.equals(today) ? time : day + " " + time, entry.body == null ? "" : entry.body.trim(), () -> openMessage(entry)));
             }
-            new SourcesBottomSheet(context, fragment.getResourceProvider(), People.plain(point).replaceFirst("^[•\\-–—]\\s*", ""), rows).show();
+            new SourcesBottomSheet(context, fragment.getResourceProvider(), People.plain(point).replaceFirst("^[•\\-–—]\\s*", ""), rows, noforwards).show();
         }
 
         /** Posts of a channel have no sender. */
@@ -2834,9 +2925,10 @@ public class UnreadSummaryHelper {
             if (!isShown(from)) {
                 return;
             }
-            leaves = kind == KIND_DIGEST || !(from instanceof ChatActivity);
+            var chat = kind != KIND_DIGEST && from instanceof ChatActivity activity && (!activity.isTopic || entry.topicId == activity.getTopicId()) ? activity : null;
+            leaves = chat == null;
             dismiss();
-            if (kind != KIND_DIGEST && from instanceof ChatActivity chat) {
+            if (chat != null) {
                 left = kind == KIND_QUESTIONS;
                 chat.scrollToMessageId(entry.id, 0, true, 0, true, 0);
                 chat.updateUnreadSummaryButton(true);
@@ -2848,19 +2940,19 @@ public class UnreadSummaryHelper {
         /** A line under the summary and not a question in front of it: the summary is there without an answer. */
         private void appendLimitHint(SpannableStringBuilder notes, AiClient.Target target) {
             notes.append(notes.length() == 0 ? "" : "\n").append(LocaleController.formatString(R.string.AiSummaryTooLong, target.getTitle())).append("\n");
-            appendAction(notes, R.string.AiSummaryTooLongSave, () -> {
+            SummaryBottomSheet.appendAction(notes, R.string.AiSummaryTooLongSave, () -> {
                 target.saveLimit();
                 limited = null;
                 note = LocaleController.getString(R.string.AiSummaryTooLongSaved);
                 present(null, null, -1);
             });
             notes.append(" · ");
-            appendAction(notes, R.string.AiSummaryTooLongLater, () -> {
+            SummaryBottomSheet.appendAction(notes, R.string.AiSummaryTooLongLater, () -> {
                 limited = null;
                 present(null, null, -1);
             });
             notes.append(" · ");
-            appendAction(notes, R.string.AiSummaryTooLongNever, () -> {
+            SummaryBottomSheet.appendAction(notes, R.string.AiSummaryTooLongNever, () -> {
                 NekoConfig.hideAiLimitHint(target.key);
                 limited = null;
                 present(null, null, -1);
@@ -2870,15 +2962,8 @@ public class UnreadSummaryHelper {
         /** After the text about the used up limit. */
         private void appendPlanUsage(SpannableStringBuilder text, Portion portion) {
             if (portion != null && portion.planLimit) {
-                text.append("\n");
-                appendAction(text, R.string.ChatGptUsage, () -> Browser.openUrlInSystemBrowser(fragment.getParentActivity(), ChatGptProtocol.USAGE_URL));
+                SummaryBottomSheet.appendPlanUsage(text, fragment);
             }
-        }
-
-        private static void appendAction(SpannableStringBuilder text, int name, Runnable action) {
-            int start = text.length();
-            text.append(LocaleController.getString(name));
-            text.setSpan(new SummaryBottomSheet.ActionSpan(true, action), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
 
         private void fail(String message, Runnable retry) {

@@ -21,8 +21,8 @@ public class MessageMarks {
     // small models write the letter in the language of the chat and put several numbers into one mark
     // "{4-7}" of some models means all of these
     private static final String NUMBERS = "[PpРрПп]?\\s*\\d{1,5}(?:\\s*[,;\\-–]\\s*[PpРрПп]?\\s*\\d{1,5}){0,30}";
-    // or change the brackets: a number in square ones is taken for a mark only with the letter
-    private static final Pattern MARK = Pattern.compile("\\{\\s*(" + NUMBERS + ")\\s*\\}|\\[\\s*((?=[PpРрПп])" + NUMBERS + ")\\s*\\]");
+    // or change the brackets: a number in square ones is taken for a mark only with the letter. Double ones are a name
+    private static final Pattern MARK = Pattern.compile("\\{\\s*(" + NUMBERS + ")\\s*\\}|(?<!\\[)\\[\\s*((?=[PpРрПп])" + NUMBERS + ")\\s*\\](?!\\])");
     // or give the time of a message
     private static final Pattern TIME = Pattern.compile("\\{\\s*\\d{1,2}:\\d{2}\\s*\\}");
     private static final Pattern NUMBER = Pattern.compile("(\\d+)(?:\\s*[\\-–]\\s*[PpРрПп]?\\s*(\\d+))?");

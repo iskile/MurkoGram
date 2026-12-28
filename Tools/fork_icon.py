@@ -45,9 +45,7 @@ def ellipse(cx, cy, rx, ry):
     return affinity.scale(Point(cx, cy).buffer(1, quad_segs=24), rx, ry)
 
 
-def moved(shape, scale):
-    """Scaled around the middle of the canvas; the drawing's own middle is 14 units lower, so it also moves up."""
-    return affinity.affine_transform(shape, [scale, 0, 0, scale, 256 - scale * 256, 256 - scale * 270])
+MIDDLE = (256, 270)  # of the drawing with its ears and tail; the canvas has it 14 units below its own middle
 
 
 # the body: a rounded bubble, two ears and the tail of the bubble, each with a round outline of 16 units
@@ -58,10 +56,13 @@ mouth = LineString(quad((232, 330), (244, 348), (256, 330)) + quad((256, 330), (
     .buffer(4.5, quad_segs=8, cap_style='round', join_style='round')
 
 # the launcher: an eye, a spark in place of the other eye and a mouth; smaller than the canvas has it, so that the
-# tail of the bubble keeps away from the edge of the safe zone
-launcher = moved(body.difference(unary_union([ellipse(200, 272, 20, 28), spark(312, 272, 48), mouth])), 0.94)
+# tail of the bubble keeps away from the edge of the safe zone. It stays where the canvas has it: moved up until
+# ears and tail are equally far from the edges, the head sits above the middle, and that is what the eye sees
+launcher = affinity.scale(body.difference(unary_union([ellipse(200, 272, 20, 28), spark(312, 272, 48), mouth])),
+                          0.94, 0.94, origin=MIDDLE)
 # the status bar: fills the field, a larger eye and spark, no mouth, because at 24dp nothing smaller is seen
-status = moved(body.difference(unary_union([ellipse(194, 282, 27, 37), spark(318, 282, 64)])), 1.29)
+status = affinity.translate(affinity.scale(body.difference(unary_union([ellipse(194, 282, 27, 37), spark(318, 282, 64)])),
+                                           1.29, 1.29, origin=MIDDLE), 0, 256 - MIDDLE[1])
 
 farthest = max(math.hypot(x - 256, y - 256) for x, y in launcher.exterior.coords)
 assert farthest < 66 / 72 * 256, 'outside the safe zone of an adaptive icon'

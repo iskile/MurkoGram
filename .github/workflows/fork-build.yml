@@ -47,9 +47,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    # a newer push stops this one, but not a release that is being published
+    # a newer push stops this one, whatever its branch, but not a release that is being published: the phones take only
+    # the latest build, and the same commit pushed to main and to another branch at once is built once
     concurrency:
-      group: fork-build-${{ github.ref }}-${{ inputs.abi || 'arm64-v8a' }}
+      group: fork-build-${{ inputs.abi || 'arm64-v8a' }}
       cancel-in-progress: true
     outputs:
       publish: ${{ steps.seal.outputs.publish }}

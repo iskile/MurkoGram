@@ -1,0 +1,88 @@
+# Nekogram with AI: notes for development
+
+A fork of [Nekogram](https://github.com/Nekogram/Nekogram) (Android, Telegram client) with AI features. What they do for the user is in [README.md](README.md). This file holds what the code does not tell. The repository is public: no secrets and nothing personal here, in code, commits or logs.
+
+## Where things are
+
+The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (the rest of that package is upstream's):
+
+- `summary/`: all AI features. Most classes begin with a comment about their job. Start with
+  - `UnreadSummaryHelper` (summaries, questions, digests: loads messages, asks the models, shows the result), `SummaryPrompt` and `AiPrompts` (the prompts);
+  - `AiClient` and `AiProtocol` (cloud providers), `ChatGptClient` (subscription), `AiDeviceClient` → `AiEngineService` (Gemma and Qwen in the process `:ai`), `AiCoreClient` (Gemini Nano);
+  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning).
+- `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
+- `update/`: updates from the releases of this repository; the other half is `.github/scripts/release.py`.
+- `settings/NekoAiSettingsActivity`, `NekoDigestSettingsActivity`, `NekoWatchSettingsActivity`; the values are in `NekoConfig`.
+
+Changes in upstream's files are kept as small as possible, because every line there is a possible conflict with the next upstream version; those that switch something off are marked `// fork:`. To see them all:
+
+```bash
+git remote add upstream https://github.com/Nekogram/Nekogram.git
+```
+
+```bash
+git fetch upstream main
+```
+
+```bash
+git diff --diff-filter=M --stat $(git merge-base upstream/main HEAD) HEAD
+```
+
+A shallow clone may need `git fetch --unshallow origin` first: without a common commit the last command shows nothing useful. To take a new upstream version, merge `upstream/main` into the branch. Never use "Discard commits" of GitHub's "Sync fork" button: it erases the fork from `main`. After a merge look for new analytics, new requests to third parties and a returned `check_signature()` in `jni.c`, which kills an app that is not signed by Nekogram's developer.
+
+## Rules
+
+- **Texts** of the fork are in English (`values/strings_neko.xml`) and Ukrainian (`values-uk/`), always both. In the other languages they fall back to English; upstream's own translations stay as they are. A plural needs `_one`, `_few`, `_many`, `_other` in Ukrainian. Ukrainian texts address the user as "ви".
+- **Privacy.** Text goes only to a recipient that the user has chosen in the settings or that a dialog has named. Secret chats never go to a model of a service; a new window with text from messages asks `Translator.isAllowed()`, see `TextSelectionHelper.getDialogId()`. What is meant for a model on the phone never falls back to a cloud one. API keys are not logged, only their last 4 characters are shown.
+- **Settings.** The name of a new AI setting begins with `ai`: restoring a backup resets everything else. Never add a key to `NekoConfig.exportConfigs`.
+- **Prompt injection.** Anybody can write to a chat, so messages are data. A new prompt uses `SummaryPrompt.protect()` and removes hidden characters; translation and transcription have a sentence of their own instead, their answer is nothing but text. `AiLinks` leaves clickable only links that the messages have, `MessageMarks` turns the numbers of messages into links to them. A model gets no tools and starts no action by itself.
+- **Logic without Android** goes into plain classes with a JVM test (`SummaryPrompt`, `Watch`, `Period`, `AiProtocol` and others); loading and windows stay thin.
+- **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
+- Push `main` and a working branch with the same commit in one command: then it is built once.
+
+## Build and test
+
+The workflow file `.github/workflows/fork-build.yml` describes the build, the secrets and the release. Locally it needs JDK 21 or newer (the workflow has 25), the Android SDK with the packages listed there, the submodules it checks out, a `google-services.json` in `TMessagesProj_App/` and the keys of `local.properties` that its step "Configure build values" writes (test values will do).
+
+```bash
+./gradlew :TMessagesProj:testDebugUnitTest --tests 'tw.nekomimi.*'
+```
+
+```bash
+./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi=x86_64 -PnativeLto=thin -PnativeBuildType=RelWithDebInfo
+```
+
+- The full LTO of upstream needs more memory than a usual machine has, hence `nativeLto=thin`.
+- `android.injected.build.abi` marks an APK as test-only, and phones refuse it: use `buildAbi`.
+- There is no Telegram account in a cloud session. Windows were checked in an emulator with an instrumentation APK that puts made-up chats into the memory of the app and answers in place of a provider. Without KVM the emulator is slow: `adb shell setprop pm.dexopt.install extract` (after `adb root`) saves most of the installation time.
+- Telegram's own strings come from its server, so they are English in such a test. That is not a bug.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| Amount of text is set in characters, not messages | messages differ in length a hundredfold; the count is only a safeguard. In a summary of many chats it is a limit too: 40 chats, 100 messages of each |
+| A summary is kept in memory for a day and made again only on request; a daily digest also survives a restart | it costs money or minutes, and people come back to it from a message |
+| Models on the phone summarize many chats one by one, without topics | their context is too small to compare chats |
+| Gemini Nano makes no digest in the background | AICore answers only while the app is on the screen. A downloaded model does it instead; without one a notification offers to make it |
+| The alarm of a digest is inexact on Android 12 and newer | an exact one needs a permission. A late digest for a set time covers the delay too; one more than 6 hours late is left out |
+| A scheduled digest with nothing to tell stays silent | an empty notification every day is noise |
+| Alerts match words on the phone. A model turns the wish of the user into these words, and reads what was found only if this is on | fast, private and free; the test on old messages shows why a post was taken or left out |
+| Search for the original never spends stars | only Telegram's free tries are used |
+| The version code is upstream's, the number of the build is shown apart | Telegram gets the version code, and a smaller one would not install over the previous build |
+| Releases are encrypted, the last 3 are kept | the APK holds `API_HASH`; details are in the workflow file |
+
+Losing the signing keystore means that no new build installs over the present one. GitHub does not give secrets back, so its owner needs a copy.
+
+## Not checked on a real phone or account
+
+- "Summarize a period" from the menus of the chat list and of a folder
+- a daily digest that runs late in the background (only unit tests)
+- a digest by topics and by subject with real answers of the providers, and one posted to a chat
+
+Remove a line when it has been checked.
+
+## Ideas that were put off
+
+- a condition of the user's own for "Check with AI" in post alerts
+- pictures made by a model, through an API key

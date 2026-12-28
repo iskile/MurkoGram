@@ -1,29 +1,67 @@
-# 🐾 Nekogram
-[![Crowdin](https://badges.crowdin.net/e/a094217ac83905ae1625526d59bba8dc/localized.svg)](https://neko.crowdin.com/nekogram)  
-Nekogram is a third-party Telegram client with not many but useful modifications.
+# Nekogram з AI
 
-- Website: https://nekogram.app
-- Telegram channel: https://t.me/nekoupdates
-- Downloads: https://nekogram.app/download
-- Feedback: https://github.com/Nekogram/Nekogram/issues
+Форк [Nekogram](https://github.com/Nekogram/Nekogram), стороннього клієнта Telegram для Android. Він підсумовує непрочитане, збирає щоденні дайджести, шукає в чатах і каналах за змістом та стежить за дописами на потрібну тему. Модель обираєте ви: хмарну зі своїм ключем чи підпискою або таку, що працює прямо на телефоні.
 
-## API, Protocol documentation
+Автори Nekogram до форку не причетні й за його помилки не відповідають.
 
-Telegram API manuals: https://core.telegram.org/api
+## Що додано
 
-MTProto protocol manuals: https://core.telegram.org/mtproto
+| Функція | Де її знайти |
+|---|---|
+| **Підсумок непрочитаного** в чаті, гілці, папці або в усіх чатах | «Підсумувати непрочитане» в меню чату, у меню папки (довге натискання) і в меню списку чатів; у самому чаті, якщо непрочитаних 5 або більше, є ще кнопка біля лічильника |
+| **Підсумок за вибраний час**, зокрема вже прочитаного | «Підсумувати за період» у тих самих меню |
+| **Питання про чат** з пошуком по всій його історії | меню чату → «Запитати про чат» |
+| **Пошук у всіх ваших каналах** своїми словами | меню списку чатів → «Знайти в каналах» |
+| **Щоденні дайджести** зі сповіщенням, а за бажанням і з публікацією в чат, канал чи гілку | налаштування AI → «Додати дайджест» |
+| **Підписки на дописи** за темою, словами, місцем чи хештегом, також у публічних каналах, до яких ви не приєдналися | налаштування AI → «Додати підписку», меню чату → «Сповіщати про дописи», довге натискання на хештег → «Стежити за новими дописами» |
+| **Пояснення** повідомлення, його фрагмента, зображень і статті за посиланням | меню повідомлення або виділеного тексту → «Пояснити» |
+| **Пошук оригіналу** допису | меню повідомлення → «Знайти оригінал» |
+| **Підсумок статті**, а також її переклад вашим перекладачем | меню у швидкому перегляді |
+| **Переклад** повідомлень через AI | Налаштування Neko → Загальні → «Перекладач» → «Сервіс» → «AI (з налаштувань AI)» |
+| **Розпізнавання голосових** через OpenAI або Gemini з ключем із налаштувань AI | Налаштування Neko → Чат → «Провайдер» |
 
-## Compilation Guide
+Пункти підсумків і відповідей ведуть до повідомлень, з яких їх зроблено. Модель може помилитися, тому важливе перевіряйте за цими посиланнями.
 
-1. Download the Nekogram source code ( `git clone --recursive --shallow-submodules https://github.com/Nekogram/Nekogram.git` )
-1. Fill out storeFile, storePassword, keyAlias, keyPassword in local.properties to access your release.keystore
-1. Go to https://console.firebase.google.com/, create two android apps with application IDs tw.nekomimi.nekogram and tw.nekomimi.nekogram.beta, turn on firebase messaging and download `google-services.json`, which should be copied into `TMessagesProj` folder.
-1. Open the project in the Studio (note that it should be opened, NOT imported).
-1. Fill out values in `TMessagesProj/src/main/java/tw/nekomimi/nekogram/Extra.java` – there’s a link for each of the variables showing where and which data to obtain.
-1. You are ready to compile Nekogram.
+## Встановлення
 
-## Localization
+Потрібен телефон з Android 6 або новішим і 64-бітним процесором ARM (arm64-v8a).
 
-Nekogram is forked from Telegram, thus most locales follows the translations of Telegram for Android, checkout https://translations.telegram.org/en/android/.
+1. Завантажте файл `.7z` з [останнього випуску](https://github.com/iskile/Nekogram/releases/latest). Інші файли там потрібні для оновлень із застосунку.
+2. Розпакуйте архів з паролем, який дає власник форку. Архів зашифровано, бо в застосунку є особисті ключі доступу до Telegram API.
+3. Встановіть APK. Застосунок називається Nekogram Beta і стає поруч з офіційними Telegram та Nekogram, не замінюючи їх.
 
-As for the Nekogram specialized strings, we use Crowdin to translate Nekogram. Join project at https://neko.crowdin.com/nekogram. Help us bring Nekogram to the world!
+Далі нові збірки пропонує сам застосунок: коли ви його відкриваєте, він раз на кілька годин перевіряє випуски й показує, що змінилося. Перевірити вручну або вимкнути автоматичну перевірку можна в Налаштуваннях Neko.
+
+Налаштування з офіційного Nekogram можна перенести. Там відкрийте Налаштування Neko, натисніть хмару вгорі й виберіть «Синхронізувати до хмари», а потім тут, у тому самому акаунті Telegram, так само виберіть «Відновити з офіційного Nekogram». Копія замінить поточні налаштування Neko, крім налаштувань AI, після чого застосунок треба перезапустити.
+
+## Вибір моделі
+
+Налаштування Neko → AI → «Провайдер»:
+
+| Провайдер | Що потрібно |
+|---|---|
+| Claude (Anthropic) | API-ключ із [Claude Console](https://platform.claude.com) |
+| Gemini (Google) | API-ключ із [Google AI Studio](https://aistudio.google.com) |
+| OpenAI-сумісний | API-ключ [OpenAI](https://platform.openai.com) або адреса іншого сервера: OpenRouter, Ollama, LM Studio |
+| ChatGPT (підписка) | вхід у свій акаунт ChatGPT; витрачаються ліміти вашого плану |
+| На пристрої | один раз завантажити модель на 2,4–3,5 ГБ (Gemma 4 або Qwen3.5); Android 7 або новіший і 8 ГБ пам’яті, для більшої Gemma 12 ГБ |
+| Gemini Nano (AICore) | телефон, на якому є Android AICore; Android 8 або новіший |
+
+Для особистих чатів, груп, каналів і перекладу можна вибрати різні моделі: наприклад, особисті чати залишити моделі на телефоні, а канали віддати хмарній. Там само задаються мова підсумків, обсяг тексту за раз і власні інструкції.
+
+Моделі на телефоні повільніші й менш точні, а кілька чатів підсумовують окремо, без групування за темами. Gemini Nano відповідає, лише коли застосунок відкритий. Дайджест у фоні замість неї зробить Gemma або Qwen, якщо її завантажено.
+
+## Приватність
+
+- Дані йдуть з телефона прямо до обраного провайдера, без серверів форку чи Nekogram. Це текст повідомлень, назви чатів, імена відправників і ваше ім’я, а для пояснення також зображення, стаття за посиланням і кілька попередніх повідомлень.
+- Якщо для чату вибрано модель на телефоні, його підсумки, пояснення й відповіді на питання робляться без хмари. Якщо модель не відповіла, застосунок покаже помилку, а не звернеться до хмарної. Переклад і розпізнавання голосових налаштовуються окремо, а статті підсумовує модель, вибрана для каналів.
+- Секретні чати не потрапляють у підсумки, дайджести й пошук, а їхній текст не надсилається AI-сервісам. Інші перекладачі, наприклад Google, отримають те, що ви самі перекладете в такому чаті.
+- Підсумок не позначає повідомлення прочитаними.
+- API-ключі зберігаються на телефоні й передаються лише своєму провайдеру.
+- Аналітику, звіти про збої та автоматичні звернення до бота Nekogram, які були в оригіналі, вимкнено.
+
+## Для розробників
+
+Збірку робить GitHub Actions після кожної зміни коду. Потрібні секрети й порядок роботи описано на початку [fork-build.yml](.github/workflows/fork-build.yml), а будову коду, правила та ухвалені рішення – у [CLAUDE.md](CLAUDE.md).
+
+Ліцензія [GPL-2.0](LICENSE), як і в оригіналу.

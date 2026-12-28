@@ -135,7 +135,6 @@ public final class Watch {
         return rules;
     }
 
-    /** There is something to look for. */
     /** This chat and no other, it does not matter how it is read. */
     public boolean isAboutOnly(long dialogId, long topicId) {
         if (own == OWN_CHOSEN) {
@@ -145,6 +144,23 @@ public final class Watch {
         return own == OWN_NONE && channels.size() == 1 && channels.get(0).getDialogId() == dialogId;
     }
 
+    /** The hashtag that a link in a message stands for, "#tag@channel" as well; null if it is no hashtag. */
+    public static String getTag(String link) {
+        String tag = link.replaceFirst("@.*$", "").trim();
+        return tag.length() <= MAX_VARIANT_CHARS && WordRule.isTag(tag) ? tag : null;
+    }
+
+    /** All the posts with this hashtag fit. */
+    public boolean isAboutTag(String tag) {
+        return words.size() == 1 && WordRule.of(words.get(0)).stream().anyMatch(rule -> rule.isSameTag(tag)) && without.isEmpty() && places.isEmpty() && files.isEmpty();
+    }
+
+    /** All the posts with this hashtag fit, and no others. */
+    public boolean isAboutOnlyTag(String tag) {
+        return isAboutTag(tag) && words.get(0).size() == 1;
+    }
+
+    /** There is something to look for. */
     public boolean hasRules() {
         var rules = getRules();
         return !rules.words.isEmpty() || !rules.files.isEmpty() || !rules.places.isEmpty();

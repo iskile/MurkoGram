@@ -610,6 +610,11 @@
     <string name="AiWatchAdd">Добавить подписку</string>
     <string name="AiWatchAbout">Сообщает о постах на нужную тему, в том числе из чатов без звука и из публичных каналов, в которые вы не вступали. Слова ищутся на этом телефоне, в любом падеже.</string>
     <string name="AiWatchChat">Сообщать о постах</string>
+    <string name="AiTagFollow">Следить за новыми постами</string>
+    <string name="AiTagUnfollow">Не следить за постами</string>
+    <string name="AiTagSettings">Настроить подписку</string>
+    <string name="AiTagFollowed">Подписка на %1$s включена</string>
+    <string name="AiTagUnfollowed">Подписка на %1$s отключена</string>
     <string name="AiWatchOn">Сообщать о новом</string>
     <string name="AiWatchNotOn">Подписка ещё не включена, уведомлений не будет. Включить?</string>
     <string name="AiWatchLeaveOff">Не сейчас</string>

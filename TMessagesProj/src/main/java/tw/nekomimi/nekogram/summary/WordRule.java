@@ -107,6 +107,14 @@ final class WordRule {
         }
     }
 
+    static boolean isTag(String text) {
+        return TAG.matcher(clean(text)).matches();
+    }
+
+    boolean isSameTag(String other) {
+        return tag != null && tag.equals(new WordRule(other).tag);
+    }
+
     private static boolean isQuote(char c) {
         return "\"«»“”„".indexOf(c) >= 0;
     }

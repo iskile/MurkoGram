@@ -64,6 +64,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
+import tw.nekomimi.nekogram.summary.TagWatch;
+
 /**
  * [NEWS-LINKS] Taps and long presses on the links of a News post, as in a chat (ChatActivity.didPressMessageUrl and its
  * menus): a hidden or suspicious URL asks first, a phone number, a date, a username, a TON address or a card opens its menu,
@@ -316,6 +318,8 @@ public class NewsLinks {
                 }
             });
         }
+
+        TagWatch.addItem(options, fragment, message, str);
 
         options.add(R.drawable.msg_copy, getString(isHashtag ? R.string.CopyHashtag : isMail ? R.string.CopyMail : R.string.CopyLink), () -> {
             AndroidUtilities.addToClipboard(isMail ? str.substring("mailto:".length()) : str);

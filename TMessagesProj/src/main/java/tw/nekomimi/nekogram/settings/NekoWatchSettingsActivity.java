@@ -1,19 +1,14 @@
 package tw.nekomimi.nekogram.settings;
 
-import android.os.Build;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.View;
 
-import androidx.core.app.NotificationManagerCompat;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.UItem;
@@ -78,25 +73,14 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
             }
         }
         var watch = Watcher.create(account);
-        var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
-        String username = chat == null ? null : ChatObject.getPublicUsername(chat);
-        if (chat != null && ChatObject.isNotInChat(chat) && ChatObject.isChannel(chat) && !TextUtils.isEmpty(username)) {
-            watch.own = Watch.OWN_NONE;
-            watch.channels.add(new Watch.Channel(chat.id, chat.access_hash, username, chat.title));
-        } else {
-            watch.own = Watch.OWN_CHOSEN;
-            watch.chats.add(dialogId);
-            if (topicId != 0) {
-                watch.topics.put(dialogId, topicId);
-            }
-        }
+        Watcher.setChat(account, watch, dialogId, topicId);
         return new NekoWatchSettingsActivity(watch);
     }
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asCheck(onRow, LocaleController.getString(R.string.AiWatchOn)).setChecked(watch.on));
-        items.add(TextSettingsCellFactory.of(nameRow, LocaleController.getString(R.string.AiDigestName), Watcher.getTitle(watch)));
+        items.add(TextDetailSettingsCellFactory.of(nameRow, LocaleController.getString(R.string.AiDigestName), Watcher.getTitle(watch)));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiWatchWhat)));
@@ -111,7 +95,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiWatchWhatAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiWatchWhere)));
-        items.add(TextSettingsCellFactory.of(ownRow, LocaleController.getString(R.string.AiWatchOwn), getOwn(currentAccount, watch)));
+        items.add(TextDetailSettingsCellFactory.of(ownRow, LocaleController.getString(R.string.AiWatchOwn), getOwn(currentAccount, watch)));
         if (!watch.places.isEmpty()) {
             items.add(TextSettingsCellFactory.of(localRow, LocaleController.getString(R.string.AiWatchLocal), getCount(watch.local)));
         }
@@ -302,9 +286,11 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
     static CharSequence getInfo(int account, Watch watch) {
         var parts = new ArrayList<String>();
         parts.add(watch.on ? getWhen(watch.minutes) : LocaleController.getString(R.string.AiDigestOff));
-        parts.add(getOwn(account, watch));
+        if (watch.own != Watch.OWN_NONE || watch.channels.isEmpty()) {
+            parts.add(getOwn(account, watch));
+        }
         if (!watch.channels.isEmpty()) {
-            parts.add(LocaleController.formatPluralString("Channels", watch.channels.size()));
+            parts.add(watch.channels.size() == 1 ? watch.channels.get(0).title() : LocaleController.formatPluralString("Channels", watch.channels.size()));
         }
         return TextUtils.join(" · ", parts);
     }
@@ -333,7 +319,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
         };
     }
 
-    private static String getWhen(int minutes) {
+    public static String getWhen(int minutes) {
         int text = 0;
         while (text < MINUTES.length - 1 && MINUTES[text] < minutes) {
             text++;
@@ -531,12 +517,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
     private void turnOn() {
         Watcher.turnOn(currentAccount, watch);
         update();
-        if (!NotificationManagerCompat.from(getParentActivity()).areNotificationsEnabled()) {
-            if (Build.VERSION.SDK_INT >= 33) {
-                getParentActivity().requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
-            }
-            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.AiWatchNoNotifications)).setDuration(Bulletin.DURATION_LONG).show();
-        } else if (watch.isInstant() && !Watcher.isUnrestricted()) {
+        if (Watcher.checkNotifications(this) && watch.isInstant() && !Watcher.isUnrestricted()) {
             Watcher.askUnrestricted(this);
         }
     }

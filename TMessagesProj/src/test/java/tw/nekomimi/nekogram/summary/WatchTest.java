@@ -246,4 +246,40 @@ public class WatchTest {
         assertTrue(excerpt.startsWith("Новини дня.") && excerpt.contains("у Києві оголосили тривогу") && excerpt.length() < 1600);
         assertEquals("Коротко", WatchPlan.getExcerpt("Коротко", "тривогу"));
     }
+
+    @Test
+    public void hashtagsOfLinks() {
+        assertEquals("#Мандрівник_зоряного", Watch.getTag("#Мандрівник_зоряного"));
+        assertEquals("#новини", Watch.getTag("#новини@some_channel"));
+        assertNull(Watch.getTag("$BTC"));
+        assertNull(Watch.getTag("https://example.org/#top"));
+        assertNull(Watch.getTag("mailto:a@example.org"));
+        assertNull(Watch.getTag("#"));
+        assertNull(Watch.getTag("#" + "a".repeat(100)));
+    }
+
+    @Test
+    public void subscriptionToHashtag() {
+        var watch = new Watch(1, 5);
+        assertFalse(watch.isAboutTag("#Мандрівник_зоряного"));
+        watch.words.add(List.of("#Мандрівник_зоряного"));
+        assertTrue(watch.isAboutTag("#мандрівник_зоряного"));
+        assertTrue(watch.isAboutOnlyTag("#Мандрівник_зоряного"));
+        assertFalse(watch.isAboutTag("#Мандрівник"));
+        assertTrue(watch.match("Новий розділ\n#Мандрівник_зоряного@books #казки", "", false).isFound());
+        assertFalse(watch.match("Новий розділ\n#Мандрівник", "", false).isFound());
+        assertFalse(watch.match("Мандрівник зоряного", "", false).isFound());
+        // it stays the same after it has been saved
+        assertTrue(Watch.read(Watch.write(List.of(watch))).get(0).isAboutOnlyTag("#Мандрівник_зоряного"));
+
+        watch.words.set(0, List.of("#інше", "#Мандрівник_зоряного"));
+        assertTrue(watch.isAboutTag("#Мандрівник_зоряного"));
+        assertFalse(watch.isAboutOnlyTag("#Мандрівник_зоряного"));
+        watch.places.add("Київ");
+        assertFalse(watch.isAboutTag("#Мандрівник_зоряного"));
+        // the word is not the hashtag
+        watch.places.clear();
+        watch.words.set(0, List.of("Мандрівник"));
+        assertFalse(watch.isAboutTag("#Мандрівник"));
+    }
 }

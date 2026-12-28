@@ -368,6 +368,7 @@ import tw.nekomimi.nekogram.settings.NekoWatchSettingsActivity;
 import tw.nekomimi.nekogram.summary.MessageExplainer;
 import tw.nekomimi.nekogram.summary.OriginalFinder;
 import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
+import tw.nekomimi.nekogram.summary.TagWatch;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
 import tw.nekomimi.nekogram.tlv.TlViewer;
 import tw.nekomimi.nekogram.translator.Translator;
@@ -47322,6 +47323,8 @@ public class ChatActivity extends BaseFragment implements
                 return str;
             }
         };
+
+        TagWatch.addItem(options, this, messageObject, str);
 
         options.add(R.drawable.msg_copy, getString(isHashtag ? R.string.CopyHashtag : isMail ? R.string.CopyMail : R.string.CopyLink), () -> {
             AndroidUtilities.addToClipboard(callback.get());

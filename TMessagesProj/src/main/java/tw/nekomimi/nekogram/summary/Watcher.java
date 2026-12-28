@@ -40,6 +40,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.LaunchActivity;
 
@@ -170,6 +171,56 @@ public final class Watcher {
     /** A new one, in the list after the first {@link #save}. */
     public static Watch create(int account) {
         return new Watch(Watch.nextId(getAll()), UserConfig.getInstance(account).getClientUserId());
+    }
+
+    /** It can be read: one of the own chats, or a public channel. */
+    public static boolean canRead(int account, long dialogId) {
+        if (DialogObject.isEncryptedDialog(dialogId) || dialogId == 0) {
+            return false;
+        }
+        if (dialogId > 0) {
+            return true;
+        }
+        var chat = MessagesController.getInstance(account).getChat(-dialogId);
+        return chat != null && (!ChatObject.isNotInChat(chat) || isPublicChannel(chat));
+    }
+
+    private static boolean isPublicChannel(TLRPC.Chat chat) {
+        return ChatObject.isChannel(chat) && !TextUtils.isEmpty(ChatObject.getPublicUsername(chat));
+    }
+
+    /** The chat becomes the only one that the new subscription is about. */
+    public static void setChat(int account, Watch watch, long dialogId, long topicId) {
+        var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
+        if (chat != null && ChatObject.isNotInChat(chat) && isPublicChannel(chat)) {
+            watch.own = Watch.OWN_NONE;
+            watch.channels.add(new Watch.Channel(chat.id, chat.access_hash, ChatObject.getPublicUsername(chat), chat.title));
+        } else {
+            watch.own = Watch.OWN_CHOSEN;
+            watch.chats.add(dialogId);
+            if (topicId != 0) {
+                watch.topics.put(dialogId, topicId);
+            }
+        }
+    }
+
+    /** All the posts of this chat are read for the subscription. */
+    public static boolean isRead(int account, Watch watch, long dialogId) {
+        var controller = MessagesController.getInstance(account);
+        boolean isOwn = dialogId > 0 || !ChatObject.isNotInChat(controller.getChat(-dialogId));
+        return watch.findChannel(dialogId) != null || isOwn && !watch.topics.containsKey(dialogId) && isAbout(controller, watch, dialogId);
+    }
+
+    /** Asks to allow them. @return false if the subscriptions cannot tell about anything yet */
+    public static boolean checkNotifications(BaseFragment fragment) {
+        if (NotificationManagerCompat.from(ApplicationLoader.applicationContext).areNotificationsEnabled()) {
+            return true;
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            fragment.getParentActivity().requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+        BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(R.string.AiWatchNoNotifications)).setDuration(Bulletin.DURATION_LONG).show();
+        return false;
     }
 
     /** After a change of its settings. */

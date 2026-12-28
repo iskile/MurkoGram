@@ -619,6 +619,11 @@
     <string name="AiWatchAdd">Add an alert</string>
     <string name="AiWatchAbout">You are told about posts on a subject, also from muted chats and from public channels that you have not joined. The words are looked for on this phone, in any form of a word.</string>
     <string name="AiWatchChat">Alert me about posts</string>
+    <string name="AiTagFollow">Follow New Posts</string>
+    <string name="AiTagUnfollow">Stop Following Posts</string>
+    <string name="AiTagSettings">Post Alert Settings</string>
+    <string name="AiTagFollowed">Following %1$s</string>
+    <string name="AiTagUnfollowed">No longer following %1$s</string>
     <string name="AiWatchOn">Tell me about new posts</string>
     <string name="AiWatchNotOn">This alert is not on yet, so nothing will come. Turn it on?</string>
     <string name="AiWatchLeaveOff">Not now</string>

@@ -80,21 +80,21 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asCheck(onRow, LocaleController.getString(R.string.AiDigestOn)).setChecked(digest.on));
-        items.add(TextSettingsCellFactory.of(nameRow, LocaleController.getString(R.string.AiDigestName), DailyDigest.getTitle(digest)));
+        items.add(TextDetailSettingsCellFactory.of(nameRow, LocaleController.getString(R.string.AiDigestName), DailyDigest.getTitle(digest)));
         items.add(TextSettingsCellFactory.of(timeRow, LocaleController.getString(R.string.AiDigestTime), getTime(digest)));
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigestSources)));
-        items.add(TextSettingsCellFactory.of(chatsRow, LocaleController.getString(R.string.AiDigestChats), getChats(currentAccount, digest)));
+        items.add(TextDetailSettingsCellFactory.of(chatsRow, LocaleController.getString(R.string.AiDigestChats), getChats(currentAccount, digest)));
         if (!getFolders().isEmpty()) {
-            items.add(TextSettingsCellFactory.of(foldersRow, LocaleController.getString(R.string.AiDigestFolders), getFolderNames(currentAccount, digest)));
+            items.add(TextDetailSettingsCellFactory.of(foldersRow, LocaleController.getString(R.string.AiDigestFolders), getFolderNames(currentAccount, digest)));
         }
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiDigestSourcesAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigestPost)));
-        items.add(TextSettingsCellFactory.of(postRow, LocaleController.getString(R.string.AiDigestPostTo), getDestination(currentAccount, digest)));
+        items.add(TextDetailSettingsCellFactory.of(postRow, LocaleController.getString(R.string.AiDigestPostTo), getDestination(currentAccount, digest)));
         if (digest.isPosted()) {
-            items.add(TextSettingsCellFactory.of(tagsRow, LocaleController.getString(R.string.AiDigestTags), digest.tags.isEmpty() ? LocaleController.getString(R.string.AiDigestNoTags) : digest.getHashtags()));
+            items.add(TextDetailSettingsCellFactory.of(tagsRow, LocaleController.getString(R.string.AiDigestTags), digest.tags.isEmpty() ? LocaleController.getString(R.string.AiDigestNoTags) : digest.getHashtags()));
             items.add(UItem.asCheck(picturesRow, LocaleController.getString(R.string.AiDigestPictures)).setChecked(digest.pictures));
         }
         items.add(UItem.asShadow(LocaleController.getString(digest.isPosted() ? R.string.AiDigestPostAbout : R.string.AiDigestNoPostAbout)));

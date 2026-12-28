@@ -89,9 +89,14 @@ public class Translator {
         }
     }
 
-    /** A model of a service must not get what is written in a secret chat. The user is told why nothing is translated. */
+    /** A model of a service must not get what is written in a secret chat. */
+    public static boolean isAllowed(long dialogId) {
+        return NekoConfig.transType == NekoConfig.TRANS_TYPE_EXTERNAL || !PROVIDER_AI.equals(NekoConfig.translationProvider) || !DialogObject.isEncryptedDialog(dialogId) || AiTranslator.getTarget().isDevice;
+    }
+
+    /** The same, and the user is told why nothing is translated. */
     public static boolean checkAllowed(long dialogId) {
-        if (NekoConfig.transType == NekoConfig.TRANS_TYPE_EXTERNAL || !PROVIDER_AI.equals(NekoConfig.translationProvider) || !DialogObject.isEncryptedDialog(dialogId) || AiTranslator.getTarget().isDevice) {
+        if (isAllowed(dialogId)) {
             return true;
         }
         var fragment = LaunchActivity.getSafeLastFragment();

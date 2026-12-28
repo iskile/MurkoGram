@@ -933,6 +933,11 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             public int getParentBottomPadding() {
                 return 0;//AndroidUtilities.dp(80);
             }
+
+            @Override
+            protected long getDialogId() {
+                return currentMessageObject != null ? currentMessageObject.getDialogId() : 0;
+            }
         };
         textSelectionHelper.allowScrollPrentRelative = true;
         textSelectionHelper.useMovingOffset = false;

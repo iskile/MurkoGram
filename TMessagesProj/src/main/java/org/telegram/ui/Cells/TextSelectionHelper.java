@@ -1580,6 +1580,11 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
         }
     }
 
+    /** The chat that the text is from, 0 if there is none. */
+    protected long getDialogId() {
+        return selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null ? cell.getMessageObject().getDialogId() : 0;
+    }
+
     private static final int TRANSLATE = 3;
     private static final int EXPLAIN = 4;
     private static final int ASK = 5;
@@ -1662,7 +1667,8 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     return;
                 }
                 translateItem.setVisible(
-                    (
+                    // a message in a chat tells why it is not translated, the other windows would hide the explanation
+                    (selectedView instanceof ChatMessageCell || Translator.isAllowed(getDialogId())) && (
                         (
                             translateFromLanguage != null &&
                             !Translator.isLanguageRestricted(translateFromLanguage)
@@ -1700,7 +1706,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     if (str == null) {
                         return true;
                     }
-                    if (selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null && !Translator.checkAllowed(cell.getMessageObject().getDialogId())) {
+                    if (!Translator.checkAllowed(getDialogId())) {
                         return true;
                     }
                     var view = selectedView instanceof View ? (View) selectedView : null;

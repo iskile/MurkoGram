@@ -6244,6 +6244,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             public int getParentBottomPadding() {
                 return 0;//AndroidUtilities.dp(80);
             }
+
+            @Override
+            protected long getDialogId() {
+                return currentMessageObject != null ? currentMessageObject.getDialogId() : 0;
+            }
         };
 
         captionTextViewSwitcher = new CaptionTextViewSwitcher(containerView.getContext());

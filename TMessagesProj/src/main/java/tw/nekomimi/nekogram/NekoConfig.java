@@ -215,6 +215,8 @@ public class NekoConfig {
     public static boolean aiSummarySkipPosts = true;
     /** Voice messages get into summaries as text, see VoiceReader. */
     public static boolean aiSummaryVoices = true;
+    // fork: ask the releases of the fork for a newer build
+    public static boolean autoCheckUpdates = true;
     public static String externalTranslationProvider;
     public static String translationProvider = Translator.PROVIDER_GOOGLE;
     public static String translationTarget = "app";
@@ -359,6 +361,7 @@ public class NekoConfig {
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             aiSummarySkipPosts = preferences.getBoolean("aiSummarySkipPosts", true);
             aiSummaryVoices = preferences.getBoolean("aiSummaryVoices", true);
+            autoCheckUpdates = preferences.getBoolean("autoCheckUpdates", true);
             externalTranslationProvider = preferences.getString("externalTranslationProvider", null);
             translationProvider = preferences.getString("translationProvider2", Translator.PROVIDER_GOOGLE);
             translationTarget = preferences.getString("translationTarget", "app");
@@ -1030,6 +1033,11 @@ public class NekoConfig {
     public static void toggleDisableVoiceMessageAutoPlay() {
         disableVoiceMessageAutoPlay = !disableVoiceMessageAutoPlay;
         preferences.edit().putBoolean("disableVoiceMessageAutoPlay", disableVoiceMessageAutoPlay).apply();
+    }
+
+    public static void toggleAutoCheckUpdates() {
+        autoCheckUpdates = !autoCheckUpdates;
+        preferences.edit().putBoolean("autoCheckUpdates", autoCheckUpdates).apply();
     }
 
     public static void toggleForceFontWeightFallback() {

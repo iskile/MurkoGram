@@ -16,7 +16,9 @@ import android.widget.TextView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -24,11 +26,13 @@ import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.SettingsSearchCell;
+import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
+import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LauncherIconController;
 import org.telegram.ui.ProfileActivity.SearchAdapter.SearchResult;
 import org.telegram.ui.ThemeActivity;
@@ -37,12 +41,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.accessibility.AccessibilitySettingsActivity;
 import tw.nekomimi.nekogram.helpers.CloudSettingsHelper;
 import tw.nekomimi.nekogram.helpers.PasscodeHelper;
 import tw.nekomimi.nekogram.helpers.remote.ConfigHelper;
+import tw.nekomimi.nekogram.helpers.remote.UpdateHelper;
+import tw.nekomimi.nekogram.update.AppUpdater;
 
-public class NekoSettingsActivity extends BaseNekoSettingsActivity {
+public class NekoSettingsActivity extends BaseNekoSettingsActivity implements NotificationCenter.NotificationCenterDelegate {
 
     private final List<ConfigHelper.News> newsList = new ArrayList<>();
 
@@ -59,8 +66,12 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
     private final int sourceCodeRow = rowId++;
     private final int translationRow = rowId++;
     private final int donateRow = rowId++;
+    private final int updateRow = rowId++;
+    private final int autoUpdateRow = rowId++;
 
     private final int sponsorRow = 100;
+
+    private boolean checkingUpdate;
 
     private final ArrayList<SearchResult> searchArray = createSearchArray();
     private final ArrayList<CharSequence> resultNames = new ArrayList<>();
@@ -145,6 +156,47 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
         return fragmentView;
     }
 
+    private String getUpdateTitle() {
+        if (AppUpdater.isInstalling()) {
+            return LocaleController.getString(R.string.UpdateInstalling);
+        }
+        if (AppUpdater.isDownloading()) {
+            return LocaleController.formatString(R.string.AppUpdateDownloading, (int) (AppUpdater.getProgress() * 100));
+        }
+        if (AppUpdater.isReady()) {
+            return LocaleController.getString(R.string.AppUpdateNow);
+        }
+        return LocaleController.getString(AppUpdater.hasUpdate() ? R.string.UpdateNekogram : R.string.CheckUpdate);
+    }
+
+    private String getUpdateText() {
+        if (checkingUpdate) {
+            return LocaleController.getString(R.string.CheckingUpdate);
+        }
+        return AppUpdater.hasUpdate() ? AppUpdater.getTitle() : UpdateHelper.formatDateUpdate(SharedConfig.lastUpdateCheckTime);
+    }
+
+    @Override
+    public boolean onFragmentCreate() {
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.appUpdateLoading);
+        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.appUpdateAvailable);
+        return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.appUpdateLoading);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.appUpdateAvailable);
+        super.onFragmentDestroy();
+    }
+
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if ((id == NotificationCenter.appUpdateLoading || id == NotificationCenter.appUpdateAvailable) && listView != null && !isSearchFieldVisible()) {
+            listView.adapter.update(false);
+        }
+    }
+
     @Override
     protected boolean needActionBarPadding() {
         return false;
@@ -173,6 +225,12 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
         }
         items.add(UItem.asShadow(null));
 
+        if (AppUpdater.isSupported()) {
+            items.add(TextDetailSettingsCellFactory.of(updateRow, getUpdateTitle(), getUpdateText()).slug("checkUpdate"));
+            items.add(UItem.asCheck(autoUpdateRow, LocaleController.getString(R.string.UpdateAuto)).slug("autoCheckUpdates").setChecked(NekoConfig.autoCheckUpdates));
+            items.add(UItem.asShadow(LocaleController.getString(R.string.UpdateAutoInfo)));
+        }
+
         items.add(UItem.asButton(channelRow, R.drawable.msg_channel, LocaleController.getString(R.string.OfficialChannel), "@" + LocaleController.getString(R.string.OfficialChannelUsername)).slug("channel"));
         items.add(UItem.asButton(websiteRow, R.drawable.msg_language, LocaleController.getString(R.string.OfficialSite), "nekogram.app").slug("website"));
         items.add(UItem.asButton(sourceCodeRow, R.drawable.msg_link, LocaleController.getString(R.string.ViewSourceCode), "GitHub").slug("sourceCode"));
@@ -200,7 +258,33 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
             return;
         }
         var id = item.id;
-        if (id == chatRow) {
+        if (id == updateRow) {
+            if (!(getParentActivity() instanceof LaunchActivity activity)) {
+                return;
+            }
+            if (AppUpdater.isReady()) {
+                AppUpdater.onClick();
+            } else if (!checkingUpdate && !AppUpdater.isDownloading()) {
+                // also when an update is known: there can be a newer one
+                checkingUpdate = true;
+                listView.adapter.update(false);
+                activity.checkAppUpdate(true, new Browser.Progress() {
+                    @Override
+                    public void end() {
+                        checkingUpdate = false;
+                        if (listView != null) {
+                            listView.adapter.update(false);
+                        }
+                    }
+                });
+            }
+        } else if (id == autoUpdateRow) {
+            NekoConfig.toggleAutoCheckUpdates();
+            if (view instanceof TextCheckCell cell) {
+                cell.setChecked(NekoConfig.autoCheckUpdates);
+            }
+            AppUpdater.onAutoCheckChanged();
+        } else if (id == chatRow) {
             presentFragment(new NekoChatSettingsActivity());
         } else if (id == generalRow) {
             presentFragment(new NekoGeneralSettingsActivity());

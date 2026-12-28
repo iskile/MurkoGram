@@ -25,6 +25,8 @@ import org.telegram.ui.IUpdateLayout;
 
 import java.io.File;
 
+import tw.nekomimi.nekogram.update.AppUpdater;
+
 public class UpdateLayout extends IUpdateLayout {
 
     private FrameLayout updateLayout;
@@ -66,6 +68,10 @@ public class UpdateLayout extends IUpdateLayout {
         updateLayout.setBackground(Theme.getSelectorDrawable(0x40ffffff, false));
         sideMenuContainer.addView(updateLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.LEFT | Gravity.BOTTOM));
         updateLayout.setOnClickListener(v -> {
+            if (AppUpdater.hasUpdate()) {
+                AppUpdater.onClick();
+                return;
+            }
             if (!SharedConfig.isAppUpdateAvailable()) {
                 return;
             }
@@ -124,7 +130,24 @@ public class UpdateLayout extends IUpdateLayout {
         if (sideMenuContainer == null) {
             return;
         }
-        if (SharedConfig.isAppUpdateAvailable()) {
+        if (AppUpdater.hasUpdate()) {
+            createUpdateUI(currentAccount);
+            boolean showSize = false;
+            if (AppUpdater.isDownloading()) {
+                updateLayoutIcon.setIcon(MediaActionDrawable.ICON_CANCEL, true, animated);
+                updateLayoutIcon.setProgress(AppUpdater.getProgress(), animated);
+                setUpdateText(LocaleController.formatString(R.string.AppUpdateDownloading, (int) (AppUpdater.getProgress() * 100)), animated);
+            } else if (AppUpdater.isInstalling() || AppUpdater.isReady()) {
+                updateLayoutIcon.setIcon(MediaActionDrawable.ICON_UPDATE, true, animated);
+                setUpdateText(LocaleController.getString(AppUpdater.isInstalling() ? R.string.UpdateInstalling : R.string.AppUpdateNow), animated);
+            } else {
+                updateLayoutIcon.setIcon(MediaActionDrawable.ICON_DOWNLOAD, true, animated);
+                setUpdateText(LocaleController.getString(R.string.UpdateNekogram), animated);
+                showSize = true;
+            }
+            updateSizeTextView.setText(showSize ? AndroidUtilities.formatFileSize(AppUpdater.getSize()) : null, animated);
+            showLayout(animated);
+        } else if (SharedConfig.isAppUpdateAvailable()) {
             createUpdateUI(currentAccount);
 
             String fileName = FileLoader.getAttachFileName(SharedConfig.pendingAppUpdate.document);
@@ -148,16 +171,7 @@ public class UpdateLayout extends IUpdateLayout {
                 }
             }
             updateSizeTextView.setText(showSize ? AndroidUtilities.formatFileSize(SharedConfig.pendingAppUpdate.document.size) : null, animated);
-            if (updateLayout.getTag() != null) {
-                return;
-            }
-            updateLayout.setVisibility(View.VISIBLE);
-            updateLayout.setTag(1);
-            if (animated) {
-                updateLayout.animate().translationY(0).setInterpolator(CubicBezierInterpolator.EASE_OUT).setListener(null).setDuration(180).start();
-            } else {
-                updateLayout.setTranslationY(0);
-            }
+            showLayout(animated);
         } else {
             if (updateLayout == null || updateLayout.getTag() == null) {
                 return;
@@ -169,13 +183,30 @@ public class UpdateLayout extends IUpdateLayout {
                     public void onAnimationEnd(Animator animation) {
                         if (updateLayout.getTag() == null) {
                             updateLayout.setVisibility(View.INVISIBLE);
+                            // fork: the place of the bar is taken away only then
+                            sideMenuContainer.requestLayout();
                         }
                     }
                 }).setDuration(180).start();
             } else {
                 updateLayout.setTranslationY(dp(44));
                 updateLayout.setVisibility(View.INVISIBLE);
+                sideMenuContainer.requestLayout();
             }
+        }
+    }
+
+    private void showLayout(boolean animated) {
+        if (updateLayout.getTag() != null) {
+            return;
+        }
+        updateLayout.setVisibility(View.VISIBLE);
+        sideMenuContainer.requestLayout();
+        updateLayout.setTag(1);
+        if (animated) {
+            updateLayout.animate().translationY(0).setInterpolator(CubicBezierInterpolator.EASE_OUT).setListener(null).setDuration(180).start();
+        } else {
+            updateLayout.setTranslationY(0);
         }
     }
 

@@ -357,6 +357,14 @@
 
     <!-- AI summary -->
     <string name="ForkBuild">%1$s · сборка %2$d</string>
+    <string name="UpdateAuto">Проверять автоматически</string>
+    <string name="UpdateAutoInfo">Раз в несколько часов, когда вы открываете приложение, оно проверяет на GitHub, есть ли новая сборка.</string>
+    <string name="UpdateCheckFailed">Не удалось проверить обновления: %1$s</string>
+    <string name="UpdateFailed">Не удалось обновить: %1$s</string>
+    <string name="UpdateDownloaded">Обновление загружено. Для установки приложение закроется.</string>
+    <string name="UpdateInstall">Установить</string>
+    <string name="UpdateInstalled">Обновлено до сборки %1$d</string>
+    <string name="UpdateChannel">Обновления приложения</string>
     <string name="AiSettings">AI</string>
     <string name="AiProvider">Провайдер</string>
     <string name="AiProviderOpenAiCompatible">OpenAI-совместимый</string>

@@ -146,7 +146,7 @@
     <string name="UpdateInstalling">Встановлюємо оновлення...</string>
     <string name="UpdateInstallingNotification">Після завершення оновлення буде показано сповіщення.</string>
     <string name="UpdateInstallingRelaunch">Після завершення оновлення додаток буде перезапущено.</string>
-    <string name="UpdateInstalledNotification">Оновлення завершено, натисніть для перезапуску додатка.</string>
+    <string name="UpdateInstalledNotification">Оновлення завершено, натисніть, щоб відкрити застосунок.</string>
     <string name="UpdateFailedToInstall">Помилка під час встановлення оновлення: %d</string>
     <string name="QRLoginMessage">Для входу проскануйте QR-код з іншого пристрою.</string>
     <string name="QRLoginTitle">Вхід через QR</string>
@@ -359,6 +359,14 @@
 
     <!-- AI summary -->
     <string name="ForkBuild">%1$s · збірка %2$d</string>
+    <string name="UpdateAuto">Перевіряти автоматично</string>
+    <string name="UpdateAutoInfo">Раз на кілька годин, коли ви відкриваєте застосунок, він перевіряє на GitHub, чи є новіша збірка.</string>
+    <string name="UpdateCheckFailed">Не вдалося перевірити оновлення: %1$s</string>
+    <string name="UpdateFailed">Не вдалося оновити: %1$s</string>
+    <string name="UpdateDownloaded">Оновлення завантажено. Для встановлення застосунок закриється.</string>
+    <string name="UpdateInstall">Встановити</string>
+    <string name="UpdateInstalled">Оновлено до збірки %1$d</string>
+    <string name="UpdateChannel">Оновлення застосунку</string>
     <string name="AiSettings">AI</string>
     <string name="AiProvider">Провайдер</string>
     <string name="AiProviderOpenAiCompatible">OpenAI-сумісний</string>

@@ -366,6 +366,14 @@
 
     <!-- AI summary -->
     <string name="ForkBuild">%1$s · build %2$d</string>
+    <string name="UpdateAuto">Check for updates automatically</string>
+    <string name="UpdateAutoInfo">Every few hours, when you open the app, it asks GitHub if there is a newer build.</string>
+    <string name="UpdateCheckFailed">Cannot check for updates: %1$s</string>
+    <string name="UpdateFailed">The update did not work: %1$s</string>
+    <string name="UpdateDownloaded">The update is downloaded. The app will close to install it.</string>
+    <string name="UpdateInstall">Install</string>
+    <string name="UpdateInstalled">Updated to build %1$d</string>
+    <string name="UpdateChannel">App updates</string>
     <string name="AiSettings">AI</string>
     <string name="AiProvider">Provider</string>
     <string name="AiProviderOpenAiCompatible">OpenAI-compatible</string>

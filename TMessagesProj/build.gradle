@@ -205,6 +205,9 @@ android {
     // fork: the number of the GitHub build, to tell apart builds of the same version; 0 for a local one.
     // Not the version code: Telegram gets that one, and a smaller one would not install over the previous build.
     defaultConfig.buildConfigField("int", "FORK_BUILD", "${project.findProperty("forkBuild") ?: 0}")
+    // fork: where the app looks for newer builds and the key of their files, see AppUpdater; empty in a local build
+    defaultConfig.buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
+    defaultConfig.buildConfigField("String", "UPDATE_KEY", "\"${localProperties.getProperty("updateKey", "")}\"")
 
     buildTypes {
         debug {

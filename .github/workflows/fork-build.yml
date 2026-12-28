@@ -6,6 +6,11 @@ name: Fork build
 # The repository is public, so any signed-in GitHub user can download the artifact, and the APK holds API_ID and
 # API_HASH: it is uploaded only as a 7z archive encrypted with APK_PASSWORD (AES-256, file names included).
 #
+# A signed arm64-v8a build also goes into the releases: the app looks there for a newer one and updates itself, see
+# tw.nekomimi.nekogram.update.AppUpdater and .github/scripts/release.py. The last 3 builds are kept there. The file for
+# the app is encrypted with a key made from APK_PASSWORD, and the app holds that key: after a change of the password
+# the next build has to be installed by hand.
+#
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   API_ID, API_HASH      required, from https://my.telegram.org
 #   APK_PASSWORD          required, the password of the archive: at least 20 random characters, because
@@ -38,16 +43,20 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: fork-build-${{ github.ref }}-${{ inputs.abi || 'arm64-v8a' }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    # a newer push stops this one, but not a release that is being published
+    concurrency:
+      group: fork-build-${{ github.ref }}-${{ inputs.abi || 'arm64-v8a' }}
+      cancel-in-progress: true
+    outputs:
+      publish: ${{ steps.seal.outputs.publish }}
     env:
       ABI: ${{ inputs.abi || 'arm64-v8a' }}
+      # the phones look for one architecture, and only a build with the permanent key can update another
+      PUBLISH: ${{ secrets.KEYSTORE_JKS != '' && (inputs.abi || 'arm64-v8a') == 'arm64-v8a' }}
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_HARDLINK: "true"
       CCACHE_NOHASHDIR: "true"
@@ -92,25 +101,30 @@ jobs:
           java-version: '25'
           distribution: 'temurin'
 
+      # Exact commits of the actions made by others: they run next to the keystore, and a tag can be moved.
       - name: Set up ccache
-        uses: Chocobo1/setup-ccache-action@v1
+        uses: Chocobo1/setup-ccache-action@ccc034167d57f9a0f3248c21b633819fcf331757 # v1.5.11
         with:
           remove_stale_cache: false
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: false
+          # what earlier runs have put there
+          gradle-home-cache-excludes: |
+            caches/build-cache-1
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: "build-tools;37.0.0 ndk;27.3.13750724 platforms;android-37.0 cmake;3.22.1"
 
       - name: Configure Gradle
         run: |
           mkdir -p ~/.gradle
-          echo 'org.gradle.caching=true' >> ~/.gradle/gradle.properties
+          # no build cache: it would keep the compiled API_HASH and the key of the updates in the caches of the repository
+          echo 'org.gradle.caching=false' >> ~/.gradle/gradle.properties
           echo 'org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' >> ~/.gradle/gradle.properties
 
       - name: Configure signing
@@ -142,7 +156,13 @@ jobs:
           API_HASH: ${{ secrets.API_HASH }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
         run: |
+          if [ "$PUBLISH" = true ]; then
+            key=$(java TMessagesProj/src/main/java/tw/nekomimi/nekogram/update/SealedFile.java key)
+            echo "::add-mask::$key"
+            echo "updateKey=$key" >> local.properties
+          fi
           # Every key has to be present: a missing mapsApiKey fails the build, a missing sentryDsn
           # becomes the string "null" and crashes the app on start, an empty helperBotId does not compile.
           {
@@ -195,7 +215,7 @@ jobs:
       # nativeLto=thin: the full-LTO link of the native library does not fit into the 16 GB of the runner.
       # nativeBuildType: the debug variant would compile the call and video code without optimisation.
       - name: Build with Gradle
-        run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo -PforkBuild="$GITHUB_RUN_NUMBER"
+        run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo -PforkBuild="$GITHUB_RUN_NUMBER" -PupdateRepo="$([ "$PUBLISH" = true ] && echo "$GITHUB_REPOSITORY")"
 
       - name: Encrypt APK
         env:
@@ -211,6 +231,19 @@ jobs:
           7z a -t7z -mx=1 -mhe=on -p"$APK_PASSWORD" "$archive" "$apk" > /dev/null
           7z t -p"$APK_PASSWORD" "$archive" > /dev/null
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+          echo "APK=$apk" >> "$GITHUB_ENV"
+
+      - name: Encrypt APK for the app
+        id: seal
+        if: env.PUBLISH == 'true'
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          sealed="$RUNNER_TEMP/release/$(basename "$APK" .apk).sealed"
+          UPDATE_KEY=$(sed -n 's/^updateKey=//p' local.properties) \
+            java TMessagesProj/src/main/java/tw/nekomimi/nekogram/update/SealedFile.java seal "$APK" "$sealed" "$GITHUB_RUN_NUMBER"
+          python3 .github/scripts/release.py describe "$sealed" "$GITHUB_RUN_NUMBER" "$ABI"
+          cp "$ARCHIVE" "$RUNNER_TEMP/release/"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload encrypted APK
         uses: actions/upload-artifact@v7
@@ -219,3 +252,40 @@ jobs:
           archive: false
           retention-days: 3
           if-no-files-found: error
+
+      - name: Hand over the files of the release
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  # Apart from the build: only this job may write to the repository, and it runs nothing but the script.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: fork-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py publish "$RUNNER_TEMP/release" "$GITHUB_RUN_NUMBER"

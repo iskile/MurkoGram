@@ -140,6 +140,11 @@ public class UpdateAppAlertDialog extends BottomSheet {
     }
 
     public UpdateAppAlertDialog(Context context, TLRPC.TL_help_appUpdate update, int account) {
+        this(context, update, account, null);
+    }
+
+    // fork: with the action the update does not come from Telegram
+    public UpdateAppAlertDialog(Context context, TLRPC.TL_help_appUpdate update, int account, Runnable action) {
         super(context, false);
         appUpdate = update;
         accountNum = account;
@@ -293,9 +298,11 @@ public class UpdateAppAlertDialog extends BottomSheet {
         container.addView(shadow, frameLayoutParams);
 
         ButtonWithCounterView doneButton = new ButtonWithCounterView(context, null).setRound();
-        doneButton.setText(LocaleController.formatString(R.string.AppUpdateDownloadNow), false);
+        doneButton.setText(LocaleController.formatString(action != null ? R.string.AppUpdateNow : R.string.AppUpdateDownloadNow), false);
         doneButton.setOnClickListener(v -> {
-            if (update.document instanceof TLRPC.TL_document) {
+            if (action != null) {
+                action.run();
+            } else if (update.document instanceof TLRPC.TL_document) {
                 FileLoader.getInstance(accountNum).loadFile(appUpdate.document, "update", FileLoader.PRIORITY_NORMAL, 1);
             } else {
                 Browser.openUrl(context, appUpdate.url);

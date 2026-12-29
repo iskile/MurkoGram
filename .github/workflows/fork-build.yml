@@ -8,9 +8,8 @@ name: Fork build
 #
 # A signed arm64-v8a build also goes into the releases: the app looks there for a newer one and updates itself, see
 # tw.nekomimi.nekogram.update.AppUpdater and .github/scripts/release.py. The last 3 builds are kept there. The file for
-# the app is encrypted with a key made from APK_PASSWORD and UPDATE_KEY_NAME below, and the app holds that key: after
-# a change of either the next build has to be installed by hand. The build warns when the previous one does not open
-# with its key.
+# the app is encrypted with a key made from APK_PASSWORD and the name of the repository, and the app holds that key:
+# after a change of the password or a renaming the next build has to be installed by hand. The build warns then.
 #
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   API_ID, API_HASH      required, from https://my.telegram.org
@@ -59,9 +58,6 @@ jobs:
       ABI: ${{ inputs.abi || 'arm64-v8a' }}
       # the phones look for one architecture, and only a build with the permanent key can update another
       PUBLISH: ${{ secrets.KEYSTORE_JKS != '' && (inputs.abi || 'arm64-v8a') == 'arm64-v8a' }}
-      # The name the repository had when its first build was published. It is a part of the key that the installed
-      # builds hold, so it stays whatever the repository is called now.
-      UPDATE_KEY_NAME: iskile/Nekogram
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_HARDLINK: "true"
       CCACHE_NOHASHDIR: "true"
@@ -254,7 +250,7 @@ jobs:
             { read -r file; read -r number; } <<< "$previous"
             UPDATE_KEY=$(sed -n 's/^updateKey=//p' local.properties) \
               java TMessagesProj/src/main/java/tw/nekomimi/nekogram/update/SealedFile.java check "$file" "$number" \
-              || echo "::warning::The key of the updates is not the one of build $number (APK_PASSWORD or UPDATE_KEY_NAME has changed): the installed apps cannot open this build, it has to be installed by hand."
+              || echo "::warning::The key of the updates is not the one of build $number (APK_PASSWORD or the name of the repository has changed): the installed apps cannot open this build, it has to be installed by hand."
           fi
           cp "$ARCHIVE" "$RUNNER_TEMP/release/"
           echo "publish=true" >> "$GITHUB_OUTPUT"

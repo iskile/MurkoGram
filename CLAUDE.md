@@ -46,7 +46,6 @@ The name is the string `Nekogram` in `values/strings_neko.xml` (`NekogramBeta` i
 
 - the application id `tw.nekomimi.nekogram.beta`: another id is another app for Android, without the session and the settings;
 - packages and names of resources, which would conflict with upstream;
-- `UPDATE_KEY_NAME` in the workflow, the first name of the repository: the installed builds hold a key made from it. Builds from before the renaming also look for updates at the old address, which GitHub redirects until another repository takes that name;
 - the folders of saved media (`Pictures/Nekogram` and others): what was saved before would be left behind;
 - texts about upstream itself: its translation, donations, the invitation with a link to its site, "Restore from official Nekogram", and "Based on Nekogram" in the version line.
 
@@ -85,6 +84,8 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | Search for the original never spends stars | only Telegram's free tries are used |
 | The version code is upstream's, the number of the build is shown apart | Telegram gets the version code, and a smaller one would not install over the previous build |
 | Releases are encrypted, the last 3 are kept | the APK holds `API_HASH`; details are in the workflow file |
+
+The key of the updates is made from `APK_PASSWORD` and the name of the repository. After a change of either the installed apps cannot open the next build: it is installed by hand once, from the `.7z` of the release, and the build says so in a warning.
 
 Losing the signing keystore means that no new build installs over the present one. GitHub does not give secrets back, so its owner needs a copy.
 

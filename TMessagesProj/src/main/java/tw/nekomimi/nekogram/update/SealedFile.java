@@ -49,10 +49,11 @@ public final class SealedFile {
 
     /**
      * The app holds this key and not the password, which stays unknown to those who take the app apart.
-     * The name tells apart forks with the same password; it is set in the workflow and never changes.
+     * The name of the repository tells apart forks with the same password. A renamed repository gets another key,
+     * so its next build has to be installed by hand.
      */
-    static byte[] deriveKey(String password, String name) throws GeneralSecurityException {
-        var spec = new PBEKeySpec(password.toCharArray(), ("update:" + name).getBytes(StandardCharsets.UTF_8), ITERATIONS, KEY_SIZE * 8);
+    static byte[] deriveKey(String password, String repository) throws GeneralSecurityException {
+        var spec = new PBEKeySpec(password.toCharArray(), ("update:" + repository).getBytes(StandardCharsets.UTF_8), ITERATIONS, KEY_SIZE * 8);
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
     }
 
@@ -191,18 +192,18 @@ public final class SealedFile {
 
     /**
      * For the build on GitHub, the secrets come in the environment:
-     * {@code key} prints the key for APK_PASSWORD and UPDATE_KEY_NAME;
+     * {@code key} prints the key for APK_PASSWORD and GITHUB_REPOSITORY;
      * {@code seal <apk> <file> <build>} makes the file with UPDATE_KEY;
      * {@code check <file> <build>} ends with 1 if UPDATE_KEY does not open the file.
      */
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && args[0].equals("key")) {
-            var name = System.getenv("UPDATE_KEY_NAME");
-            if (name == null || name.isEmpty()) {
-                // "update:null" makes a key too, one that no installed build holds
-                throw new IllegalArgumentException("No UPDATE_KEY_NAME");
+            var repository = System.getenv("GITHUB_REPOSITORY");
+            if (repository == null || repository.isEmpty()) {
+                // "update:null" makes a key too, one that no build on GitHub has
+                throw new IllegalArgumentException("No GITHUB_REPOSITORY");
             }
-            System.out.println(toHex(deriveKey(System.getenv("APK_PASSWORD"), name)));
+            System.out.println(toHex(deriveKey(System.getenv("APK_PASSWORD"), repository)));
         } else if (args.length == 4 && args[0].equals("seal")) {
             var key = getKey();
             int build = Integer.parseInt(args[3]);

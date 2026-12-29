@@ -43,6 +43,8 @@ final class ChatSearch implements MessageSearch {
     private static final int EXAMPLES = 8;
     // of the newest message, when they are only read because of the time
     private static final int LATEST_RANK = 10;
+    // of the message that the question is about
+    private static final int ABOUT_SCORE = 1000;
     // between two messages: the time, the number, the name
     private static final int LINE_TOKENS = 15;
     // a model on the phone reads less
@@ -90,6 +92,10 @@ final class ChatSearch implements MessageSearch {
     private int requestToken;
     private AiClient.Task aiTask;
     private boolean cancelled;
+    // the message that the question is about, null if it is about the chat
+    private TLRPC.Message about;
+    private int aboutChars;
+    private String fallback;
 
     ChatSearch(int account, AiClient.Target target, long dialogId, long topicId, String title, String type, String selfName, String question, String earlier, int from, int to, Listener listener) {
         this.account = account;
@@ -109,6 +115,20 @@ final class ChatSearch implements MessageSearch {
         maxClusters = target.isDevice ? 4 : 10;
         maxLatest = target.isDevice ? 30 : PAGE;
         maxPeriod = target.isDevice ? 60 : 3 * PAGE;
+    }
+
+    /**
+     * The question is about one message of the chat: what is written around it is read too, whatever the searches find.
+     *
+     * @param words    what to look for if the model names nothing, null for the words of the question
+     * @param maxChars of the found messages that the answer can take: a chat that is longer is searched, not given whole
+     */
+    ChatSearch about(TLRPC.Message message, String words, int maxChars) {
+        about = message;
+        fallback = words;
+        aboutChars = maxChars;
+        messages.put(message.id, message);
+        return this;
     }
 
     @Override
@@ -186,7 +206,13 @@ final class ChatSearch implements MessageSearch {
                 if (complete && !found.isEmpty() && fits(found)) {
                     // the model gets the whole chat
                     round = MAX_ROUNDS;
-                    addLatest(latest.size(), 0);
+                    if (about != null && latest.contains(about.id)) {
+                        // if not all of it fits after all, what stands next to the message stays
+                        chosen.put(about.id, 0);
+                        SearchPlan.spread(chosen, latest, false);
+                    } else {
+                        addLatest(latest.size(), 0);
+                    }
                     deliver();
                 } else {
                     makePlan();
@@ -207,7 +233,8 @@ final class ChatSearch implements MessageSearch {
         }
         // some room is left for the names and for the earlier questions
         int maxTokens = target.getMaxPromptTokens();
-        return chars < SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8 && (maxTokens == 0 || tokens < maxTokens * 0.6);
+        int maxChars = SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume];
+        return chars < (about == null ? maxChars : Math.min(maxChars, aboutChars)) * 0.8 && (maxTokens == 0 || tokens < maxTokens * 0.6);
     }
 
     private void makePlan() {
@@ -239,7 +266,7 @@ final class ChatSearch implements MessageSearch {
         }
         Collections.reverse(examples);
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        var system = SearchPlan.system(selfName, maxWords);
+        var system = SearchPlan.system(selfName, maxWords, about != null);
         var user = SearchPlan.user(title, type, now, TimeZone.getDefault(), names, examples, earlier, question, words);
         aiTask = AiClient.complete(target, system, user, (answer, error) -> {
             if (cancelled) {
@@ -251,7 +278,11 @@ final class ChatSearch implements MessageSearch {
                 listener.onFailed(error, error.getLocalizedMessage());
                 return;
             }
-            plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, names, words, TimeZone.getDefault());
+            plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, fallback == null ? question : fallback, names, words, TimeZone.getDefault());
+            if (about != null && plan.words.isEmpty() && plan.people.isEmpty()) {
+                // with nothing to look for, what stands next to the message tells more than the newest messages of the chat
+                plan.latest = false;
+            }
             plan.limit(from, to);
             findPeople();
         });
@@ -332,6 +363,10 @@ final class ChatSearch implements MessageSearch {
         lastError = null;
         var searched = new ArrayList<>(plan.words.subList(0, Math.min(maxWords, plan.words.size())));
         words.addAll(searched);
+        if (about != null && round == 1) {
+            // no search can find it more times
+            hit(about, ABOUT_SCORE);
+        }
         for (var word : searched) {
             addSearch(word, 0, 2);
         }

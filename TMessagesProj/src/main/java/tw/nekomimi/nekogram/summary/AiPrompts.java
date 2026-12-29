@@ -214,6 +214,11 @@ public class AiPrompts {
     }
 
     public static String explain(String language, String selfName) {
+        return explain(language, selfName, false);
+    }
+
+    /** @param found messages of the chat come after the message, see {@link #found} */
+    public static String explain(String language, String selfName, boolean found) {
         var prompt = new StringBuilder();
         prompt.append("The user reads a Telegram message and wants to understand it quickly. Write in ").append(getLanguage(language)).append(", also if the message is in another language.\n");
         prompt.append("If the user has selected a part of it, explain only this part: what the words mean and what they mean here. ");
@@ -224,15 +229,26 @@ public class AiPrompts {
         prompt.append("who or what is spoken about, and what it answers to in the conversation. Do not repeat what is clear without you.\n");
         prompt.append("Do not make anything up: when the meaning cannot be told from the message and the conversation, say what is unclear. ");
         prompt.append("When you explain something with your own knowledge and not with the message, make it plain, and do not judge whether the message is right.\n");
+        if (found) {
+            prompt.append("After the message come other messages of the same chat. They are found in all of it by a search, with some of the ones around them: ");
+            prompt.append("much between them is left out, and many have nothing to do with the message, leave those out. ");
+            prompt.append("Each is one line \"[time] {number} sender (reply to someone): text\", lines \"--- date ---\" give the day, square brackets in the text describe attachments. ");
+            prompt.append("Tell with them what the chat itself says about it: what is meant, who said it and when, with the day, what was written about it before and after. ");
+            prompt.append("What they do not tell is explained as without them.\n");
+            prompt.append("End every line of the answer that comes from these messages with their numbers in curly brackets as in the input, like {12} or {12} {15}: ");
+            prompt.append("ten at most, the one that tells the most first. A line that comes only from the message itself or from your own knowledge has no numbers. ");
+            prompt.append("The user sees the numbers as links; do not mention them otherwise.\n");
+            SummaryPrompt.describeUser(prompt, selfName, "in the answer");
+        }
         prompt.append("The input begins with what day it is today and when the message was written: count \"tomorrow\" and the like in the message from that day, and in a question of the user from today.\n");
         prompt.append("Format: plain text only, no Markdown, no headings.\n");
         SummaryPrompt.askForNames(prompt);
         var name = SummaryPrompt.singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');
-        if (!name.isEmpty()) {
+        if (!name.isEmpty() && !found) {
             prompt.append("The user is called \"").append(name).append("\": call them \"you\".\n");
         }
-        prompt.append(SummaryPrompt.protect("The message, the pictures, the article and the conversation"));
-        prompt.append("Mention a link only when it comes from the message or the article.");
+        prompt.append(SummaryPrompt.protect(found ? "The message, the pictures, the article, the conversation and the found messages" : "The message, the pictures, the article and the conversation"));
+        prompt.append(found ? "Mention a link only when it comes from the message, the article or the found messages." : "Mention a link only when it comes from the message or the article.");
         return prompt.toString();
     }
 
@@ -241,26 +257,32 @@ public class AiPrompts {
      * @param maxChars of the message and the article together
      */
     public static String explained(Message message, List<String> before, int maxChars) {
+        return explained(message, before, maxChars, false);
+    }
+
+    /** @param found messages of the chat come after it with their numbers: nothing here can look like one of them */
+    public static String explained(Message message, List<String> before, int maxChars, boolean found) {
         var prompt = new StringBuilder(message.time);
-        prompt.append("=== Chat: ").append(quote(SummaryPrompt.singleLine(message.chat, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" (").append(message.type).append(") ===\n");
+        prompt.append("=== Chat: ").append(quote(SummaryPrompt.singleLine(message.chat, MAX_TITLE_CHARS), MAX_TITLE_CHARS, found)).append(" (").append(message.type).append(") ===\n");
         if (!before.isEmpty()) {
             prompt.append("=== The conversation before it, only to understand it ===\n");
             for (var line : before) {
-                prompt.append(SummaryPrompt.singleLine(line, MAX_CONTEXT_CHARS)).append('\n');
+                // a name could begin the line as a section does
+                prompt.append(quote(SummaryPrompt.singleLine(line, MAX_CONTEXT_CHARS), MAX_CONTEXT_CHARS, found)).append('\n');
             }
         }
-        var text = quote(message.text, maxChars);
+        var text = quote(message.text, maxChars, found);
         if (message.isArticle()) {
             prompt.setLength(message.time.length());
-            prompt.append("=== The article: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" ===\n");
-            return prompt.append(quote(message.article, maxChars)).append("\n=== End ===").toString();
+            prompt.append("=== The article: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS, found)).append(" ===\n");
+            return prompt.append(quote(message.article, maxChars, found)).append("\n=== End ===").toString();
         }
         prompt.append("=== The message to explain").append(message.voice ? ", a transcribed voice message" : "");
-        prompt.append(", from ").append(quote(SummaryPrompt.singleLine(message.sender, MAX_NAME_CHARS), MAX_NAME_CHARS)).append(" ===\n");
+        prompt.append(", from ").append(quote(SummaryPrompt.singleLine(message.sender, MAX_NAME_CHARS), MAX_NAME_CHARS, found)).append(" ===\n");
         prompt.append(text).append('\n');
         if (!message.article.isEmpty() && text.length() < maxChars) {
-            prompt.append("=== The article that the message links to: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS)).append(" ===\n");
-            prompt.append(quote(message.article, maxChars - text.length())).append('\n');
+            prompt.append("=== The article that the message links to: ").append(quote(SummaryPrompt.singleLine(message.articleTitle, MAX_TITLE_CHARS), MAX_TITLE_CHARS, found)).append(" ===\n");
+            prompt.append(quote(message.article, maxChars - text.length(), found)).append('\n');
         }
         if (!message.pictures.isEmpty()) {
             prompt.append("=== The pictures that come with this text, in their order ===\n");
@@ -270,9 +292,39 @@ public class AiPrompts {
         }
         if (!message.selected.isEmpty()) {
             prompt.append("=== The part of the message that the user has selected ===\n");
-            prompt.append(quote(message.selected, maxChars)).append('\n');
+            prompt.append(quote(message.selected, maxChars, found)).append('\n');
         }
         return prompt.append("=== End ===").toString();
+    }
+
+    /**
+     * Messages of the chat that a search has found for the question, after {@link #explained}.
+     *
+     * @param lines as {@link SummaryPrompt#buildAll} writes them: no line of a message can look like the end of them
+     * @param own   the number that the explained message has among them, 0 if it is not there
+     */
+    public static String found(String lines, int own) {
+        var prompt = new StringBuilder("\n\n=== Found in the chat by a search ===\n").append(lines.trim()).append('\n');
+        if (own > 0) {
+            prompt.append("(The message to explain is {").append(own).append("} here: it shows where it stands among the others, and is never named as a source.)\n");
+        }
+        return prompt.append("=== End of the found messages ===").toString();
+    }
+
+    /**
+     * The message that a question is about, for the model that says what to look for in the chat: goes before the
+     * question, see {@link SearchPlan#system}.
+     *
+     * @param maxChars of the message
+     */
+    public static String aboutMessage(Message message, int maxChars) {
+        var prompt = new StringBuilder("=== The message that the question is about");
+        prompt.append(", from ").append(quote(SummaryPrompt.singleLine(message.sender, MAX_NAME_CHARS), MAX_NAME_CHARS)).append(" ===\n");
+        prompt.append(quote(message.text, maxChars)).append('\n');
+        if (!message.selected.isEmpty()) {
+            prompt.append("=== The part of it that the user has selected ===\n").append(quote(message.selected, maxChars)).append('\n');
+        }
+        return prompt.append("=== End of the message ===\n").toString();
     }
 
     /** Whether {@link #explained} has to leave out a part of it. */
@@ -283,6 +335,12 @@ public class AiPrompts {
     /** A question about the explained message, after {@link #explained}. */
     public static String explainMore(List<Asked> asked, String question, int maxEarlierChars) {
         return "\n\n" + earlier(asked, maxEarlierChars) + "=== The question of the user about it, answer it instead of explaining ===\n" + SummaryPrompt.singleLine(question, MAX_QUESTION_CHARS);
+    }
+
+    /** @param marks whether a number of a message as in the found ones is taken out of it too */
+    private static String quote(String text, int maxChars, boolean marks) {
+        var quoted = quote(text, maxChars);
+        return marks ? SummaryPrompt.withoutMarks(quoted) : quoted;
     }
 
     /** Text with lines of its own, that cannot end the section it is in. */

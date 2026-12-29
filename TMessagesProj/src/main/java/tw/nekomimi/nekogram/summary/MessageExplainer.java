@@ -5,21 +5,26 @@ import android.text.Spanned;
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.ProfileActivity;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,8 +34,10 @@ import java.util.Map;
 import tw.nekomimi.nekogram.NekoConfig;
 
 /**
- * Explains one message, or a part of it, or retells it if it is long, together with its pictures and the article that it
- * links to. The model is the one chosen for this type of chats. The user can ask more about it.
+ * Answers questions about one message, or about a part of it: what it means, at a tap, or anything that the user asks.
+ * The model, the one chosen for this type of chats, gets the message with its pictures and the article that it links to,
+ * the conversation around it, and what a search finds about it in the rest of the chat, see {@link ChatSearch}.
+ * Also tells what an article of the instant view says.
  */
 public final class MessageExplainer {
 
@@ -44,6 +51,16 @@ public final class MessageExplainer {
     private static final int PICTURE_TOKENS = 300;
     private static final int MAX_SHORTENED = 3;
     private static final int MAX_PICTURES = 4;
+    // of the message, for the model that says what to look for in the chat
+    private static final int MAX_PLAN_CHARS = 1500;
+    // the lines around the found messages
+    private static final int FOUND_TEMPLATE_TOKENS = 60;
+    // with less room the messages of the chat are left out
+    private static final int MIN_FOUND_TOKENS = 300;
+    // of the found messages: a question about one message is asked often, and what stands next to it matters most
+    private static final int MAX_FOUND_CHARS = 40000;
+    // what the button asks: for the model that says what to look for, and among the earlier questions
+    private static final String EXPLAIN = "Explain this message: what is meant in it, and what do its words and names stand for here?";
 
     // an explanation that was closed is shown again
     private static final Map<String, MessageExplainer> kept = new LinkedHashMap<>(16, 0.75f, true) {
@@ -55,36 +72,61 @@ public final class MessageExplainer {
 
     private static class Question {
         final String text;
+        // the one of the button: what the message means
+        final boolean explain;
         String answer;
         String error;
+        // what is being done for it, null when nothing is
+        String status;
         // the limit of the ChatGPT plan is used up
         boolean planLimit;
+        // messages of the chat that the search has found for it, null while it has not looked
+        List<SummaryPrompt.Entry> found;
+        // of the found messages by their ids, see SummaryPrompt.keepBest
+        Map<Integer, Integer> ranks = Collections.emptyMap();
+        // what was looked for
+        String searched = "";
+        // the found messages that the model got, by their numbers in the prompt
+        Map<Integer, SummaryPrompt.Entry> read = Collections.emptyMap();
 
         Question(String text) {
+            this(text, false);
+        }
+
+        Question(String text, boolean explain) {
             this.text = text;
+            this.explain = explain;
         }
     }
 
-    // of the selected text above the answer
+    // of the message, or of the selected text, above the answers
     private static final int MAX_SHOWN_PART = 150;
 
     private final int account;
     private final String title;
     private final String language;
     private final String selfName;
+    // 0 for an article
+    private final long dialogId;
+    private final long topicId;
+    // the message itself, null for an article
+    private final TLRPC.Message about;
     private final AiPrompts.Message message = new AiPrompts.Message();
     // when the message was written, 0 for an article
     private final int date;
     // the message says something itself, besides the marks of attachments
     private final boolean textual;
     private final ArrayList<String> before = new ArrayList<>();
-    private final boolean noforwards;
+    // of the messages that its first lines are; the lines of the reply come after them
+    private final ArrayList<Integer> beforeIds = new ArrayList<>();
+    // the part of them that the found messages of the chat do not replace: what it replies to
+    private final ArrayList<String> replied = new ArrayList<>();
+    // also when a found message is protected by itself
+    private boolean noforwards;
     private final ArrayList<Question> questions = new ArrayList<>();
-    // the explanation itself, the first question
+    // what an article says, the first question about it; a message has only the questions of the user
     private final Question explanation = new Question("");
     private AiClient.Target target;
-    // the user has a question of their own: the message is not explained first
-    private final boolean askOnly;
     // what has to be loaded first, null when it is
     private MessageObject voice;
     private String articleUrl;
@@ -114,6 +156,7 @@ public final class MessageExplainer {
     private AiClient.Task aiTask;
     private VoiceReader voiceReader;
     private PictureLoader pictureLoader;
+    private ChatSearch search;
 
     static void forgetUser(long user) {
         kept.keySet().removeIf(key -> key.startsWith(user + "|"));
@@ -138,40 +181,39 @@ public final class MessageExplainer {
         return false;
     }
 
-    /** @param messages the loaded messages of the chat */
-    public static void explain(BaseFragment fragment, MessageObject message, List<MessageObject> messages) {
-        explain(fragment, message, messages, "", false);
-    }
-
     /**
+     * Opens the window where the user asks about the message. What was asked about it before is there again.
+     *
+     * @param messages the loaded messages of the chat
+     * @param topicId  the topic of a forum that is open, 0 for a whole chat: the answers are looked for in it
      * @param selected the part of the message that the user has selected, empty for all of it
-     * @param ask      the user writes a question instead of getting the explanation
      */
-    public static void explain(BaseFragment fragment, MessageObject message, List<MessageObject> messages, String selected, boolean ask) {
-        if (fragment.getParentActivity() == null) {
+    public static void ask(BaseFragment fragment, MessageObject message, List<MessageObject> messages, long topicId, String selected) {
+        if (fragment.getParentActivity() == null || !canExplain(message)) {
             return;
         }
         var target = UnreadSummaryHelper.getTarget(fragment.getMessagesController(), message.getDialogId());
         if (!UnreadSummaryHelper.checkReady(fragment, target)) {
             return;
         }
-        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), message.getDialogId() + "|" + message.getId() + "|" + message.messageOwner.edit_date + "|" + selected + "|" + ask + "|" + target.key);
+        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), message.getDialogId() + "|" + message.getId() + "|" + message.messageOwner.edit_date + "|" + selected + "|" + target.key);
         var explainer = kept.get(key);
-        if (explainer == null || explainer.explanation.answer == null && explainer.questions.isEmpty()) {
-            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, message, messages, selected, ask);
+        if (explainer == null || explainer.questions.isEmpty()) {
+            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, message, messages, topicId, selected);
             kept.put(key, explainer);
         }
         explainer.open(fragment);
     }
 
-    private MessageExplainer(int account, AiClient.Target target, MessageObject source, List<MessageObject> messages, String selected, boolean ask) {
+    private MessageExplainer(int account, AiClient.Target target, MessageObject source, List<MessageObject> messages, long topicId, String selected) {
         this.account = account;
         this.target = target;
-        askOnly = ask;
+        this.topicId = topicId;
         message.selected = selected.trim();
         var controller = MessagesController.getInstance(account);
-        long dialogId = source.getDialogId();
+        dialogId = source.getDialogId();
         var owner = source.messageOwner;
+        about = owner;
         // "tomorrow" in a forwarded post is the day after the post itself
         date = owner.fwd_from != null && owner.fwd_from.date != 0 ? owner.fwd_from.date : owner.date;
         noforwards = owner.noforwards || controller.isPeerNoForwards(dialogId);
@@ -228,7 +270,9 @@ public final class MessageExplainer {
         this.account = account;
         this.target = target;
         date = 0;
-        askOnly = false;
+        dialogId = 0;
+        topicId = 0;
+        about = null;
         noforwards = false;
         textual = false;
         language = UnreadSummaryHelper.getLanguage();
@@ -339,18 +383,23 @@ public final class MessageExplainer {
             }
         }
         for (int i = previous.size() - 1; i >= 0; i--) {
-            addLine("", previous.get(i));
+            int size = before.size();
+            addLine(before, "", previous.get(i));
+            if (before.size() > size) {
+                beforeIds.add(previous.get(i).getId());
+            }
         }
         if (reply != null) {
-            addLine("The message it replies to, from ", reply);
+            addLine(replied, "The message it replies to, from ", reply);
         }
         var header = source.messageOwner.reply_to;
         if (header != null && !TextUtils.isEmpty(header.quote_text)) {
-            before.add("The words that it replies to: " + header.quote_text);
+            replied.add("The words that it replies to: " + header.quote_text);
         }
+        before.addAll(replied);
     }
 
-    private void addLine(String prefix, MessageObject line) {
+    private void addLine(List<String> lines, String prefix, MessageObject line) {
         if (line.messageOwner == null) {
             return;
         }
@@ -359,23 +408,24 @@ public final class MessageExplainer {
             text += " " + line.messageOwner.voiceTranscription;
         }
         if (!text.isEmpty()) {
-            before.add(prefix + (line.isOut() ? "the user" : getNumbered(line)) + ": " + text);
+            lines.add(prefix + (line.isOut() ? "the user" : getNumbered(line)) + ": " + text);
         }
     }
 
     /** @return false if the screen cannot show it yet */
     private boolean open(BaseFragment fragment) {
-        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(message.isArticle() ? R.string.AiArticle : askOnly ? R.string.AiExplainAsk : R.string.AiExplain), title);
+        boolean article = message.isArticle();
+        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(article ? R.string.AiArticle : message.selected.isEmpty() ? R.string.AiAskMessage : R.string.AiExplainAsk), title);
         created.setOnDismissListener((Runnable) () -> close(created));
         created.setNoforwards(noforwards);
-        created.setOnAgain(askOnly ? null : this::again, () -> !questions.isEmpty());
+        created.setOnAgain(article ? this::again : null, () -> !questions.isEmpty());
         created.setOnStop(() -> {
             cancel();
             if (asking != null) {
                 showError(LocaleController.getString(R.string.AiAskStopped));
             }
         });
-        created.setOnAsk(LocaleController.getString(message.isArticle() ? R.string.AiArticleAskHint : message.selected.isEmpty() ? R.string.AiExplainAskHint : R.string.AiExplainAskPart), this::ask);
+        created.setOnAsk(LocaleController.getString(article ? R.string.AiArticleAskHint : message.selected.isEmpty() ? R.string.AiAskChatHint : R.string.AiExplainAskPart), this::ask);
         created.setKnownLinks(this::isKnownLink);
         this.fragment = fragment;
         sheet = created;
@@ -383,11 +433,10 @@ public final class MessageExplainer {
         if (fragment.showDialog(created) == null) {
             close(created);
             return false;
-        } else if (explanation.answer != null || askOnly) {
+        } else if (explanation.answer != null || !article) {
+            // a message waits for a question, or for the button
             present(null);
-            if (questions.isEmpty() && askOnly) {
-                created.focusAsk();
-            } else if (scroll > 0) {
+            if (scroll > 0) {
                 created.setTextScroll(scroll);
             }
         } else {
@@ -401,6 +450,13 @@ public final class MessageExplainer {
         for (var line : before) {
             if (AiLinks.isKnown(url, line)) {
                 return true;
+            }
+        }
+        for (var question : questions) {
+            for (var entry : question.read.values()) {
+                if (AiLinks.isKnown(url, entry.body)) {
+                    return true;
+                }
             }
         }
         return AiLinks.isKnown(url, message.text) || AiLinks.isKnown(url, message.article);
@@ -455,6 +511,10 @@ public final class MessageExplainer {
             pictureLoader.cancel();
             pictureLoader = null;
         }
+        if (search != null) {
+            search.release();
+            search = null;
+        }
     }
 
     private void again() {
@@ -476,16 +536,24 @@ public final class MessageExplainer {
             loadArticle();
         } else if (files == null && !pictures.isEmpty() && !isBlind()) {
             loadPictures();
+        } else if (asking != null && asking.found == null && about != null && canSearch()) {
+            search(asking);
         } else {
-            showProgress(getStatus(message.isArticle() ? R.string.AiArticleReading : R.string.AiExplaining));
+            showProgress(getStatus(asking == null ? R.string.AiArticleReading : R.string.AiExplainAnswering));
             request(asking == null ? explanation : asking, 0);
         }
     }
 
-    /** A question is answered below what is already in the window. */
+    /** A question is answered below what is already in the window: only its line changes. */
     private void showProgress(String status) {
         if (asking == null) {
             sheet.showLoading(status);
+            return;
+        }
+        String last = asking.status;
+        asking.status = status;
+        if (last == null || !sheet.replaceText(last, status)) {
+            present(null);
         }
     }
 
@@ -510,6 +578,25 @@ public final class MessageExplainer {
 
     private boolean isBlind() {
         return blind || target.maxPictures == 0;
+    }
+
+    /**
+     * Without the network the requests to Telegram wait for it and the question with them: then it is answered from the
+     * message alone, as far as the model can be reached. And nothing is looked for when there is nothing to answer about.
+     */
+    private boolean canSearch() {
+        if (ConnectionsManager.getInstance(account).getConnectionState() == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+            return false;
+        }
+        if (hasText()) {
+            return true;
+        }
+        for (int i = 0; files != null && !isBlind() && i < files.size(); i++) {
+            if (files.get(i) != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void loadPictures() {
@@ -569,12 +656,31 @@ public final class MessageExplainer {
     }
 
     private void ask(String text) {
-        if (asking != null || sheet == null || explanation.answer == null && !askOnly) {
+        if (asking != null || sheet == null || explanation.answer == null && message.isArticle()) {
             return;
         }
         var question = new Question(text);
         questions.add(question);
         ask(question);
+    }
+
+    /** The button of the window: what the message means. */
+    private void explain() {
+        if (asking != null || sheet == null || isExplained()) {
+            return;
+        }
+        var question = new Question(LocaleController.getString(R.string.AiExplain), true);
+        questions.add(question);
+        ask(question);
+    }
+
+    private boolean isExplained() {
+        for (var question : questions) {
+            if (question.explain) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ask(Question question) {
@@ -583,26 +689,118 @@ public final class MessageExplainer {
         }
         asking = question;
         question.error = null;
+        if (question.found != null && question.found.isEmpty()) {
+            // a search that has failed or found nothing is tried again
+            question.found = null;
+        }
+        question.status = getStatus(R.string.AiExplainAnswering);
         sheet.setAsking(true);
         present(question);
         // the voice message or the pictures can still be unknown
         start();
     }
 
+    /** The answers have the numbers of messages that the next question does not get. */
     private ArrayList<AiPrompts.Asked> getAsked(Question last) {
         var asked = new ArrayList<AiPrompts.Asked>();
         if (explanation.answer != null) {
-            asked.add(new AiPrompts.Asked(message.isArticle() ? "What does it say?" : "Explain it.", explanation.answer));
+            asked.add(new AiPrompts.Asked("What does it say?", explanation.answer));
         }
         for (var question : questions) {
             if (question == last) {
                 break;
             }
             if (question.answer != null) {
-                asked.add(new AiPrompts.Asked(question.text, question.answer));
+                asked.add(new AiPrompts.Asked(question.explain ? EXPLAIN : question.text, MessageMarks.plain(question.answer)));
             }
         }
         return asked;
+    }
+
+    /** What the rest of the chat says about it. Without it the question is answered from the message alone. */
+    private void search(Question question) {
+        String earlier = AiPrompts.aboutMessage(message, MAX_PLAN_CHARS) + (question.explain ? "" : AiPrompts.earlier(getAsked(question), AiPrompts.MAX_EARLIER_CHARS / 5));
+        var created = new ChatSearch(account, target, dialogId, topicId, message.chat, message.type, selfName, question.explain ? EXPLAIN : question.text, earlier, 0, 0, new MessageSearch.Listener() {
+            @Override
+            public void onProgress(String status) {
+                showProgress(status);
+            }
+
+            @Override
+            public void onFound(TLRPC.messages_Messages found, Map<Integer, Integer> ranks) {
+                read(question, found, ranks);
+            }
+
+            @Override
+            public void onFailed(Throwable error, String text) {
+                // what is wrong with the model is told by the answer itself
+                question.found = new ArrayList<>();
+                start();
+            }
+        });
+        // the button asks nothing that could be looked for
+        search = created.about(about, !question.explain ? null : message.selected.isEmpty() ? message.text : message.selected, MAX_FOUND_CHARS);
+        created.find();
+    }
+
+    private void read(Question question, TLRPC.messages_Messages found, Map<Integer, Integer> ranks) {
+        String searched = search == null ? "" : search.describe();
+        // every message of a forum has a topic of its own
+        boolean forum = topicId == 0 && dialogId < 0 && ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId));
+        int current = generation;
+        Utilities.globalQueue.postRunnable(() -> {
+            var entries = new ArrayList<SummaryPrompt.Entry>();
+            boolean secured = false;
+            try {
+                var users = new HashMap<Long, TLRPC.User>();
+                for (var user : found.users) {
+                    users.put(user.id, user);
+                }
+                var chats = new HashMap<Long, TLRPC.Chat>();
+                for (var chat : found.chats) {
+                    chats.put(chat.id, chat);
+                }
+                for (var one : found.messages) {
+                    var object = new MessageObject(account, one, users, chats, false, false);
+                    if (object.shouldBlockMessage()) {
+                        // hidden in the chat by "ignore blocked users"
+                        continue;
+                    }
+                    var entry = UnreadSummaryHelper.createEntry(account, dialogId, forum ? MessageObject.getTopicId(account, one, true) : topicId, object, users, chats);
+                    if (entry != null) {
+                        // a post of the channel in its group can answer the question as well as a comment
+                        entry.context = false;
+                        entries.add(entry);
+                        secured |= one.noforwards;
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            var merged = SummaryPrompt.mergeAlbums(entries);
+            boolean protect = secured;
+            AndroidUtilities.runOnUIThread(() -> {
+                if (current != generation || asking != question) {
+                    return;
+                }
+                if (protect && !noforwards) {
+                    // the answer tells what they say
+                    noforwards = true;
+                    if (sheet != null) {
+                        sheet.setNoforwards(true);
+                    }
+                }
+                question.found = merged;
+                question.ranks = ranks;
+                question.searched = searched;
+                start();
+            });
+        });
+    }
+
+    /** The message itself among the found ones: the model is told which of them it is. */
+    private boolean isAbout(SummaryPrompt.Entry entry) {
+        return entry.id == about.id || about.grouped_id != 0 && entry.albumId == about.grouped_id;
     }
 
     private void request(Question question, int shortened) {
@@ -624,8 +822,9 @@ public final class MessageExplainer {
             return;
         }
         int seen = attached.size();
-        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName);
-        String more = question == explanation ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
+        boolean searched = question.found != null && !question.found.isEmpty();
+        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched);
+        String more = question == explanation || question.explain ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         var timeZone = TimeZone.getDefault();
         message.time = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), timeZone) + (date == 0 ? "" : AiPrompts.written(date, timeZone));
         int maxTokens = target.getMaxPromptTokens();
@@ -641,17 +840,54 @@ public final class MessageExplainer {
             }
             chars = Math.max(MIN_CHARS, Math.min(chars, message.text.length() + message.article.length()) * 4 / 5);
         }
+        question.read = Collections.emptyMap();
+        if (searched) {
+            // the messages of the chat get the room that the message itself leaves
+            int room = maxTokens == 0 ? 0 : maxTokens - SummaryPrompt.estimateTokens(system) - SummaryPrompt.estimateTokens(prompt) - PROMPT_TEMPLATE_TOKENS - attached.size() * PICTURE_TOKENS - FOUND_TEMPLATE_TOKENS;
+            var lines = maxTokens != 0 && room < MIN_FOUND_TOKENS ? null : buildFound(question, room, timeZone);
+            int own = 0;
+            var read = new HashMap<Integer, SummaryPrompt.Entry>();
+            var given = new HashSet<Integer>();
+            for (var entry : lines == null ? Collections.<SummaryPrompt.Entry>emptyList() : lines.included) {
+                given.add(entry.id);
+                if (entry.number > 0 && isAbout(entry)) {
+                    own = entry.number;
+                } else if (entry.number > 0) {
+                    read.put(entry.number, entry);
+                }
+            }
+            if (read.isEmpty()) {
+                // also when the message itself is all that there was room for
+                system = AiPrompts.explain(language, selfName, false);
+            } else {
+                question.read = read;
+                // the lines before the message that are among the found ones are not told twice
+                var context = new ArrayList<String>();
+                for (int i = 0; i < beforeIds.size(); i++) {
+                    if (!given.contains(beforeIds.get(i))) {
+                        context.add(before.get(i));
+                    }
+                }
+                context.addAll(replied);
+                prompt = AiPrompts.explained(message, context, chars, true) + AiPrompts.found(lines.text, own) + more;
+                if (target.isDevice) {
+                    prompt = SummaryPrompt.basicPlane(prompt);
+                }
+            }
+        }
         boolean isPart = AiPrompts.isTooLong(message, chars);
         int tokens = SummaryPrompt.estimateTokens(system) + SummaryPrompt.estimateTokens(prompt);
+        String asks = system;
         var asked = target;
         int current = generation;
-        aiTask = AiClient.complete(asked, system, prompt, attached, (answer, error) -> {
+        aiTask = AiClient.complete(asked, asks, prompt, attached, (answer, error) -> {
             if (current != generation) {
                 return;
             }
             aiTask = null;
             if (error instanceof AiProtocol.TooLongException tooLong && !asked.isDevice && shortened < MAX_SHORTENED) {
-                if (!attached.isEmpty() && hasText()) {
+                // with messages of the chat in it, they are the first thing to take less of
+                if (!attached.isEmpty() && hasText() && (question.read.isEmpty() || shortened > 0)) {
                     // how much of it the pictures take is not known
                     blind = true;
                     request(question, shortened);
@@ -684,7 +920,11 @@ public final class MessageExplainer {
                     question.error = LocaleController.formatString(R.string.AiExplainNoPictures, asked.getTitle()) + "\n" + question.error;
                 }
             } else {
-                question.answer = AiPrompts.withoutMarkdown(answer.getText()).trim();
+                String text = AiPrompts.withoutMarkdown(answer.getText()).trim();
+                if (!question.read.isEmpty()) {
+                    text = SummaryPrompt.nameUser(asked.isDevice ? SummaryPrompt.nameSigns(text, new ArrayList<>(question.read.values())) : text, selfName);
+                }
+                question.answer = text;
                 // about the last answer
                 note = "";
                 addNote(isPart ? LocaleController.getString(R.string.AiExplainPart) : null);
@@ -695,6 +935,10 @@ public final class MessageExplainer {
                     addNote(LocaleController.formatString(R.string.AiExplainSomePictures, seen, pictureCount));
                 }
                 addNote(asked.isDevice ? LocaleController.formatString(R.string.AiExplainByDevice, asked.getDestination()) : null);
+                addNote(question.searched.isEmpty() ? null : LocaleController.formatString(R.string.AiAskSearched, question.searched));
+                // the ones that the answer can name are kept
+                question.found = Collections.emptyList();
+                question.ranks = Collections.emptyMap();
             }
             if (question == explanation) {
                 if (question.error == null) {
@@ -712,6 +956,18 @@ public final class MessageExplainer {
         });
     }
 
+    /**
+     * The best of the found messages as lines of a prompt, null if there are none.
+     *
+     * @param room in tokens, 0 if the model tells no limit
+     */
+    private SummaryPrompt.Result buildFound(Question question, int room, TimeZone timeZone) {
+        var limits = new SummaryPrompt.Limits(Math.min(MAX_FOUND_CHARS, SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume]), room, 1, 1, target.isDevice);
+        var chat = new SummaryPrompt.Chat(message.chat, message.type, SummaryPrompt.keepBest(question.found, question.ranks, limits), selfName);
+        var prompts = SummaryPrompt.buildAll(Collections.singletonList(chat), timeZone, limits);
+        return prompts.isEmpty() || prompts.get(0).messages == 0 ? null : prompts.get(0);
+    }
+
     private void addNote(String text) {
         if (text != null) {
             note = note.isEmpty() ? text : note + "\n" + text;
@@ -721,14 +977,22 @@ public final class MessageExplainer {
     /** @param scrollTo the question to show, null to stay */
     private void present(Question scrollTo) {
         var text = new SpannableStringBuilder();
-        if (!message.selected.isEmpty()) {
-            SummaryBottomSheet.appendGray(text, "«" + (message.selected.length() > MAX_SHOWN_PART ? message.selected.substring(0, MAX_SHOWN_PART).trim() + "…" : message.selected).replace('\n', ' ') + "»", 14, fragment.getResourceProvider());
+        boolean article = message.isArticle();
+        // what is asked about; a voice message has no words before the first question
+        String shown = message.selected.isEmpty() && !article && textual && !message.voice ? message.text.trim() : message.selected;
+        if (!shown.isEmpty()) {
+            SummaryBottomSheet.appendGray(text, "«" + (shown.length() > MAX_SHOWN_PART ? shown.substring(0, MAX_SHOWN_PART).trim() + "…" : shown).replace('\n', ' ') + "»", 14, fragment.getResourceProvider());
+        }
+        if (!article && questions.isEmpty()) {
+            text.append(text.length() == 0 ? "" : "\n\n");
+            SummaryBottomSheet.appendGray(text, LocaleController.getString(R.string.AiAskMessageInfo), 14, fragment.getResourceProvider());
         }
         if (explanation.answer != null) {
             text.append(text.length() == 0 ? "" : "\n\n");
-            appendAnswer(text, explanation.answer);
+            appendAnswer(text, explanation);
         }
         int offset = -1;
+        boolean answered = explanation.answer != null;
         for (var question : questions) {
             text.append(text.length() == 0 ? "" : "\n\n");
             if (question == scrollTo) {
@@ -739,28 +1003,101 @@ public final class MessageExplainer {
             text.setSpan(new TypefaceSpan(AndroidUtilities.bold()), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             text.append("\n");
             if (question == asking) {
-                SummaryBottomSheet.appendGray(text, getStatus(R.string.AiExplainAnswering), 13, fragment.getResourceProvider());
+                SummaryBottomSheet.appendGray(text, question.status == null ? getStatus(R.string.AiExplainAnswering) : question.status, 13, fragment.getResourceProvider());
             } else if (question.error != null) {
                 text.append(question.error).append("  ");
                 SummaryBottomSheet.appendAction(text, R.string.Retry, () -> ask(question));
                 appendPlanUsage(text, question);
             } else {
-                appendAnswer(text, question.answer);
+                answered = true;
+                appendAnswer(text, question);
             }
         }
-        sheet.setCopyable(explanation.answer != null || !questions.isEmpty());
-        sheet.showResult(text, note, null, null, offset);
+        sheet.setCopyable(answered);
+        boolean explains = !article && !isExplained();
+        sheet.showResult(text, note, explains ? LocaleController.getString(R.string.AiExplain) : null, explains ? this::explain : null, offset);
     }
 
-    private void appendAnswer(SpannableStringBuilder text, String answer) {
-        SummaryBottomSheet.appendNamed(text, answer, people, People.isMarked(answer), fragment, id -> {
-            var from = fragment;
-            if (from != null && UnreadSummaryHelper.hasProfile(from, id)) {
-                leaves = true;
-                sheet.dismiss();
-                from.presentFragment(ProfileActivity.of(id));
+    /** With links to the messages of the chat that the lines come from. */
+    private void appendAnswer(SpannableStringBuilder text, Question question) {
+        boolean marked = People.isMarked(question.answer);
+        if (question.read.isEmpty()) {
+            SummaryBottomSheet.appendNamed(text, question.answer, people, marked, fragment, this::openPerson);
+            return;
+        }
+        int now = ConnectionsManager.getInstance(account).getCurrentTime();
+        boolean first = true;
+        for (var line : MessageMarks.parseAnswer(question.answer, question.read.keySet())) {
+            text.append(first ? "" : "\n");
+            first = false;
+            int start = text.length();
+            var messages = new ArrayList<SummaryPrompt.Entry>();
+            for (int source : line.sources) {
+                messages.add(question.read.get(source));
             }
-        });
+            SummaryBottomSheet.appendNamed(text, line.text, getPeople(question, messages), marked, fragment, this::openPerson);
+            if (!messages.isEmpty()) {
+                UnreadSummaryHelper.appendTimes(text, messages, now, null, this::openMessage);
+                text.setSpan(new SummaryBottomSheet.ActionSpan(false, () -> {
+                    if (fragment != null) {
+                        UnreadSummaryHelper.showSources(fragment, line.text, messages, noforwards, now, this::getSenderName, this::openMessage);
+                    }
+                }), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+    }
+
+    /** The people of the message and of the found ones, as the model knows them. */
+    private LinkedHashSet<People.Person> getPeople(Question question, List<SummaryPrompt.Entry> sources) {
+        var authors = new HashSet<Long>();
+        for (var entry : sources) {
+            authors.add(entry.senderId);
+        }
+        var all = new LinkedHashSet<People.Person>();
+        var known = new HashSet<Long>();
+        for (var entry : question.read.values()) {
+            if (!entry.own && entry.name != null && known.add(entry.senderId)) {
+                all.add(new People.Person(entry.senderId, entry.name, authors.contains(entry.senderId)));
+            }
+        }
+        for (var person : people) {
+            if (known.add(person.id())) {
+                all.add(person);
+            }
+        }
+        return all;
+    }
+
+    private String getSenderName(SummaryPrompt.Entry entry) {
+        return entry.own ? LocaleController.getString(R.string.FromYou) : entry.sender;
+    }
+
+    private void openPerson(long id) {
+        var from = fragment;
+        if (from != null && UnreadSummaryHelper.hasProfile(from, id)) {
+            leaves = true;
+            sheet.dismiss();
+            from.presentFragment(ProfileActivity.of(id));
+        }
+    }
+
+    /**
+     * Shows a message that the answer comes from. In the chat that is open the window closes, and the button that goes
+     * down leads back to the message that was asked about: the answers are there again when it is asked about once more.
+     */
+    private void openMessage(SummaryPrompt.Entry entry) {
+        var from = fragment;
+        if (from == null || sheet == null) {
+            return;
+        }
+        if (from instanceof ChatActivity chat && chat.getDialogId() == dialogId && chat.getChatMode() == 0 && (chat.isTopic ? chat.getTopicId() == entry.topicId : !chat.isThreadChat())) {
+            sheet.dismiss();
+            chat.scrollToMessageId(entry.id, about.id, true, 0, true, 0);
+            return;
+        }
+        leaves = true;
+        sheet.dismiss();
+        UnreadSummaryHelper.openMessage(from, dialogId, entry.topicId, entry.id);
     }
 
     private void appendPlanUsage(SpannableStringBuilder text, Question question) {

@@ -56,6 +56,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
@@ -1120,6 +1121,68 @@ public class UnreadSummaryHelper {
         }
     }
 
+    /**
+     * The links to the messages of a point: the time of each, and the day where it changes.
+     *
+     * @param now   the first link has no day if it is of today
+     * @param label the name of the chat of a message when the points are about several chats, null for the time alone
+     */
+    static void appendTimes(SpannableStringBuilder text, List<SummaryPrompt.Entry> messages, int now, Function<SummaryPrompt.Entry, String> label, Consumer<SummaryPrompt.Entry> open) {
+        var seen = new HashSet<String>();
+        var chats = new HashSet<String>();
+        for (var entry : messages) {
+            chats.add(Digest.getKey(entry.dialogId, entry.topicId));
+        }
+        String lastDay = LocaleController.formatSmallDateChat(now);
+        for (var entry : messages) {
+            String time = formatClock(entry.date);
+            String day = LocaleController.formatSmallDateChat(entry.date);
+            if (!seen.add(label != null ? Digest.getKey(entry.dialogId, entry.topicId) : entry.dialogId + day + time)) {
+                continue;
+            }
+            if (seen.size() > MAX_SHOWN_SOURCES) {
+                // the rest are in the list
+                text.append(" …");
+                break;
+            }
+            // it does not break across lines
+            time = day.equals(lastDay) ? time : day + " " + time;
+            lastDay = day;
+            if (label != null) {
+                // several chats write about it at different times
+                time = chats.size() == 1 ? label.apply(entry) + " " + time : label.apply(entry);
+            }
+            time = time.replace(' ', '\u00A0');
+            text.append(seen.size() == 1 ? "  " : ", ");
+            int from = text.length();
+            text.append(time);
+            text.setSpan(new SummaryBottomSheet.ActionSpan(true, () -> open.accept(entry)), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    /** The messages of a point as a list: a tap on a row opens the message. One message is opened at once. */
+    static void showSources(BaseFragment fragment, String point, List<SummaryPrompt.Entry> messages, boolean noforwards, int now, Function<SummaryPrompt.Entry, String> sender, Consumer<SummaryPrompt.Entry> open) {
+        if (messages.size() == 1) {
+            open.accept(messages.get(0));
+            return;
+        }
+        var context = fragment.getParentActivity();
+        if (context == null) {
+            return;
+        }
+        var rows = new ArrayList<SourcesBottomSheet.Source>();
+        for (var entry : messages) {
+            rows.add(new SourcesBottomSheet.Source(sender.apply(entry), SummaryBottomSheet.getNameColor(fragment, entry.senderId), formatTime(entry.date, now), entry.body == null ? "" : entry.body.trim(), () -> open.accept(entry)));
+        }
+        new SourcesBottomSheet(context, fragment.getResourceProvider(), People.plain(point).replaceFirst("^[•\\-–—]\\s*", ""), rows, noforwards).show();
+    }
+
+    /** With the day if it is not today. */
+    static String formatTime(int date, int now) {
+        String day = LocaleController.formatSmallDateChat(date);
+        return day.equals(LocaleController.formatSmallDateChat(now)) ? formatClock(date) : day + " " + formatClock(date);
+    }
+
     /** The hour and the minute, without the seconds that the settings of the app can add. */
     public static String formatClock(int date) {
         return new SimpleDateFormat(LocaleController.is24HourFormat ? "HH:mm" : "h:mm a", LocaleController.getInstance().getCurrentLocale()).format(date * 1000L);
@@ -1229,6 +1292,100 @@ public class UnreadSummaryHelper {
         }
         // a kind of message this code does not know: at least what the list of chats shows for it
         return body.isEmpty() && described != null ? described.toString().trim() : body;
+    }
+
+    /**
+     * A message as a line of a prompt, null if nothing is known to say about it. Any thread.
+     *
+     * @param users the ones that came with the message, the others are taken from the cache
+     */
+    static SummaryPrompt.Entry createEntry(int account, long dialogId, long topicId, MessageObject messageObject, HashMap<Long, TLRPC.User> users, HashMap<Long, TLRPC.Chat> chats) {
+        var message = messageObject.messageOwner;
+        boolean service = message instanceof TLRPC.TL_messageService;
+        String body = getBody(messageObject);
+        if (body.isEmpty()) {
+            return null;
+        }
+        if (message.fwd_from != null) {
+            body = "[forwarded] " + body;
+        }
+        var entry = new SummaryPrompt.Entry();
+        entry.id = message.id;
+        entry.dialogId = dialogId;
+        entry.topicId = topicId;
+        entry.date = message.date;
+        entry.replyToId = getReplyToId(message);
+        entry.senderId = getSenderId(account, dialogId, message);
+        entry.sender = findSenderName(MessagesController.getInstance(account), entry.senderId, users, chats);
+        entry.own = message.out || entry.senderId == UserConfig.getInstance(account).getClientUserId();
+        // set by the server for mentions of the user and for replies to them
+        entry.toUser = message.mentioned;
+        entry.body = body;
+        entry.service = service;
+        entry.context = NekoConfig.aiSummarySkipPosts && !service && messageObject.isForwardedChannelPost();
+        entry.albumId = message.grouped_id;
+        entry.captioned = !getText(message).isEmpty();
+        entry.views = message.views;
+        entry.forwards = message.forwards;
+        entry.reactions = countReactions(message);
+        entry.replies = message.replies == null ? 0 : message.replies.replies;
+        return entry;
+    }
+
+    private static int countReactions(TLRPC.Message message) {
+        int count = 0;
+        if (message.reactions != null) {
+            for (var reaction : message.reactions.results) {
+                // for a paid one it is the number of stars
+                if (!(reaction.reaction instanceof TLRPC.TL_reactionPaid)) {
+                    count += reaction.count;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int getReplyToId(TLRPC.Message message) {
+        var reply = message.reply_to;
+        if (reply == null || reply.reply_to_peer_id != null) {
+            // an id from another chat can match a message of this one
+            return 0;
+        }
+        if (reply.forum_topic && (reply.reply_to_top_id == 0 || reply.reply_to_top_id == reply.reply_to_msg_id)) {
+            // every message of a forum topic points at the topic, that is not a reply
+            return 0;
+        }
+        return reply.reply_to_msg_id;
+    }
+
+    private static long getSenderId(int account, long dialogId, TLRPC.Message message) {
+        long fromId = MessageObject.getFromChatId(message);
+        if (fromId == 0) {
+            fromId = message.out ? UserConfig.getInstance(account).getClientUserId() : dialogId;
+        }
+        return fromId;
+    }
+
+    private static String findSenderName(MessagesController controller, long fromId, HashMap<Long, TLRPC.User> users, HashMap<Long, TLRPC.Chat> chats) {
+        String name = null;
+        if (fromId > 0) {
+            var user = users.get(fromId);
+            if (user == null) {
+                user = controller.getUser(fromId);
+            }
+            if (user != null) {
+                name = getPersonName(user);
+            }
+        } else {
+            var chat = chats.get(-fromId);
+            if (chat == null) {
+                chat = controller.getChat(-fromId);
+            }
+            if (chat != null) {
+                name = chat.title;
+            }
+        }
+        return TextUtils.isEmpty(name) ? "Unknown" : name;
     }
 
     /** One question to one model. */
@@ -2262,7 +2419,6 @@ public class UnreadSummaryHelper {
             for (var chat : res.chats) {
                 chats.put(chat.id, chat);
             }
-            var controller = MessagesController.getInstance(account);
             page.received = res.messages.size();
             for (var message : res.messages) {
                 if (message == null || message instanceof TLRPC.TL_messageEmpty) {
@@ -2293,34 +2449,10 @@ public class UnreadSummaryHelper {
                     // it may not be copied to another chat
                     continue;
                 }
-                boolean service = message instanceof TLRPC.TL_messageService;
-                String body = getBody(messageObject);
-                if (body.isEmpty()) {
+                var entry = createEntry(account, source.dialogId, source.topicId, messageObject, users, chats);
+                if (entry == null) {
                     continue;
                 }
-                if (message.fwd_from != null) {
-                    body = "[forwarded] " + body;
-                }
-                var entry = new SummaryPrompt.Entry();
-                entry.id = message.id;
-                entry.dialogId = source.dialogId;
-                entry.topicId = source.topicId;
-                entry.date = message.date;
-                entry.replyToId = getReplyToId(message);
-                entry.senderId = getSenderId(source.dialogId, message);
-                entry.sender = getSenderName(controller, entry.senderId, users, chats);
-                entry.own = message.out || entry.senderId == UserConfig.getInstance(account).getClientUserId();
-                // set by the server for mentions of the user and for replies to them
-                entry.toUser = message.mentioned;
-                entry.body = body;
-                entry.service = service;
-                entry.context = NekoConfig.aiSummarySkipPosts && !service && messageObject.isForwardedChannelPost();
-                entry.albumId = message.grouped_id;
-                entry.captioned = !getText(message).isEmpty();
-                entry.views = message.views;
-                entry.forwards = message.forwards;
-                entry.reactions = countReactions(message);
-                entry.replies = message.replies == null ? 0 : message.replies.replies;
                 page.entries.add(entry);
                 if (background != null && digest.isPosted() && digest.pictures && message.media instanceof TLRPC.TL_messageMediaPhoto && message.media.ttl_seconds == 0 && !message.media.spoiler && message.media.photo instanceof TLRPC.TL_photo) {
                     page.pictures.add(new Picture(message.id, message.grouped_id, message.media.photo));
@@ -2328,64 +2460,8 @@ public class UnreadSummaryHelper {
                 if (NekoConfig.aiSummaryVoices && VoiceReader.Voice.canRead(messageObject)) {
                     page.voices.put(entry, messageObject);
                 }
-                page.chars += Math.min(body.length(), SummaryPrompt.MAX_MESSAGE_CHARS) + entry.sender.length() + 18;
+                page.chars += Math.min(entry.body.length(), SummaryPrompt.MAX_MESSAGE_CHARS) + entry.sender.length() + 18;
             }
-        }
-
-        private int countReactions(TLRPC.Message message) {
-            int count = 0;
-            if (message.reactions != null) {
-                for (var reaction : message.reactions.results) {
-                    // for a paid one it is the number of stars
-                    if (!(reaction.reaction instanceof TLRPC.TL_reactionPaid)) {
-                        count += reaction.count;
-                    }
-                }
-            }
-            return count;
-        }
-
-        private int getReplyToId(TLRPC.Message message) {
-            var reply = message.reply_to;
-            if (reply == null || reply.reply_to_peer_id != null) {
-                // an id from another chat can match a message of this one
-                return 0;
-            }
-            if (reply.forum_topic && (reply.reply_to_top_id == 0 || reply.reply_to_top_id == reply.reply_to_msg_id)) {
-                // every message of a forum topic points at the topic, that is not a reply
-                return 0;
-            }
-            return reply.reply_to_msg_id;
-        }
-
-        private long getSenderId(long dialogId, TLRPC.Message message) {
-            long fromId = MessageObject.getFromChatId(message);
-            if (fromId == 0) {
-                fromId = message.out ? UserConfig.getInstance(account).getClientUserId() : dialogId;
-            }
-            return fromId;
-        }
-
-        private String getSenderName(MessagesController controller, long fromId, HashMap<Long, TLRPC.User> users, HashMap<Long, TLRPC.Chat> chats) {
-            String name = null;
-            if (fromId > 0) {
-                var user = users.get(fromId);
-                if (user == null) {
-                    user = controller.getUser(fromId);
-                }
-                if (user != null) {
-                    name = getPersonName(user);
-                }
-            } else {
-                var chat = chats.get(-fromId);
-                if (chat == null) {
-                    chat = controller.getChat(-fromId);
-                }
-                if (chat != null) {
-                    name = chat.title;
-                }
-            }
-            return TextUtils.isEmpty(name) ? "Unknown" : name;
         }
 
         private void summarize() {
@@ -3558,66 +3634,22 @@ public class UnreadSummaryHelper {
             if (!figures.isEmpty()) {
                 text.append(" · ").append(figures);
             }
-            var seen = new HashSet<String>();
-            var chats = new HashSet<String>();
-            for (int source : line.sources) {
-                chats.add(Digest.getKey(entries.get(source).dialogId, entries.get(source).topicId));
-            }
-            // a day is shown where it changes, today at first
-            String lastDay = LocaleController.formatSmallDateChat(ConnectionsManager.getInstance(account).getCurrentTime());
-            for (int source : line.sources) {
-                var entry = entries.get(source);
-                String time = formatClock(entry.date);
-                String day = LocaleController.formatSmallDateChat(entry.date);
-                if (!seen.add(byChats ? Digest.getKey(entry.dialogId, entry.topicId) : entry.dialogId + day + time)) {
-                    continue;
-                }
-                if (seen.size() > MAX_SHOWN_SOURCES) {
-                    // the rest are in the list
-                    text.append(" …");
-                    break;
-                }
-                // it does not break across lines
-                time = day.equals(lastDay) ? time : day + " " + time;
-                lastDay = day;
-                if (byChats) {
-                    // several chats write about it at different times
-                    time = chats.size() == 1 ? getLabel(entry) + " " + time : getLabel(entry);
-                }
-                time = time.replace(' ', '\u00A0');
-                text.append(seen.size() == 1 ? "  " : ", ");
-                int from = text.length();
-                text.append(time);
-                text.setSpan(new SummaryBottomSheet.ActionSpan(true, () -> openMessage(entry)), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
             var messages = new ArrayList<SummaryPrompt.Entry>();
             for (int source : line.sources) {
                 messages.add(entries.get(source));
             }
+            appendTimes(text, messages, ConnectionsManager.getInstance(account).getCurrentTime(), byChats ? this::getLabel : null, this::openMessage);
             text.setSpan(new SummaryBottomSheet.ActionSpan(false, () -> openMessages(line.text, messages)), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
 
         private void openMessages(String point, List<SummaryPrompt.Entry> messages) {
-            if (messages.size() == 1) {
-                openMessage(messages.get(0));
-                return;
+            if (fragment != null) {
+                showSources(fragment, point, messages, noforwards, ConnectionsManager.getInstance(account).getCurrentTime(), this::getSenderName, this::openMessage);
             }
-            var context = fragment == null ? null : fragment.getParentActivity();
-            if (context == null) {
-                return;
-            }
-            var rows = new ArrayList<SourcesBottomSheet.Source>();
-            for (var entry : messages) {
-                rows.add(new SourcesBottomSheet.Source(getSenderName(entry), SummaryBottomSheet.getNameColor(fragment, entry.senderId), formatTime(entry), entry.body == null ? "" : entry.body.trim(), () -> openMessage(entry)));
-            }
-            new SourcesBottomSheet(context, fragment.getResourceProvider(), People.plain(point).replaceFirst("^[•\\-–—]\\s*", ""), rows, noforwards).show();
         }
 
-        /** With the day if it is not today. */
         private String formatTime(SummaryPrompt.Entry entry) {
-            String day = LocaleController.formatSmallDateChat(entry.date);
-            String today = LocaleController.formatSmallDateChat(ConnectionsManager.getInstance(account).getCurrentTime());
-            return day.equals(today) ? formatClock(entry.date) : day + " " + formatClock(entry.date);
+            return UnreadSummaryHelper.formatTime(entry.date, ConnectionsManager.getInstance(account).getCurrentTime());
         }
 
         /** The name of the chat, short enough for a link. */

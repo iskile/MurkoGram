@@ -533,6 +533,8 @@
     <string name="AiVoiceTooLong">Запис завеликий для цього сервісу</string>
     <string name="AiVoiceModel">Модель для голосових</string>
     <string name="AiExplain">Пояснити</string>
+    <string name="AiAskMessage">Запитати про повідомлення</string>
+    <string name="AiAskMessageInfo">Запитайте будь-що про це повідомлення або натисніть «Пояснити». Відповідь враховує й те, що про це писали в інших місцях чату.</string>
     <string name="FindOriginal">Знайти оригінал</string>
     <string name="FindOriginalChats">Шукаю у ваших чатах…</string>
     <string name="FindOriginalPublic">Шукаю в публічних каналах…</string>
@@ -548,11 +550,9 @@
     <string name="FindOriginalNoTries">Безкоштовні пошуки в публічних каналах на сьогодні закінчилися.</string>
     <string name="FindOriginalPremium">Пошук був у ваших чатах. В усіх публічних каналах Telegram шукає лише з Premium.</string>
     <string name="AiExplainAsk">Запитати про це</string>
-    <string name="AiExplaining">Читаю повідомлення…</string>
     <string name="AiExplainAnswering">Шукаю відповідь…</string>
     <string name="AiExplainLoadingArticle">Завантажую статтю…</string>
     <string name="AiExplainLoadingPictures">Завантажую зображення…</string>
-    <string name="AiExplainAskHint">Запитати про повідомлення</string>
     <string name="AiExplainAskPart">Запитати про виділений текст</string>
     <string name="AiArticle">AI-підсумок</string>
     <string name="AiArticleAskHint">Запитати про статтю</string>

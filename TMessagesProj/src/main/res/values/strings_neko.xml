@@ -540,6 +540,8 @@
     <string name="AiVoiceTooLong">The recording is too large for this service</string>
     <string name="AiVoiceModel">Model for voice messages</string>
     <string name="AiExplain">Explain</string>
+    <string name="AiAskMessage">Ask about message</string>
+    <string name="AiAskMessageInfo">Ask anything about this message, or tap Explain. The answer also uses what the chat says about it in other places.</string>
     <string name="FindOriginal">Find the original</string>
     <string name="FindOriginalChats">Searching in your chats…</string>
     <string name="FindOriginalPublic">Searching in public channels…</string>
@@ -555,11 +557,9 @@
     <string name="FindOriginalNoTries">No free searches in public channels are left for today.</string>
     <string name="FindOriginalPremium">Searched in your chats. Telegram searches in all public channels only with Premium.</string>
     <string name="AiExplainAsk">Ask about it</string>
-    <string name="AiExplaining">Reading the message…</string>
     <string name="AiExplainAnswering">Looking for the answer…</string>
     <string name="AiExplainLoadingArticle">Loading the article…</string>
     <string name="AiExplainLoadingPictures">Loading the pictures…</string>
-    <string name="AiExplainAskHint">Ask about the message</string>
     <string name="AiExplainAskPart">Ask about the selected text</string>
     <string name="AiArticle">AI summary</string>
     <string name="AiArticleAskHint">Ask about the article</string>

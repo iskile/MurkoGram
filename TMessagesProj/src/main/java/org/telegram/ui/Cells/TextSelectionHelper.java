@@ -1586,7 +1586,6 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
     }
 
     private static final int TRANSLATE = 3;
-    private static final int EXPLAIN = 4;
     private static final int ASK = 5;
     private ActionMode.Callback createActionCallback() {
         final ActionMode.Callback callback = new ActionMode.Callback() {
@@ -1595,7 +1594,6 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy);
                 menu.add(Menu.NONE, R.id.menu_quote, 1, LocaleController.getString(R.string.Quote));
                 menu.add(Menu.NONE, TRANSLATE, 2, LocaleController.getString(R.string.TranslateMessage));
-                menu.add(Menu.NONE, EXPLAIN, 2, LocaleController.getString(R.string.AiExplain));
                 menu.add(Menu.NONE, ASK, 2, LocaleController.getString(R.string.AiExplainAsk));
                 menu.add(Menu.NONE, android.R.id.cut, 3, android.R.string.cut);
                 menu.add(Menu.NONE, android.R.id.paste, 4, android.R.string.paste);
@@ -1610,8 +1608,7 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                 if (quoteItem != null) {
                     quoteItem.setVisible(canShowQuote());
                 }
-                boolean canExplain = selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null && TextSelectionHelper.this.callback != null && TextSelectionHelper.this.callback.canExplain(cell.getMessageObject());
-                menu.findItem(EXPLAIN).setVisible(canExplain);
+                boolean canExplain = selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null && TextSelectionHelper.this.callback != null && TextSelectionHelper.this.callback.canAsk(cell.getMessageObject());
                 menu.findItem(ASK).setVisible(canExplain);
                 MenuItem copyItem = menu.findItem(android.R.id.copy);
                 if (copyItem != null) {
@@ -1716,10 +1713,10 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
                     if (TextSelectionHelper.this.callback != null) {
                         TextSelectionHelper.this.callback.onTextTranslated();
                     }
-                } else if (itemId == EXPLAIN || itemId == ASK) {
+                } else if (itemId == ASK) {
                     CharSequence str = getSelectedText();
                     if (str != null && selectedView instanceof ChatMessageCell cell && TextSelectionHelper.this.callback != null) {
-                        TextSelectionHelper.this.callback.onExplain(cell.getMessageObject(), str, itemId == ASK);
+                        TextSelectionHelper.this.callback.onAsk(cell.getMessageObject(), str);
                     }
                     hideActions();
                     clear(true);
@@ -2066,8 +2063,8 @@ public abstract class TextSelectionHelper<Cell extends TextSelectionHelper.Selec
         public void onStateChanged(boolean isSelected){};
         public void onTextCopied(){};
         public void onTextTranslated(){};
-        public boolean canExplain(MessageObject messageObject) { return false; }
-        public void onExplain(MessageObject messageObject, CharSequence selected, boolean ask) {}
+        public boolean canAsk(MessageObject messageObject) { return false; }
+        public void onAsk(MessageObject messageObject, CharSequence selected) {}
     }
 
     protected void fillLayoutForOffset(int offset, LayoutBlock layoutBlock) {

@@ -670,7 +670,7 @@ public class SummaryPrompt {
             if (prompt.length() > 0) {
                 prompt.append('\n');
             }
-            prompt.append("=== Chat: ").append(singleLine(section.chat.title, MAX_TITLE_CHARS))
+            prompt.append("=== Chat: ").append(withoutMarks(singleLine(section.chat.title, MAX_TITLE_CHARS)).replaceAll("={3,}", "="))
                     .append(" (").append(singleLine(section.chat.type, MAX_NAME_CHARS)).append(", ")
                     .append(count).append(count == 1 ? " message" : " messages, oldest first").append(") ===\n");
             String day = null;
@@ -692,7 +692,7 @@ public class SummaryPrompt {
     }
 
     /** Also not with digits that {@link #basicPlane} makes usual ones later. */
-    private static String withoutMarks(String text) {
+    static String withoutMarks(String text) {
         text = MessageMarks.withoutMarks(text);
         if ((text.indexOf('{') >= 0 || text.indexOf('[') >= 0) && text.codePoints().anyMatch(c -> c >= 0x10000)) {
             var plane = basicPlane(text);

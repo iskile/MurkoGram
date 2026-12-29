@@ -1752,6 +1752,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int ai_ask = 94;
     private final static int ai_watch = 95;
     private final static int ai_summary_period = 96;
+    private final static int ai_ask_message = 97;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;
@@ -4003,6 +4004,12 @@ public class ChatActivity extends BaseFragment implements
                     } else {
                         getMessagesController().getTopicsController().toggleViewForumAsMessages(-dialog_id, false);
                         TopicsFragment.prepareToSwitchAnimation(ChatActivity.this);
+                    }
+                } else if (id == ai_ask_message) {
+                    final MessageObject asked = getSelectedToAsk();
+                    if (asked != null) {
+                        clearSelectionMode();
+                        MessageExplainer.ask(ChatActivity.this, asked, messages, isTopic ? getTopicId() : 0, "");
                     }
                 } else if (id == copy) {
                     SpannableStringBuilder str = new SpannableStringBuilder();
@@ -9203,19 +9210,19 @@ public class ChatActivity extends BaseFragment implements
             }
 
             @Override
-            public boolean canExplain(MessageObject messageObject) {
+            public boolean canAsk(MessageObject messageObject) {
                 return ChatActivity.this.canExplain(messageObject);
             }
 
             @Override
-            public void onExplain(MessageObject messageObject, CharSequence selected, boolean ask) {
+            public void onAsk(MessageObject messageObject, CharSequence selected) {
                 if (actionBar != null && actionBar.isActionModeShowed()) {
                     clearSelectionMode();
                 }
                 // the caption of an album is drawn by another message of it
                 final MessageObject.GroupedMessages group = getGroup(messageObject.getGroupId());
                 final MessageObject captioned = group == null || group.isDocuments ? null : group.findCaptionMessageObject();
-                MessageExplainer.explain(ChatActivity.this, captioned != null ? captioned : messageObject, messages, selected.toString(), ask);
+                MessageExplainer.ask(ChatActivity.this, captioned != null ? captioned : messageObject, messages, isTopic ? getTopicId() : 0, selected.toString());
             }
         });
 
@@ -11330,6 +11337,8 @@ public class ChatActivity extends BaseFragment implements
 
         if (currentEncryptedChat == null) {
             final boolean isSavedMessages = getDialogId() == getUserConfig().getClientUserId() && (chatMode == 0 || chatMode == MODE_SAVED);
+            actionModeViews.add(actionMode.addItemWithWidth(ai_ask_message, R.drawable.ai_summary, dp(48), LocaleController.getString(R.string.AiAskMessage)));
+            actionMode.setItemVisibility(ai_ask_message, getSelectedToAsk() != null ? View.VISIBLE : View.GONE);
             actionModeViews.add(actionMode.addItemWithWidth(save_to, R.drawable.msg_download, dp(48), LocaleController.getString(R.string.SaveToMusic)));
             actionModeViews.add(actionMode.addItemWithWidth(edit, R.drawable.msg_edit, dp(48), LocaleController.getString(R.string.Edit)));
             if (isSavedMessages) {
@@ -18864,6 +18873,36 @@ public class ChatActivity extends BaseFragment implements
         return NekoConfig.aiExplain && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && MessageExplainer.canExplain(message);
     }
 
+    /** The only selected message, or the one with the caption of the only selected album: null if there are more, or nothing can be asked about it. */
+    private MessageObject getSelectedToAsk() {
+        MessageObject only = null;
+        int count = 0;
+        for (int a = 0; a < 2; a++) {
+            for (int i = 0; i < selectedMessagesIds[a].size(); i++) {
+                final MessageObject message = selectedMessagesIds[a].valueAt(i);
+                if (message == null) {
+                    continue;
+                }
+                if (only != null && (only.getGroupId() == 0 || only.getGroupId() != message.getGroupId())) {
+                    return null;
+                }
+                only = only == null ? message : only;
+                count++;
+            }
+        }
+        if (only == null) {
+            return null;
+        }
+        final MessageObject.GroupedMessages group = only.getGroupId() == 0 ? null : getGroup(only.getGroupId());
+        if (count > 1 && (group == null || group.isDocuments)) {
+            // files that are sent together are messages of their own
+            return null;
+        }
+        final MessageObject captioned = group == null || group.isDocuments ? null : group.findCaptionMessageObject();
+        only = captioned != null ? captioned : only;
+        return canExplain(only) ? only : null;
+    }
+
     /** @param back with the button that is shown next to the message of an answer too */
     private void openUnreadSummary(boolean back) {
         if (isUnreadSummaryAvailable()) {
@@ -21280,6 +21319,11 @@ public class ChatActivity extends BaseFragment implements
 
                 if (editItem != null) {
                     editItem.setVisibility(newEditVisibility);
+                }
+
+                ActionBarMenuItem askItem = actionBar.createActionMode().getItem(ai_ask_message);
+                if (askItem != null) {
+                    askItem.setVisibility(getSelectedToAsk() != null ? View.VISIBLE : View.GONE);
                 }
 
                 if (shareItem != null) {
@@ -36757,7 +36801,7 @@ public class ChatActivity extends BaseFragment implements
                 presentFragment(new MessageDetailsActivity(selectedObject));
                 break;
             } case OPTION_EXPLAIN: {
-                MessageExplainer.explain(this, getMessageToExplain(), messages);
+                MessageExplainer.ask(this, getMessageToExplain(), messages, isTopic ? getTopicId() : 0, "");
                 break;
             } case OPTION_FIND_ORIGINAL: {
                 OriginalFinder.find(this, getMessageToExplain());
@@ -49102,7 +49146,7 @@ public class ChatActivity extends BaseFragment implements
                     }
                 }
                 if (canExplain(getMessageToExplain())) {
-                    items.add(LocaleController.getString(R.string.AiExplain));
+                    items.add(LocaleController.getString(R.string.AiAskMessage));
                     options.add(OPTION_EXPLAIN);
                     icons.add(R.drawable.ai_summary);
                 }

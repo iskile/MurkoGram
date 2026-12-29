@@ -45,8 +45,18 @@ final class SearchPlan {
     boolean latest;
 
     static String system(String selfName, int maxWords) {
+        return system(selfName, maxWords, false);
+    }
+
+    /** @param aboutMessage the question is about one message of the chat, {@link AiPrompts#aboutMessage} gives it */
+    static String system(String selfName, int maxWords, boolean aboutMessage) {
         var prompt = new StringBuilder();
         prompt.append("The user asks a question about a Telegram chat. The chat is long, so its messages are found with a search by words. ");
+        if (aboutMessage) {
+            prompt.append("The question is about one message of the chat, it is given before the question; the user sees it, and the messages next to it are read anyway. ");
+            prompt.append("Look for what the chat tells in other places about the things that the question asks. When the question only points at them, like \"what is it\" or \"who is that\", ");
+            prompt.append("take their names from the message, from the part that the user has selected at first. Never search for the whole message. ");
+        }
         prompt.append("You do not answer the question: you only say what to look for. Reply with these five lines and nothing else:\n");
         prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is one word, or two that stand together, as people would write them in this chat: ");
         prompt.append("the subject of the question, its synonyms and short forms, in every language of the chat, never the words that only ask. ");
@@ -133,9 +143,14 @@ final class SearchPlan {
      * @param tried words that are not searched for again
      */
     static SearchPlan parse(String answer, String question, Collection<String> names, Collection<String> tried, TimeZone timeZone) {
+        return parse(answer, question, question, names, tried, timeZone);
+    }
+
+    /** @param fallback the words of it are looked for when the model names nothing: the question, or what the question is about */
+    static SearchPlan parse(String answer, String question, String fallback, Collection<String> names, Collection<String> tried, TimeZone timeZone) {
         var plan = new SearchPlan();
         if (!FIELD.matcher(answer).find()) {
-            plan.readUnnamed(answer.trim(), question, names, tried);
+            plan.readUnnamed(answer.trim(), question, fallback, names, tried);
             return plan;
         }
         addAll(plan.words, get(answer, "WORDS"), tried, MAX_WORDS);
@@ -147,7 +162,7 @@ final class SearchPlan {
         }
         plan.latest = get(answer, "LATEST").toLowerCase(Locale.ROOT).startsWith("y");
         if (plan.isEmpty() && tried.isEmpty()) {
-            plan.readQuestion(question);
+            plan.readQuestion(fallback);
         }
         return plan;
     }
@@ -157,7 +172,7 @@ final class SearchPlan {
     }
 
     /** A small model often gives only the words, without the names of the fields. */
-    private void readUnnamed(String answer, String question, Collection<String> names, Collection<String> tried) {
+    private void readUnnamed(String answer, String question, String fallback, Collection<String> names, Collection<String> tried) {
         var line = answer.split("\n", 2)[0];
         if (line.indexOf(';') >= 0 || !line.isEmpty() && line.length() <= MAX_WORD_CHARS && line.split("\\s+").length <= 2) {
             addAll(words, line, tried, MAX_WORDS);
@@ -173,7 +188,7 @@ final class SearchPlan {
             }
         }
         if (isEmpty() && tried.isEmpty()) {
-            readQuestion(question);
+            readQuestion(fallback);
         }
     }
 

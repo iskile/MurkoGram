@@ -798,6 +798,8 @@
     <string name="ChatGptUnavailable">ChatGPT is unavailable for now. Try again later.</string>
     <string name="ChatGptNoModel">This model is not available with your ChatGPT plan. Choose another one in AI settings → Models.</string>
     <string name="ChatGptLoadingModels">The list of models is being loaded. Try again in a moment.</string>
+    <string name="ShareFolders">Folders in the share window</string>
+    <string name="ShareFolderEmpty">There are no chats here that you can write to.</string>
     <string name="ChatPickerUnread">Only with unread</string>
     <string name="ChatPickerAll">Select all</string>
     <string name="ChatPickerNone">Deselect all</string>

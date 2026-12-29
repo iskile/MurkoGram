@@ -139,6 +139,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import tw.nekomimi.nekogram.forward.ForwardContext;
 import tw.nekomimi.nekogram.forward.SendItemOptions;
+import tw.nekomimi.nekogram.picker.ShareFolders;
 
 import me.vkryl.core.BitwiseUtils;
 
@@ -177,6 +178,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private View[] shadow = new View[2];
     private AnimatorSet[] shadowAnimation = new AnimatorSet[2];
     protected LongSparseArray<TLRPC.Dialog> selectedDialogs = new LongSparseArray<>();
+    private ShareFolders folders; // fork: the folders and the chats that are not loaded when the window opens
     protected Map<TLRPC.Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>();
     private SwitchView switchView;
     private int containerViewTop = -1;
@@ -667,6 +669,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 int size = Math.max(searchAdapter.getItemCount(), listAdapter.getItemCount() - 1);
                 int contentSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil(size / 4.0f)) * dp(103) + backgroundPaddingTop;
+                contentSize += ShareFolders.getExtraHeight(folders, size); // fork: the row of the folders, and the same height in all of them
                 if (topicsGridView.getVisibility() != View.GONE) {
                     int topicsSize = dp(103) + dp(48) + Math.max(2, (int) Math.ceil((shareTopicsAdapter.getItemCount() - 1) / 4.0f)) * dp(103) + backgroundPaddingTop;
                     if (topicsSize > contentSize) {
@@ -1830,6 +1833,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         if (listAdapter.dialogs.isEmpty()) {
             NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.dialogsNeedReload);
         }
+        // fork: the folders and the chats that are not loaded yet
+        folders = ShareFolders.add(containerView, frameLayout, shadow[0], gridView, listAdapter.dialogs, listAdapter.dialogsMap, listAdapter::fetchDialogs, selectedDialogs,
+                () -> selectedTopicDialog != null || topicsGridView.getVisibility() != View.GONE, currentAccount, resourcesProvider);
 
         DialogsSearchAdapter.loadRecentSearch(currentAccount, 0, new DialogsSearchAdapter.OnRecentSearchLoaded() {
             @Override
@@ -2824,7 +2830,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         @Override
         public int getItemCount() {
             int count = dialogs.size();
-            if (count != 0) {
+            if (count != 0 || folders != null) { // fork: the header has its place in an empty folder too
                 count++;
             }
             return count;

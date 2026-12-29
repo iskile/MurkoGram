@@ -12,7 +12,7 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
   - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
 - `update/`: updates from the releases of this repository; the other half is `.github/scripts/release.py`.
-- `picker/`: `ChatPickerActivity` chooses chats (a summary of chosen chats, digests, post alerts); `ChatFolders` knows the folders, what is in them, and loads the chats that Telegram has not loaded yet; `ChatRows` is the logic of the list, with tests.
+- `picker/`: `ChatPickerActivity` chooses chats (a summary of chosen chats, digests, post alerts); `ChatFolders` knows the folders, what is in them, and loads the chats that Telegram has not loaded yet; `ChatRows` is the logic of the list, with tests. `ShareFolders` is the tabs in the share window (`ShareAlert`) and the loading of its other chats: a view of its own that follows the header of the window and changes its list, `ShareChats` is the logic of it, with tests.
 - `settings/NekoAiSettingsActivity` leads to `NekoAiModelsActivity` (providers, keys, models) and to `NekoAiListActivity` (all the digests or all the alerts), which opens `NekoDigestSettingsActivity` and `NekoWatchSettingsActivity`; the values are in `NekoConfig`.
 
 Changes in upstream's files are kept as small as possible, because every line there is a possible conflict with the next upstream version; those that switch something off are marked `// fork:`. To see them all:
@@ -93,6 +93,7 @@ Losing the signing keystore means that no new build installs over the present on
 
 ## Not checked on a real phone or account
 
+- the folders in the share window: search, topics of a forum, the keyboard, the dark windows of a call, of a photo and of a story
 - the chat picker, the "AI" item with its second page in the menu of the chat list, and the split AI settings
 - "Summarize a period" from the menus of the chat list and of a folder
 - a daily digest that runs late in the background (only unit tests)

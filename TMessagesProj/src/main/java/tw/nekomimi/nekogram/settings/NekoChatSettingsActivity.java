@@ -54,6 +54,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
 
     private final int ignoreBlockedRow = rowId++;
     private final int quickForwardRow = rowId++;
+    private final int shareFoldersRow = rowId++;
     private final int hideKeyboardOnChatScrollRow = rowId++;
     private final int tryToOpenAllLinksInIVRow = rowId++;
     private final int disableJumpToNextRow = rowId++;
@@ -111,6 +112,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asHeader(LocaleController.getString(R.string.Chat)));
         items.add(UItem.asCheck(ignoreBlockedRow, LocaleController.getString(R.string.IgnoreBlocked), LocaleController.getString(R.string.IgnoreBlockedAbout)).slug("ignoreBlocked").setChecked(NekoConfig.ignoreBlocked));
         items.add(UItem.asCheck(quickForwardRow, LocaleController.getString(R.string.QuickForward)).slug("quickForward").setChecked(NekoConfig.quickForward));
+        items.add(UItem.asCheck(shareFoldersRow, LocaleController.getString(R.string.ShareFolders)).slug("shareFolders").setChecked(NekoConfig.shareFolders));
         items.add(UItem.asCheck(hideKeyboardOnChatScrollRow, LocaleController.getString(R.string.HideKeyboardOnChatScroll)).slug("hideKeyboardOnChatScroll").setChecked(NekoConfig.hideKeyboardOnChatScroll));
         items.add(UItem.asCheck(tryToOpenAllLinksInIVRow, LocaleController.getString(R.string.OpenAllLinksInInstantView)).slug("tryToOpenAllLinksInIV").setChecked(NekoConfig.tryToOpenAllLinksInIV));
         items.add(UItem.asCheck(disableJumpToNextRow, LocaleController.getString(R.string.DisableJumpToNextChannel)).slug("disableJumpToNext").setChecked(NekoConfig.disableJumpToNextChannel));
@@ -424,6 +426,11 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             NekoConfig.toggleQuickForward();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.quickForward);
+            }
+        } else if (id == shareFoldersRow) {
+            NekoConfig.toggleShareFolders();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.shareFolders);
             }
         } else if (id == reducedColorsRow) {
             NekoConfig.toggleReducedColors();

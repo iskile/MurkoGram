@@ -799,6 +799,8 @@
     <string name="ChatGptUnavailable">ChatGPT зараз недоступний. Спробуйте пізніше.</string>
     <string name="ChatGptNoModel">Ця модель недоступна з вашим планом ChatGPT. Виберіть іншу у налаштуваннях AI → «Моделі».</string>
     <string name="ChatGptLoadingModels">Список моделей завантажується. Спробуйте за мить.</string>
+    <string name="ShareFolders">Папки у вікні «Поділитися»</string>
+    <string name="ShareFolderEmpty">Тут немає чатів, у які ви можете писати.</string>
     <string name="ChatPickerUnread">Лише з непрочитаним</string>
     <string name="ChatPickerAll">Вибрати всі</string>
     <string name="ChatPickerNone">Зняти вибір з усіх</string>

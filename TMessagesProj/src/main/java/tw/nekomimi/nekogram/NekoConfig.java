@@ -128,6 +128,8 @@ public class NekoConfig {
     public static boolean preferIPv6 = false;
     public static boolean preferOriginalQuality = false;
     public static boolean quickForward = false;
+    /** The tabs of the folders in the share window. */
+    public static boolean shareFolders = true;
     public static boolean reducedColors = false;
     public static boolean shouldNOTTrustMe = false;
     public static boolean showAddToSavedMessages = true;
@@ -308,6 +310,7 @@ public class NekoConfig {
             preferIPv6 = preferences.getBoolean("preferIPv6", false);
             preferOriginalQuality = preferences.getBoolean("preferOriginalQuality", false);
             quickForward = preferences.getBoolean("quickForward", false);
+            shareFolders = preferences.getBoolean("shareFolders", true);
             reducedColors = preferences.getBoolean("reducedColors", false);
             shouldNOTTrustMe = preferences.getBoolean("shouldNOTTrustMe", false);
             showAddToSavedMessages = preferences.getBoolean("showAddToSavedMessages", true);
@@ -651,9 +654,9 @@ public class NekoConfig {
         preferences.unregisterOnSharedPreferenceChangeListener(listener);
         var editor = preferences.edit();
         editor.clear();
-        // the AI settings hold API keys: they are not in a backup and are not reset by one
+        // the settings of the fork, API keys among them: they are not in a backup and are not reset by one
         for (var entry : preferences.getAll().entrySet()) {
-            if (!entry.getKey().startsWith("ai")) {
+            if (!entry.getKey().startsWith("ai") && !entry.getKey().equals("shareFolders")) {
                 continue;
             }
             if (entry.getValue() instanceof String value) {
@@ -1182,6 +1185,11 @@ public class NekoConfig {
     public static void toggleQuickForward() {
         quickForward = !quickForward;
         preferences.edit().putBoolean("quickForward", quickForward).apply();
+    }
+
+    public static void toggleShareFolders() {
+        shareFolders = !shareFolders;
+        preferences.edit().putBoolean("shareFolders", shareFolders).apply();
     }
 
     public static void toggleReducedColors() {

@@ -191,6 +191,14 @@ public class NekoConfig {
     public static String aiAnthropicKey = "";
     public static String aiAnthropicModel = AI_ANTHROPIC_DEFAULT_MODEL;
     public static String aiGeminiKey = "";
+    public static String aiJevKey = "";
+    public static final int AI_DECISIONS_OFF = 0;
+    public static final int AI_DECISIONS_DEVICE = 1;
+    public static final int AI_DECISIONS_JEV = 2;
+    public static final int AI_DECISIONS_GEMINI = 3;
+    public static final int AI_DECISIONS_OPENAI = 4;
+    /** Who answers the questions of {@link tw.nekomimi.nekogram.summary.Decisions}. */
+    public static int aiDecisions = AI_DECISIONS_OFF;
     public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
     /** Empty: the default one of the account. */
     public static String aiChatGptModel = "";
@@ -346,6 +354,8 @@ public class NekoConfig {
             aiAnthropicKey = preferences.getString("aiAnthropicKey", "");
             aiAnthropicModel = preferences.getString("aiAnthropicModel", AI_ANTHROPIC_DEFAULT_MODEL);
             aiGeminiKey = preferences.getString("aiGeminiKey", "");
+            aiJevKey = preferences.getString("aiJevKey", "");
+            aiDecisions = preferences.getInt("aiDecisions", AI_DECISIONS_OFF);
             aiGeminiModel = preferences.getString("aiGeminiModel", AI_GEMINI_DEFAULT_MODEL);
             aiChatGptModel = preferences.getString("aiChatGptModel", "");
             aiDeviceModel = preferences.getString("aiDeviceModel", AiDeviceModel.DEFAULT.id);
@@ -1349,6 +1359,16 @@ public class NekoConfig {
             case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE, AI_PROVIDER_CHATGPT -> "";
             default -> aiOpenAiKey;
         };
+    }
+
+    public static void setAiJevKey(String value) {
+        aiJevKey = value;
+        preferences.edit().putString("aiJevKey", value).apply();
+    }
+
+    public static void setAiDecisions(int value) {
+        aiDecisions = value;
+        preferences.edit().putInt("aiDecisions", value).apply();
     }
 
     public static void setAiApiKey(int provider, String value) {

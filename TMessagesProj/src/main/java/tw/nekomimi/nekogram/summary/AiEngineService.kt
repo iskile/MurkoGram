@@ -110,6 +110,7 @@ class AiEngineService : Service() {
             send(request, MSG_NO_GPU)
         }
         send(request, MSG_GENERATING)
+        data.getStringArray(KEY_DECISIONS)?.let { return Bundle().apply { putDoubleArray(KEY_PROBABILITIES, decide(request, it)) } }
         var reported = SystemClock.elapsedRealtime()
         val answer = engine.answer(data.getString(KEY_SYSTEM)!!, data.getString(KEY_USER)!!, pictures, data.getInt(KEY_MAX_OUTPUT), { request.canceled }) {
             val now = SystemClock.elapsedRealtime()
@@ -124,8 +125,29 @@ class AiEngineService : Service() {
         }
     }
 
+    /** With a system prompt the model writes the word, without one it is asked how probable the word is. */
+    private fun decide(request: Request, questions: Array<String>): DoubleArray {
+        val system = request.data.getString(KEY_SYSTEM)
+        val end = request.data.getLong(KEY_END)
+        return DoubleArray(questions.size) {
+            // the rest is without an answer: somebody is waiting
+            if (request.canceled || SystemClock.elapsedRealtime() > end) {
+                return@DoubleArray Double.NaN
+            }
+            val probability = if (system == null) {
+                engine.decide(questions[it]) { request.canceled }
+            } else {
+                DecisionProtocol.fromWord(engine.answer(system, questions[it], emptyList(), WORD_TOKENS, { request.canceled }) {}.text)
+            }
+            send(request, MSG_GENERATING)
+            probability
+        }
+    }
+
     companion object {
         private const val TAG = "AiEngineService"
+        // "Yes" and what can stand around it
+        private const val WORD_TOKENS = 4
         private const val CANCEL_TIMEOUT_MS = 5000L
 
         internal const val MSG_RUN = 1
@@ -149,6 +171,11 @@ class AiEngineService : Service() {
         internal const val KEY_PICTURE = "picture"
         internal const val KEY_TEXT = "text"
         internal const val KEY_CUT = "cut"
+        /** Questions that are answered with a probability, see [AiDeviceClient.decide]. */
+        internal const val KEY_DECISIONS = "decisions"
+        internal const val KEY_PROBABILITIES = "probabilities"
+        /** By [SystemClock.elapsedRealtime], which is the same in all processes: no question is begun after it. */
+        internal const val KEY_END = "end"
 
         private const val PROCESS_SUFFIX = ":ai"
 

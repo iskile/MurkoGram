@@ -31,6 +31,8 @@ import tw.nekomimi.nekogram.summary.AiModelStore;
 import tw.nekomimi.nekogram.summary.AiProtocol;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.summary.ChatGptProtocol;
+import tw.nekomimi.nekogram.summary.DecisionProtocol;
+import tw.nekomimi.nekogram.summary.Decisions;
 
 /** Who answers: the providers, their models and keys, and the files of the models on the phone. */
 public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
@@ -39,9 +41,13 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
     private static final int MAX_CONTEXT = 10000000;
 
     private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_CHATGPT, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
+    private static final int[] DECISIONS = {NekoConfig.AI_DECISIONS_OFF, NekoConfig.AI_DECISIONS_DEVICE, NekoConfig.AI_DECISIONS_JEV, NekoConfig.AI_DECISIONS_GEMINI, NekoConfig.AI_DECISIONS_OPENAI};
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS, NekoConfig.AI_CHATS_TRANSLATION};
 
     private final int providerRow = rowId++;
+    private final int decisionsRow = rowId++;
+    private final int jevKeyRow = rowId++;
+    private final int decisionsTestRow = rowId++;
     private final int baseUrlRow = rowId++;
     private final int contextRow = rowId++;
     private final int gpuRow = rowId++;
@@ -184,6 +190,11 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
         } else if (NekoConfig.transcribeProvider == NekoConfig.TRANSCRIBE_GEMINI) {
             used.add(NekoConfig.AI_PROVIDER_GEMINI);
         }
+        switch (NekoConfig.aiDecisions) {
+            case NekoConfig.AI_DECISIONS_DEVICE -> used.add(NekoConfig.AI_PROVIDER_DEVICE);
+            case NekoConfig.AI_DECISIONS_GEMINI -> used.add(NekoConfig.AI_PROVIDER_GEMINI);
+            case NekoConfig.AI_DECISIONS_OPENAI -> used.add(NekoConfig.AI_PROVIDER_OPENAI);
+        }
         return used;
     }
 
@@ -195,7 +206,7 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
                 used.add(AiDeviceModel.byId(target.model));
             }
         }
-        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_DEVICE) {
+        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_DEVICE || NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_DEVICE) {
             used.add(AiDeviceModel.byId(NekoConfig.aiDeviceModel));
         }
         return used;
@@ -253,8 +264,42 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
         };
     }
 
-    private CharSequence getApiKeyValue(int provider) {
-        var key = NekoConfig.getAiApiKey(provider);
+    private static CharSequence getDecisionsName(int decisions) {
+        return switch (decisions) {
+            case NekoConfig.AI_DECISIONS_DEVICE -> LocaleController.getString(R.string.AiProviderDevice);
+            case NekoConfig.AI_DECISIONS_JEV -> DecisionProtocol.Service.JEV.title;
+            case NekoConfig.AI_DECISIONS_GEMINI -> DecisionProtocol.Service.GEMINI.title;
+            case NekoConfig.AI_DECISIONS_OPENAI -> DecisionProtocol.Service.OPENAI.title;
+            default -> LocaleController.getString(R.string.AiDecisionsOff);
+        };
+    }
+
+    private void fillDecisionItems(ArrayList<UItem> items) {
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiDecisions)));
+        items.add(TextSettingsCellFactory.of(decisionsRow, LocaleController.getString(R.string.AiDecisionsProvider), getDecisionsName(NekoConfig.aiDecisions)).slug("aiDecisions"));
+        if (NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_JEV) {
+            items.add(TextSettingsCellFactory.of(jevKeyRow, LocaleController.getString(R.string.AiApiKey), getApiKeyValue(NekoConfig.aiJevKey)).slug("aiJevKey"));
+        }
+        var about = new StringBuilder();
+        if (NekoConfig.aiDecisions != NekoConfig.AI_DECISIONS_OFF) {
+            items.add(TextSettingsCellFactory.of(decisionsTestRow, LocaleController.getString(R.string.AiDecisionsTest), "").slug("aiDecisionsTest"));
+            var missing = Decisions.getNotReadyText();
+            if (missing != null) {
+                about.append(missing).append("\n\n");
+            }
+        }
+        about.append(LocaleController.getString(R.string.AiDecisionsAbout));
+        if (NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_GEMINI) {
+            about.append("\n\n").append(LocaleController.getString(R.string.AiDecisionsGeminiFree));
+        }
+        items.add(UItem.asShadow(about));
+    }
+
+    private static CharSequence getApiKeyValue(int provider) {
+        return getApiKeyValue(NekoConfig.getAiApiKey(provider));
+    }
+
+    private static CharSequence getApiKeyValue(String key) {
         if (TextUtils.isEmpty(key)) {
             return LocaleController.getString(R.string.AiApiKeyNotSet);
         }
@@ -302,6 +347,8 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
             }
             items.add(UItem.asShadow(LocaleController.getString(provider == NekoConfig.AI_PROVIDER_OPENAI ? R.string.AiProviderAboutOpenAi : R.string.AiProviderAbout)));
         }
+
+        fillDecisionItems(items);
     }
 
     private void fillDeviceItems(ArrayList<UItem> items) {
@@ -583,21 +630,22 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
             });
         } else if (isRow(id, apiKeyRows, PROVIDERS.length)) {
             int provider = id - apiKeyRows;
-            // the saved key is not put back into the field: it is replaced, kept or deleted
-            boolean hasKey = !TextUtils.isEmpty(NekoConfig.getAiApiKey(provider));
-            Runnable save = () -> {
-                item.textValue = getApiKeyValue(provider);
-                listView.adapter.notifyItemChanged(position, PARTIAL);
-            };
-            showInput(LocaleController.getString(R.string.AiApiKey), "", hasKey ? getApiKeyValue(provider).toString() : null, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, false, !hasKey ? null : () -> {
-                NekoConfig.setAiApiKey(provider, "");
-                save.run();
-            }, value -> {
-                value = AiProtocol.cleanKey(value);
-                if (!value.isEmpty()) {
-                    NekoConfig.setAiApiKey(provider, value);
-                    save.run();
-                }
+            showKeyInput(NekoConfig.getAiApiKey(provider), key -> NekoConfig.setAiApiKey(provider, key));
+        } else if (id == jevKeyRow) {
+            showKeyInput(NekoConfig.aiJevKey, NekoConfig::setAiJevKey);
+        } else if (id == decisionsTestRow) {
+            presentFragment(new NekoDecisionsTestActivity());
+        } else if (id == decisionsRow) {
+            var names = new ArrayList<CharSequence>();
+            int current = 0;
+            for (int i = 0; i < DECISIONS.length; i++) {
+                names.add(getDecisionsName(DECISIONS[i]));
+                current = DECISIONS[i] == NekoConfig.aiDecisions ? i : current;
+            }
+            showPopup(names, current, item, view, i -> {
+                NekoConfig.setAiDecisions(DECISIONS[i]);
+                // the sections of the providers depend on the choice
+                listView.adapter.update(true);
             });
         } else if (id == contextRow) {
             showInput(LocaleController.getString(R.string.AiContext), NekoConfig.aiOpenAiContext == 0 ? "" : String.valueOf(NekoConfig.aiOpenAiContext), LocaleController.getString(R.string.AiContextHint), InputType.TYPE_CLASS_NUMBER, false, null, value -> {
@@ -618,6 +666,22 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
         }
+    }
+
+    /** The saved key is not put back into the field: it is replaced, kept or deleted. */
+    private void showKeyInput(String saved, Consumer<String> onSave) {
+        Consumer<String> save = key -> {
+            onSave.accept(key);
+            // also what is missing for the fast decisions
+            listView.adapter.update(true);
+        };
+        boolean hasKey = !TextUtils.isEmpty(saved);
+        showInput(LocaleController.getString(R.string.AiApiKey), "", hasKey ? getApiKeyValue(saved).toString() : null, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, false, !hasKey ? null : () -> save.accept(""), value -> {
+            value = AiProtocol.cleanKey(value);
+            if (!value.isEmpty()) {
+                save.accept(value);
+            }
+        });
     }
 
     private static String getContextValue() {

@@ -7,15 +7,18 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.InputData
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.Session
+import com.google.ai.edge.litertlm.SessionConfig
 import java.io.File
 import java.util.concurrent.CountDownLatch
 
 /**
  * A loaded on-device model. No Android dependencies, so it can be run with a real model on a computer.
- * [prepare] and [answer] are called by one thread, [cancel] by any.
+ * [prepare], [answer] and [decide] are called by one thread, [cancel] by any.
  */
 internal class AiEngine {
 
@@ -27,9 +30,12 @@ internal class AiEngine {
     @Volatile
     private var conversation: Conversation? = null
 
-    /** An answer is being written. */
+    @Volatile
+    private var session: Session? = null
+
+    /** An answer is being written, or a decision made. */
     val isBusy: Boolean
-        get() = conversation != null
+        get() = conversation != null || session != null
 
     /** Loads the model if another one, or none, is loaded. [onNoGpu]: the GPU did not work, also without pictures, and the CPU is used. */
     fun prepare(path: String, cache: String, contextTokens: Int, gpu: Boolean, pictures: Int, onNoGpu: (Throwable) -> Unit) {
@@ -98,7 +104,7 @@ internal class AiEngine {
             conversation = created
             if (!isCanceled()) {
                 val finished = CountDownLatch(1)
-                created.sendMessageStream(Contents.of(pictures.map { Content.ImageBytes(it) } + Content.Text(SummaryPrompt.basicPlane(user))), object : MessageCallback {
+                created.sendMessageStream(Contents.of(pictures.map { Content.ImageBytes(it) } + Content.Text(AiDevicePrompt.withoutMarks(SummaryPrompt.basicPlane(user)))), object : MessageCallback {
                     override fun onMessage(message: Message) {
                         if (message.finishReason != null) {
                             cut = cut || message.finishReason == "max_tokens"
@@ -137,7 +143,34 @@ internal class AiEngine {
         return AiProtocol.Answer(text.toString(), cut)
     }
 
+    /**
+     * How probable "Yes" is as the answer to [prompt], the raw text of [AiDevicePrompt.raw]; NaN if the model would say
+     * something else than "Yes" or "No".
+     */
+    fun decide(prompt: String, isCanceled: () -> Boolean): Double {
+        // the marks are in the prompt: with its own template the library does not begin the turn of the model here
+        val created = engine!!.createSession(SessionConfig(applyPromptTemplate = false))
+        try {
+            session = created
+            if (isCanceled()) {
+                return Double.NaN
+            }
+            created.runPrefill(listOf(InputData.Text(prompt)))
+            if (isCanceled()) {
+                return Double.NaN
+            }
+            // both at once and in a session of their own: a second call would see the first word, and Qwen mixes up the copies of a session
+            val scores = created.runTextScoring(listOf("Yes", "No"))
+            return DecisionProtocol.fromScores(scores[0].score.toDouble(), scores[1].score.toDouble())
+        } finally {
+            session = null
+            created.close()
+        }
+    }
+
     fun cancel() {
         runCatching { conversation?.cancelProcess() }
+        // it does not stop what the model is reading now, only what comes after it
+        runCatching { session?.cancelProcess() }
     }
 }

@@ -166,11 +166,16 @@ public final class PeriodPicker {
     }
 
     private void choose(Runnable action) {
+        close();
+        action.run();
+    }
+
+    /** The window under it is gone. */
+    void close() {
         for (int i = sheets.size() - 1; i >= 0; i--) {
             sheets.get(i).dismiss();
         }
         sheets.clear();
-        action.run();
     }
 
     /** @param onDone gives what is chosen, or null if there is something to change first; null if there is no button */

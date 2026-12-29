@@ -23,6 +23,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.TypefaceSpan;
+import org.telegram.ui.EmptyBaseFragment;
 import org.telegram.ui.ProfileActivity;
 
 import java.util.ArrayList;
@@ -44,7 +45,7 @@ import tw.nekomimi.nekogram.NekoConfig;
  * the conversation around it, and what a search finds about it in the rest of the chat, see {@link ChatSearch}.
  * Also tells what an article of the instant view says.
  */
-public final class MessageExplainer {
+public final class MessageExplainer implements AiWindow.Owner {
 
     // of the message and its article: a long read, and not a book
     private static final int MAX_CHARS = 100000;
@@ -118,6 +119,7 @@ public final class MessageExplainer {
     private static final int MAX_SHOWN_PART = 150;
 
     private final int account;
+    private final String key;
     private final String title;
     private final String language;
     private final String selfName;
@@ -142,6 +144,8 @@ public final class MessageExplainer {
     // what an article says, the first question about it; a message has only the questions of the user
     private final Question explanation = new Question("");
     private AiClient.Target target;
+    // the one that the settings named
+    private AiClient.Target chosen;
     // what has to be loaded first, null when it is
     private MessageObject voice;
     private String articleUrl;
@@ -163,9 +167,12 @@ public final class MessageExplainer {
     // what has not worked, under the text all the time
     private String warning = "";
 
-    // null while the explanation is kept without a window
+    // null while there is no view: the explanation is kept without a window, or the window is folded
     private BaseFragment fragment;
-    private SummaryBottomSheet sheet;
+    // null if there is no window, open or folded
+    private AiWindow window;
+    // has been answered while the window was folded
+    private Question unseen;
     // a tap in the window opens another screen
     private boolean leaves;
     // the dialog about the search of the web was closed without an answer: this window goes without it
@@ -182,6 +189,7 @@ public final class MessageExplainer {
     private ChatSearch search;
 
     static void forgetUser(long user) {
+        // the windows are closed by UnreadSummaryHelper.forgetUser
         kept.keySet().removeIf(key -> key.startsWith(user + "|"));
     }
 
@@ -219,18 +227,33 @@ public final class MessageExplainer {
         if (!UnreadSummaryHelper.checkReady(fragment, target)) {
             return;
         }
-        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), message.getDialogId() + "|" + message.getId() + "|" + message.messageOwner.edit_date + "|" + selected + "|" + target.key);
-        var explainer = kept.get(key);
+        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), message.getDialogId() + "|" + message.getId() + "|" + message.messageOwner.edit_date + "|" + selected);
+        if (openFolded(fragment, key)) {
+            return;
+        }
+        // a folded window goes on with another model, and what was closed is asked again
+        var keptKey = key + "|" + target.key;
+        var explainer = kept.get(keptKey);
         if (explainer == null || explainer.questions.isEmpty()) {
-            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, message, messages, topicId, selected);
-            kept.put(key, explainer);
+            explainer = new MessageExplainer(fragment.getCurrentAccount(), key, target, message, messages, topicId, selected);
+            kept.put(keptKey, explainer);
         }
         explainer.open(fragment);
     }
 
-    private MessageExplainer(int account, AiClient.Target target, MessageObject source, List<MessageObject> messages, long topicId, String selected) {
+    private static boolean openFolded(BaseFragment fragment, String key) {
+        var folded = AiTabs.find(key);
+        if (folded != null) {
+            folded.open(fragment);
+        }
+        return folded != null;
+    }
+
+    private MessageExplainer(int account, String key, AiClient.Target target, MessageObject source, List<MessageObject> messages, long topicId, String selected) {
         this.account = account;
+        this.key = key;
         this.target = target;
+        chosen = target;
         this.topicId = topicId;
         message.selected = selected.trim();
         var controller = MessagesController.getInstance(account);
@@ -280,18 +303,26 @@ public final class MessageExplainer {
         if (!UnreadSummaryHelper.checkReady(fragment, target)) {
             return;
         }
-        var key = UnreadSummaryHelper.getKey(fragment.getCurrentAccount(), "article|" + page.url + "|" + page.hash + "|" + target.key);
-        var explainer = kept.get(key);
+        // the screen of the articles is made once and keeps the account of that time
+        int account = fragment instanceof EmptyBaseFragment ? UserConfig.selectedAccount : fragment.getCurrentAccount();
+        var key = UnreadSummaryHelper.getKey(account, "article|" + page.url + "|" + page.hash);
+        if (openFolded(fragment, key)) {
+            return;
+        }
+        var keptKey = key + "|" + target.key;
+        var explainer = kept.get(keptKey);
         if (explainer == null || explainer.explanation.answer == null) {
-            explainer = new MessageExplainer(fragment.getCurrentAccount(), target, page);
-            kept.put(key, explainer);
+            explainer = new MessageExplainer(account, key, target, page);
+            kept.put(keptKey, explainer);
         }
         explainer.open(fragment);
     }
 
-    private MessageExplainer(int account, AiClient.Target target, TLRPC.WebPage page) {
+    private MessageExplainer(int account, String key, AiClient.Target target, TLRPC.WebPage page) {
         this.account = account;
+        this.key = key;
         this.target = target;
+        chosen = target;
         date = 0;
         dialogId = 0;
         topicId = 0;
@@ -435,12 +466,41 @@ public final class MessageExplainer {
         }
     }
 
+    private int getHeading() {
+        return message.isArticle() ? R.string.AiArticle : message.selected.isEmpty() ? R.string.AiAskMessage : R.string.AiExplainAsk;
+    }
+
     /** @return false if the screen cannot show it yet */
     private boolean open(BaseFragment fragment) {
+        if (window != null) {
+            // it would stop the new one when it goes
+            window.close();
+        }
         ExchangeRates.refresh();
+        unseen = null;
+        int scroll = shownScroll;
+        window = new AiWindow(this, account, key, LocaleController.getString(getHeading()), title, noforwards);
+        if (!window.show(fragment)) {
+            window = null;
+            return false;
+        }
+        if (explanation.answer != null || !message.isArticle()) {
+            // a message waits for a question, or for the button
+            present(null);
+            if (scroll > 0) {
+                window.getView().setTextScroll(scroll);
+            }
+        } else {
+            start();
+        }
+        return true;
+    }
+
+    @Override
+    public SummaryBottomSheet create(BaseFragment fragment) {
+        this.fragment = fragment;
         boolean article = message.isArticle();
-        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(article ? R.string.AiArticle : message.selected.isEmpty() ? R.string.AiAskMessage : R.string.AiExplainAsk), title);
-        created.setOnDismissListener((Runnable) () -> close(created));
+        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(getHeading()), title);
         created.setNoforwards(noforwards);
         created.setOnAgain(article ? this::again : null, () -> !questions.isEmpty());
         created.setOnStop(() -> {
@@ -451,22 +511,48 @@ public final class MessageExplainer {
         });
         created.setOnAsk(LocaleController.getString(article ? R.string.AiArticleAskHint : message.selected.isEmpty() ? R.string.AiAskChatHint : R.string.AiExplainAskPart), this::ask);
         created.setKnownLinks(this::isKnownLink);
-        this.fragment = fragment;
-        sheet = created;
-        int scroll = shownScroll;
-        if (fragment.showDialog(created) == null) {
-            close(created);
-            return false;
-        } else if (explanation.answer != null || !article) {
-            // a message waits for a question, or for the button
-            present(null);
-            if (scroll > 0) {
-                created.setTextScroll(scroll);
-            }
-        } else {
-            start();
+        return created;
+    }
+
+    @Override
+    public boolean isEmpty() {
+        // the question that waits for the dialog about the web is asked when that is closed
+        return questions.isEmpty() && explanation.answer == null && !webAsking;
+    }
+
+    @Override
+    public void onFolded() {
+        fragment = null;
+        leaves = false;
+    }
+
+    @Override
+    public void onClosed() {
+        var closed = window;
+        cancel();
+        if (asking != null) {
+            asking.error = LocaleController.getString(R.string.AiAskStopped);
+            asking = null;
         }
-        return true;
+        shownScroll = closed.getTextScroll();
+        if (leaves || closed.isLinkOpened()) {
+            var from = fragment;
+            UnreadSummaryHelper.watchLeaving(from, new UnreadSummaryHelper.Returning() {
+                @Override
+                public boolean isOpen() {
+                    return window != null;
+                }
+
+                @Override
+                public boolean reopen() {
+                    return open(from);
+                }
+            });
+        }
+        leaves = false;
+        window = null;
+        fragment = null;
+        files = null;
     }
 
     /** Any other link is a mistake of the model, or a trick of a message. */
@@ -492,36 +578,6 @@ public final class MessageExplainer {
             }
         }
         return AiLinks.isKnown(url, message.text) || AiLinks.isKnown(url, message.article);
-    }
-
-    private void close(SummaryBottomSheet closed) {
-        if (sheet != closed) {
-            return;
-        }
-        cancel();
-        if (asking != null) {
-            asking.error = LocaleController.getString(R.string.AiAskStopped);
-            asking = null;
-        }
-        shownScroll = sheet.getTextScroll();
-        if (leaves || sheet.isLinkOpened()) {
-            var from = fragment;
-            UnreadSummaryHelper.watchLeaving(from, new UnreadSummaryHelper.Returning() {
-                @Override
-                public boolean isOpen() {
-                    return MessageExplainer.this.fragment != null;
-                }
-
-                @Override
-                public boolean reopen() {
-                    return open(from);
-                }
-            });
-        }
-        leaves = false;
-        sheet = null;
-        fragment = null;
-        files = null;
     }
 
     private void cancel() {
@@ -555,7 +611,12 @@ public final class MessageExplainer {
         explanation.answer = null;
         blind = false;
         forgetLost();
-        sheet.setAsking(false);
+        window.setAsking(false);
+        retry();
+    }
+
+    private void retry() {
+        renewTarget();
         start();
     }
 
@@ -579,25 +640,25 @@ public final class MessageExplainer {
     /** A question is answered below what is already in the window: only its line changes. */
     private void showProgress(String status) {
         if (asking == null) {
-            sheet.showLoading(status);
+            window.showLoading(status);
             return;
         }
         String last = asking.status;
         asking.status = status;
-        if (last == null || !sheet.replaceText(last, status)) {
+        if (last == null || !window.replaceText(last, status)) {
             present(null);
         }
     }
 
     private void showError(String error) {
         if (asking == null) {
-            sheet.showError(error, this::start);
+            window.showError(error, this::retry);
             return;
         }
         var question = asking;
         question.error = error;
         asking = null;
-        sheet.setAsking(false);
+        window.setAsking(false);
         present(question);
     }
 
@@ -688,9 +749,10 @@ public final class MessageExplainer {
     }
 
     private void ask(String text) {
-        if (asking != null || sheet == null || explanation.answer == null && message.isArticle()) {
+        if (asking != null || window == null || explanation.answer == null && message.isArticle()) {
             return;
         }
+        renewTarget();
         if (chooseWeb(() -> ask(text))) {
             return;
         }
@@ -701,9 +763,10 @@ public final class MessageExplainer {
 
     /** The button of the window: what the message means. */
     private void explain() {
-        if (asking != null || sheet == null || isExplained()) {
+        if (asking != null || window == null || isExplained()) {
             return;
         }
+        renewTarget();
         if (chooseWeb(this::explain)) {
             return;
         }
@@ -731,8 +794,8 @@ public final class MessageExplainer {
             return false;
         }
         webAsking = true;
-        var from = fragment;
-        var dialog = new AlertDialog.Builder(sheet.getContext(), from == null ? null : from.getResourceProvider())
+        var view = window.getView();
+        var dialog = new AlertDialog.Builder(view.getContext(), view.getResourcesProvider())
                 .setTitle(LocaleController.getString(R.string.AiWebSearch))
                 .setMessage(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AiWebSearchAsk, target.getTitle())))
                 .setPositiveButton(LocaleController.getString(R.string.AiWebSearchAllow), (d, which) -> NekoConfig.setAiWebSearch(true))
@@ -743,8 +806,19 @@ public final class MessageExplainer {
             webSkipped = !NekoConfig.aiWebSearchAsked;
             then.run();
         });
-        dialog.show();
+        view.showChild(dialog);
         return true;
+    }
+
+    /** The next answer comes from the model that the settings name now, also in a window that was folded for a long time. */
+    private void renewTarget() {
+        var now = message.isArticle() ? AiClient.getTarget(NekoConfig.AI_CHATS_CHANNELS) : UnreadSummaryHelper.getTarget(MessagesController.getInstance(account), dialogId);
+        if (!now.isSame(chosen)) {
+            target = chosen = now;
+            blind = false;
+            // as many of them, and as large, as the model takes
+            files = null;
+        }
     }
 
     private boolean isExplained() {
@@ -757,9 +831,10 @@ public final class MessageExplainer {
     }
 
     private void ask(Question question) {
-        if (asking != null || sheet == null) {
+        if (asking != null || window == null) {
             return;
         }
+        renewTarget();
         asking = question;
         question.error = null;
         if (question.found != null && question.found.isEmpty()) {
@@ -769,7 +844,7 @@ public final class MessageExplainer {
         question.status = getStatus(R.string.AiExplainAnswering);
         // if it has not worked before
         ExchangeRates.refresh();
-        sheet.setAsking(true);
+        window.setAsking(true);
         present(question);
         // the voice message or the pictures can still be unknown
         start();
@@ -861,8 +936,8 @@ public final class MessageExplainer {
                 if (protect && !noforwards) {
                     // the answer tells what they say
                     noforwards = true;
-                    if (sheet != null) {
-                        sheet.setNoforwards(true);
+                    if (window != null) {
+                        window.setNoforwards();
                     }
                 }
                 question.found = merged;
@@ -1053,12 +1128,12 @@ public final class MessageExplainer {
                 } else {
                     var text = new SpannableStringBuilder(question.error);
                     appendPlanUsage(text, question);
-                    sheet.showError(text, this::start);
+                    window.showError(text, this::retry);
                 }
                 return;
             }
             asking = null;
-            sheet.setAsking(false);
+            window.setAsking(false);
             present(question);
         });
     }
@@ -1083,6 +1158,24 @@ public final class MessageExplainer {
 
     /** @param scrollTo the question to show, null to stay */
     private void present(Question scrollTo) {
+        window.setResult();
+        if (fragment == null) {
+            unseen = scrollTo != null ? scrollTo : unseen;
+            return;
+        }
+        render(scrollTo);
+    }
+
+    @Override
+    public boolean render() {
+        var scrollTo = unseen;
+        unseen = null;
+        render(scrollTo);
+        return scrollTo != null;
+    }
+
+    private void render(Question scrollTo) {
+        var view = window.getView();
         var text = new SpannableStringBuilder();
         boolean article = message.isArticle();
         // what is asked about; a voice message has no words before the first question
@@ -1122,9 +1215,9 @@ public final class MessageExplainer {
                 appendNote(text, question);
             }
         }
-        sheet.setCopyable(answered);
+        view.setCopyable(answered);
         boolean explains = !article && !isExplained();
-        sheet.showResult(text, warning, explains ? LocaleController.getString(R.string.AiExplain) : null, explains ? this::explain : null, offset);
+        view.showResult(text, warning, explains ? LocaleController.getString(R.string.AiExplain) : null, explains ? this::explain : null, offset);
     }
 
     private void appendNote(SpannableStringBuilder text, Question question) {
@@ -1156,7 +1249,7 @@ public final class MessageExplainer {
                 UnreadSummaryHelper.appendTimes(text, messages, now, null, this::openMessage);
                 text.setSpan(new SummaryBottomSheet.ActionSpan(false, () -> {
                     if (fragment != null) {
-                        UnreadSummaryHelper.showSources(fragment, line.text, messages, noforwards, now, this::getSenderName, this::openMessage);
+                        UnreadSummaryHelper.showSources(fragment, window.getView(), line.text, messages, noforwards, now, this::getSenderName, this::openMessage);
                     }
                 }), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
@@ -1166,9 +1259,10 @@ public final class MessageExplainer {
 
     /** The pages of the web that the provider names for the answer: each opens after its address is shown in full. */
     private void appendSources(SpannableStringBuilder text, Question question) {
-        if (question.sources.isEmpty() || fragment == null) {
+        if (question.sources.isEmpty()) {
             return;
         }
+        var view = window.getView();
         text.append("\n");
         SummaryBottomSheet.appendGray(text, LocaleController.getString(R.string.AiWebSources), 13, fragment.getResourceProvider());
         boolean first = true;
@@ -1180,11 +1274,7 @@ public final class MessageExplainer {
             SummaryBottomSheet.appendGray(text, first ? " " : " · ", 13, fragment.getResourceProvider());
             first = false;
             int start = text.length();
-            SummaryBottomSheet.appendAction(text, title.length() > MAX_SOURCE_TITLE ? title.substring(0, MAX_SOURCE_TITLE).trim() + "…" : title, () -> {
-                if (sheet != null) {
-                    sheet.openLink(source.url);
-                }
-            });
+            SummaryBottomSheet.appendAction(text, title.length() > MAX_SOURCE_TITLE ? title.substring(0, MAX_SOURCE_TITLE).trim() + "…" : title, () -> view.openLink(source.url));
             text.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(SummaryBottomSheet.getTextSize(13))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
@@ -1218,33 +1308,34 @@ public final class MessageExplainer {
         var from = fragment;
         if (from != null && UnreadSummaryHelper.hasProfile(from, id)) {
             leaves = true;
-            sheet.dismiss();
+            window.hide();
             from.presentFragment(ProfileActivity.of(id));
         }
     }
 
     /**
-     * Shows a message that the answer comes from. In the chat that is open the window closes, and the button that goes
-     * down leads back to the message that was asked about: the answers are there again when it is asked about once more.
+     * Shows a message that the answer comes from. In the chat that is open the button that goes down leads back to the
+     * message that was asked about. The window goes into the bar; without one the answers are there again when it is asked
+     * about once more.
      */
     private void openMessage(SummaryPrompt.Entry entry) {
         var from = fragment;
-        if (from == null || sheet == null) {
+        if (from == null) {
             return;
         }
-        if (from instanceof ChatActivity chat && chat.getDialogId() == dialogId && chat.getChatMode() == 0 && (chat.isTopic ? chat.getTopicId() == entry.topicId : !chat.isThreadChat())) {
-            sheet.dismiss();
-            chat.scrollToMessageId(entry.id, about.id, true, 0, true, 0);
+        if (UnreadSummaryHelper.isChat(from, dialogId, entry.topicId)) {
+            window.hide();
+            ((ChatActivity) from).scrollToMessageId(entry.id, about.id, true, 0, true, 0);
             return;
         }
         leaves = true;
-        sheet.dismiss();
+        window.hide();
         UnreadSummaryHelper.openMessage(from, dialogId, entry.topicId, entry.id);
     }
 
     private void appendPlanUsage(SpannableStringBuilder text, Question question) {
         if (question.planLimit) {
-            SummaryBottomSheet.appendPlanUsage(text, fragment);
+            SummaryBottomSheet.appendPlanUsage(text);
         }
     }
 }

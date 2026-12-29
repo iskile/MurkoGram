@@ -28,6 +28,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int modelsRow = rowId++;
     private final int digestsRow = rowId++;
     private final int watchesRow = rowId++;
+    private final int windowTabsRow = rowId++;
 
     private final int volumeRow = rowId++;
     private final int languageRow = rowId++;
@@ -68,6 +69,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextSettingsCellFactory.of(digestsRow, LocaleController.getString(R.string.AiDigests), getCount(DailyDigest.getDigests(currentAccount).size())).slug("aiDigests"));
         items.add(TextSettingsCellFactory.of(watchesRow, LocaleController.getString(R.string.AiWatches), getCount(Watcher.getWatches(currentAccount).size())).slug("aiWatches"));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiModelsAbout)));
+        items.add(UItem.asCheck(windowTabsRow, LocaleController.getString(R.string.AiWindowTabs)).slug("aiWindowTabs").setChecked(NekoConfig.aiWindowTabs));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiWindowTabsAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiSummary)));
         items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
@@ -123,6 +126,12 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             item.checked = NekoConfig.aiSummarySkipMuted;
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipMuted);
+            }
+        } else if (id == windowTabsRow) {
+            NekoConfig.toggleAiWindowTabs();
+            item.checked = NekoConfig.aiWindowTabs;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiWindowTabs);
             }
         } else if (id == skipAdsRow) {
             NekoConfig.toggleAiSummarySkipAds();

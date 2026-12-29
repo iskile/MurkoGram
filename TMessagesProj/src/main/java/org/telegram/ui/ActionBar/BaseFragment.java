@@ -668,6 +668,7 @@ public abstract class BaseFragment {
                 sheetsStack.remove(i);
             }
         }
+        if (visibleDialog instanceof tw.nekomimi.nekogram.summary.SummaryBottomSheet) dismissCurrentDialog(); // fork: the window folds or closes with its screen
     }
 
     public boolean needDelayOpenAnimation() {
@@ -877,7 +878,8 @@ public abstract class BaseFragment {
     }
 
     public boolean dismissDialogOnPause(Dialog dialog) {
-        return true;
+        // fork: an answer of the AI is still being received, or read, when the app comes back from the background
+        return !(dialog instanceof tw.nekomimi.nekogram.summary.SummaryBottomSheet && !LaunchActivity.isResumed);
     }
 
     public boolean canBeginSlide() {

@@ -106,6 +106,7 @@ public class BottomSheetTabs extends FrameLayout {
                 ((ChatActivity) lastFragment).getChatActivityEnterView().hidePopup(true, false);
             }
         }
+        if (tw.nekomimi.nekogram.summary.AiTabs.open(tab)) return; // fork: a window of the AI opens itself
         if (tab.articleViewer != null) {
             BaseFragment fragment = actionBarLayout.getSheetFragment();
             final ArticleViewer articleViewer = tab.articleViewer;

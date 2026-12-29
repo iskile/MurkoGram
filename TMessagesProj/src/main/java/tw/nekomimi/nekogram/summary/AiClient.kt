@@ -108,6 +108,9 @@ object AiClient {
         @JvmField
         val key: String = "$provider|${config?.baseUrl?.trim().orEmpty()}|${model.trim()}"
 
+        /** The same model would answer, and with the same key of the account. */
+        fun isSame(other: Target) = key == other.key && config?.apiKey == other.config?.apiKey
+
         /** The model on the device or the host the messages are sent to, to show it to the user. */
         val destination: String
             get() = config?.let { AiProtocol.destination(it) } ?: when {

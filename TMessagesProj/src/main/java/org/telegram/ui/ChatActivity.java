@@ -367,7 +367,6 @@ import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
 import tw.nekomimi.nekogram.settings.NekoWatchSettingsActivity;
 import tw.nekomimi.nekogram.summary.MessageExplainer;
 import tw.nekomimi.nekogram.summary.OriginalFinder;
-import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.TagWatch;
 import tw.nekomimi.nekogram.summary.Period;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
@@ -15320,8 +15319,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public boolean dismissDialogOnPause(Dialog dialog) {
-        // a summary is still being received, or read, when the app comes back from the background
-        return dialog != chatAttachAlert && dialog != chatThemeBottomSheet && !(dialog instanceof BotWebViewSheet) && !(dialog instanceof SummaryBottomSheet && !LaunchActivity.isResumed) && super.dismissDialogOnPause(dialog);
+        return dialog != chatAttachAlert && dialog != chatThemeBottomSheet && !(dialog instanceof BotWebViewSheet) && super.dismissDialogOnPause(dialog);
     }
 
     int waitingForWebpageId;
@@ -18916,7 +18914,12 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
-    private void startUnreadSummary(int afterId, boolean again, Period period) {
+    /** For a summary of this chat that is opened from the bar: the screen knows where the unread messages began. */
+    public UnreadSummaryHelper.Starter getSummaryStarter() {
+        return this::startUnreadSummary;
+    }
+
+    private void startUnreadSummary(BaseFragment on, int afterId, boolean again, Period period) {
         if (!isUnreadSummaryAvailable()) {
             return;
         }

@@ -28,7 +28,7 @@ import java.util.Map;
  * Looks for the post that a message was copied from: in the chats of the user and, if it is not there, in all public
  * channels. The second search belongs to Telegram Premium and has a few free tries a day; stars are never spent.
  */
-public final class OriginalFinder {
+public final class OriginalFinder implements AiWindow.Owner {
 
     private static final int LIMIT = 50;
     private static final int MAX_SHOWN = 10;
@@ -44,8 +44,9 @@ public final class OriginalFinder {
     private final List<String> queries;
     // by chats
     private final Map<Long, Copy> copies = new HashMap<>();
+    // null while the window is folded
     private BaseFragment fragment;
-    private SummaryBottomSheet sheet;
+    private AiWindow window;
     private boolean leaves;
     private int shownScroll;
     private int requestToken;
@@ -72,26 +73,35 @@ public final class OriginalFinder {
     }
 
     public static void find(BaseFragment fragment, MessageObject message) {
-        if (fragment.getParentActivity() != null) {
-            new OriginalFinder(fragment.getCurrentAccount(), message).open(fragment);
+        if (fragment.getParentActivity() == null) {
+            return;
         }
+        int account = fragment.getCurrentAccount();
+        var folded = AiTabs.find(getKey(account, message));
+        if (folded != null) {
+            folded.open(fragment);
+        } else {
+            new OriginalFinder(account, message).open(fragment);
+        }
+    }
+
+    private static String getKey(int account, MessageObject message) {
+        return UnreadSummaryHelper.getKey(account, "original|" + message.getDialogId() + "|" + message.getId());
     }
 
     /** @return false if the screen cannot show it yet */
     private boolean open(BaseFragment fragment) {
-        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.FindOriginal), getSnippet(text));
-        created.setOnDismissListener((Runnable) () -> close(created));
-        this.fragment = fragment;
-        sheet = created;
+        var controller = MessagesController.getInstance(account);
         int scroll = shownScroll;
-        if (fragment.showDialog(created) == null) {
-            close(created);
+        window = new AiWindow(this, account, getKey(account, message), LocaleController.getString(R.string.FindOriginal), UnreadSummaryHelper.getDialogTitle(controller, message.getDialogId()), isProtected());
+        if (!window.show(fragment)) {
+            window = null;
             return false;
         }
         if (searched) {
             present();
             if (scroll > 0) {
-                created.setTextScroll(scroll);
+                window.getView().setTextScroll(scroll);
             }
         } else {
             searchChats(0);
@@ -99,21 +109,43 @@ public final class OriginalFinder {
         return true;
     }
 
-    private void close(SummaryBottomSheet closed) {
-        if (sheet != closed) {
-            return;
-        }
+    @Override
+    public SummaryBottomSheet create(BaseFragment fragment) {
+        this.fragment = fragment;
+        var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.FindOriginal), getSnippet(text));
+        created.setNoforwards(isProtected());
+        return created;
+    }
+
+    /** The window can be on another screen than the chat, which would not protect it. */
+    private boolean isProtected() {
+        return message.messageOwner.noforwards || MessagesController.getInstance(account).isPeerNoForwards(message.getDialogId());
+    }
+
+    @Override
+    public boolean isEmpty() {
+        return copies.isEmpty();
+    }
+
+    @Override
+    public void onFolded() {
+        fragment = null;
+        leaves = false;
+    }
+
+    @Override
+    public void onClosed() {
         if (requestToken != 0) {
             ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
             requestToken = 0;
         }
-        shownScroll = sheet.getTextScroll();
+        shownScroll = window.getTextScroll();
         if (leaves) {
             var from = fragment;
             UnreadSummaryHelper.watchLeaving(from, new UnreadSummaryHelper.Returning() {
                 @Override
                 public boolean isOpen() {
-                    return OriginalFinder.this.fragment != null;
+                    return window != null;
                 }
 
                 @Override
@@ -123,15 +155,14 @@ public final class OriginalFinder {
             });
         }
         leaves = false;
-        sheet = null;
+        window = null;
         fragment = null;
     }
 
-
     private void send(TLObject request, Utilities.Callback2<TLObject, TLRPC.TL_error> callback) {
-        var asked = sheet;
+        var asked = window;
         requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (sheet == asked && sheet != null) {
+            if (window == asked && window != null) {
                 requestToken = 0;
                 callback.run(response, error);
             }
@@ -148,7 +179,7 @@ public final class OriginalFinder {
             }
             return;
         }
-        sheet.showLoading(LocaleController.getString(R.string.FindOriginalChats));
+        window.showLoading(LocaleController.getString(R.string.FindOriginalChats));
         var request = new TLRPC.TL_messages_searchGlobal();
         request.q = queries.get(index);
         request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
@@ -172,9 +203,9 @@ public final class OriginalFinder {
             return;
         }
         if (copies.isEmpty()) {
-            sheet.showLoading(LocaleController.getString(R.string.FindOriginalPublic));
+            window.showLoading(LocaleController.getString(R.string.FindOriginalPublic));
         } else {
-            sheet.showMoreLoading(LocaleController.getString(R.string.FindOriginalPublic));
+            window.showMoreLoading(LocaleController.getString(R.string.FindOriginalPublic));
         }
         String query = queries.get(publicIndex);
         var check = new TLRPC.TL_channels_checkSearchPostsFlood();
@@ -251,6 +282,15 @@ public final class OriginalFinder {
     }
 
     private void present() {
+        window.setResult();
+        if (fragment != null) {
+            render();
+        }
+    }
+
+    @Override
+    public boolean render() {
+        var view = window.getView();
         var sorted = new ArrayList<>(copies.values());
         sorted.sort((a, b) -> a.date != b.date ? Integer.compare(a.date, b.date) : Long.compare(b.dialogId, a.dialogId));
         var result = new SpannableStringBuilder();
@@ -274,10 +314,11 @@ public final class OriginalFinder {
         }
         boolean isPremium = UserConfig.getInstance(account).isPremium();
         String more = isPremium && publicIndex < queries.size() ? LocaleController.getString(publicIndex == 0 ? R.string.FindOriginalPublicButton : R.string.FindOriginalPublicMore) : null;
-        sheet.setCopyable(false);
+        view.setCopyable(false);
         String failed = LocaleController.getString(R.string.FindOriginalFailed);
         String about = isPremium ? note : LocaleController.getString(R.string.FindOriginalPremium);
-        sheet.showResult(result, !answered && (!isPremium || note.equals(failed)) ? "" : about, more, this::searchPublic, -1);
+        view.showResult(result, !answered && (!isPremium || note.equals(failed)) ? "" : about, more, this::searchPublic, -1);
+        return false;
     }
 
     private static void appendBold(SpannableStringBuilder result, String heading) {
@@ -294,7 +335,7 @@ public final class OriginalFinder {
             var from = fragment;
             if (from != null) {
                 leaves = true;
-                sheet.dismiss();
+                window.hide();
                 UnreadSummaryHelper.openMessage(from, copy.dialogId, 0, copy.id);
             }
         };

@@ -7144,6 +7144,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
 
     @Override
     protected void onDestroy() {
+        if (instance == this) tw.nekomimi.nekogram.summary.AiTabs.minimiseShown(); // fork: the windows of the AI outlive the activity in the bar
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MonetHelper.unregisterReceiver(this);
         }
@@ -9449,6 +9450,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     }
 
     public static void dismissAllWeb() {
+        tw.nekomimi.nekogram.summary.AiTabs.minimiseShown(); // fork: the windows of the AI make room for a new screen too
         BaseFragment lastFragment = getSafeLastFragment();
         if (lastFragment == null) return;
 

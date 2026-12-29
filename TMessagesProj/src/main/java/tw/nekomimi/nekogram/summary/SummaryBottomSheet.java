@@ -2,6 +2,7 @@ package tw.nekomimi.nekogram.summary;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -20,6 +21,7 @@ import android.text.util.Linkify;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -64,6 +66,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private final ImageView copyButton;
     private boolean copyable = true;
     private final ImageView againButton;
+    private final ImageView foldButton;
     // about the messages that came after the summary
     private final TextView newerView;
     private CharSequence newer;
@@ -88,6 +91,11 @@ public class SummaryBottomSheet extends BottomSheet {
     private Runnable againAction;
     private Runnable continueAction;
     private Runnable stopAction;
+    private Runnable closeAction = this::dismiss;
+    // null if there is no bar for the window
+    private Runnable foldAction;
+    // closes what is shown over this window
+    private Runnable child;
     private boolean noforwards;
     private boolean linkOpened;
     private boolean hasMore;
@@ -242,9 +250,17 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     /** The limit of the ChatGPT plan is used up: where to look when it is renewed. */
-    static void appendPlanUsage(SpannableStringBuilder text, BaseFragment fragment) {
+    static void appendPlanUsage(SpannableStringBuilder text) {
         text.append("\n");
-        appendAction(text, R.string.ChatGptUsage, () -> Browser.openUrlInSystemBrowser(fragment.getParentActivity(), ChatGptProtocol.USAGE_URL));
+        int start = text.length();
+        text.append(LocaleController.getString(R.string.ChatGptUsage));
+        // the text can be older than the screen that shows it
+        text.setSpan(new ActionSpan(true, null) {
+            @Override
+            public void onClick(View widget) {
+                Browser.openUrlInSystemBrowser(widget.getContext(), ChatGptProtocol.USAGE_URL);
+            }
+        }, start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     /**
@@ -310,7 +326,11 @@ public class SummaryBottomSheet extends BottomSheet {
         headerLayout.addView(copyButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
         againButton = createHeaderButton(R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain));
         againButton.setOnClickListener(v -> again());
-        headerLayout.addView(againButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL, 6, 0, 10, 0));
+        headerLayout.addView(againButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL, 6, 0, 0, 0));
+        foldButton = createHeaderButton(R.drawable.arrow_more, LocaleController.getString(R.string.AiWindowFold));
+        foldButton.setOnClickListener(v -> run(foldAction));
+        headerLayout.addView(foldButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
+        headerLayout.addView(new View(context), LayoutHelper.createLinear(10, 40));
         linearLayout.addView(headerLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
 
         subtitleView = TextHelper.makeTextView(context, 14, Theme.key_dialogTextGray2, false, resourcesProvider);
@@ -533,7 +553,8 @@ public class SummaryBottomSheet extends BottomSheet {
         } else if (continueAction != null) {
             setButton(!hasMore, R.string.AiSummaryContinue, continueAction);
         } else {
-            setButton(!hasMore, R.string.AiSummaryHide, this::closeByUser);
+            // an empty window does not go into the bar, unless the arrow is tapped
+            setButton(!hasMore, R.string.AiSummaryHide, foldAction != null ? this::dismiss : this::closeByUser);
         }
     }
 
@@ -541,6 +562,43 @@ public class SummaryBottomSheet extends BottomSheet {
         if (action != null) {
             action.run();
         }
+    }
+
+    /** @param action is behind "Cancel" and "Close" */
+    void setOnClose(Runnable action) {
+        closeAction = action;
+    }
+
+    /** @param action puts the window into the bar with the mini apps, null if it cannot be there */
+    void setOnFold(Runnable action) {
+        foldAction = action;
+        foldButton.setVisibility(action != null ? View.VISIBLE : View.GONE);
+    }
+
+    /** Shows it over this window. It goes together with it: the action of a question needs the window. */
+    void showChild(Dialog dialog) {
+        setChild(() -> {
+            if (dialog.isShowing()) {
+                dialog.dismiss();
+            }
+        });
+        dialog.show();
+    }
+
+    void setChild(Runnable dismiss) {
+        child = dismiss;
+    }
+
+    void dismissChild() {
+        var dismiss = child;
+        child = null;
+        run(dismiss);
+    }
+
+    /** What is under the finger while the window leaves does nothing: nobody is there to do it. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        return isDismissed() || super.dispatchTouchEvent(event);
     }
 
     private void copy() {
@@ -579,7 +637,7 @@ public class SummaryBottomSheet extends BottomSheet {
 
     private void closeByUser() {
         linkOpened = false;
-        dismiss();
+        closeAction.run();
     }
 
     /** The user has tapped a link in the text: a screen that opens closes the sheet. */
@@ -603,12 +661,12 @@ public class SummaryBottomSheet extends BottomSheet {
                 action.run();
                 return;
             }
-            new AlertDialog.Builder(getContext(), resourcesProvider)
+            showChild(new AlertDialog.Builder(getContext(), resourcesProvider)
                     .setTitle(LocaleController.getString(R.string.AiSummaryAgain))
                     .setMessage(LocaleController.getString(R.string.AiSummaryAgainConfirm))
                     .setPositiveButton(LocaleController.getString(R.string.AiSummaryAgain), (dialog, which) -> action.run())
                     .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                    .show();
+                    .create());
         };
     }
 
@@ -629,17 +687,37 @@ public class SummaryBottomSheet extends BottomSheet {
         continueAction = action;
     }
 
-    public int getTextScroll() {
-        return scrollView.getScrollY();
+    /** The question that is not sent yet. */
+    String getTyped() {
+        return askField.getText() == null ? "" : askField.getText().toString();
     }
 
-    /** For a sheet that is not shown yet: the text has no height before the first layout. */
-    public void setTextScroll(int scroll) {
+    void setTyped(String text) {
+        askField.setText(text);
+        askField.setSelection(askField.length());
+    }
+
+    /** The offset in the text of the line at the top: another screen can break the lines in other places. */
+    public int getTextScroll() {
+        var layout = textView.getLayout();
+        int top = scrollView.getScrollY() - textView.getPaddingTop();
+        return scrollView.getVisibility() != View.VISIBLE || layout == null || top <= 0 ? 0 : layout.getLineStart(layout.getLineForVertical(top));
+    }
+
+    /**
+     * For a sheet that is not shown yet: the text has no height before the first layout.
+     *
+     * @param offset see {@link #getTextScroll}
+     */
+    public void setTextScroll(int offset) {
         scrollView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View view, int left, int top, int right, int bottom, int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                if (textView.getHeight() > 0) {
+                var layout = textView.getLayout();
+                if (textView.getHeight() > 0 && layout != null) {
                     view.removeOnLayoutChangeListener(this);
+                    int line = layout.getLineForOffset(Math.min(offset, layout.getText().length()));
+                    int scroll = line == 0 ? 0 : textView.getPaddingTop() + layout.getLineTop(line);
                     view.post(() -> view.scrollTo(0, scroll));
                 }
             }

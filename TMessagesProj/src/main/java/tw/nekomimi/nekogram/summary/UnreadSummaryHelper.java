@@ -120,16 +120,17 @@ public class UnreadSummaryHelper {
         }
     };
 
-    /** The screen that a summary belongs to: it knows what is unread there. */
+    /** Knows what there is to summarize. */
     public interface Starter {
         /**
          * Makes a new summary.
          *
+         * @param on      the screen that shows it: the last one can have been opened on another one from the bar
          * @param afterId only of the messages after this one, 0 for all the unread ones
          * @param again   the user wants another one of the same messages
          * @param period  of the messages from this time, read or not; null for the usual summary
          */
-        void start(int afterId, boolean again, Period period);
+        void start(BaseFragment on, int afterId, boolean again, Period period);
     }
 
     private record CachedAnswer(String text, long time) {
@@ -196,6 +197,8 @@ public class UnreadSummaryHelper {
         int counted;
         // nothing is left for another portion
         boolean done;
+        // this portion could not be loaded
+        boolean failed;
 
         // this portion: messages received from the server, including the ones without text
         int loaded;
@@ -371,11 +374,91 @@ public class UnreadSummaryHelper {
         }
     }
 
-    /** The same for a list of chats, see {@link #openDialogs}. */
-    public static void openDialogsPeriod(BaseFragment fragment, String list, Starter starter) {
-        if (isShown(fragment)) {
-            pickPeriod(fragment, getListKey(list), null, null, null, starter);
+    /**
+     * The same for a folder.
+     *
+     * @param folderId of the archive, or 0
+     * @param filter   the folder of the user, null for all the chats
+     * @param choose   the user chooses the time, otherwise it is about the unread messages
+     */
+    public static void openFolder(BaseFragment fragment, int folderId, MessagesController.DialogFilter filter, boolean choose) {
+        int account = fragment.getCurrentAccount();
+        // it is read again for each summary: the window can be in the bar for a day, and must not hold the screen
+        openDialogs(fragment, filter == null ? "folder" + folderId : "filter" + filter.id, () -> {
+            var controller = MessagesController.getInstance(account);
+            var dialogs = new ArrayList<>(filter == null ? controller.getDialogs(folderId) : controller.getAllDialogs());
+            if (filter != null) {
+                // it can have been changed since then, on another device too
+                var folder = controller.dialogFiltersById.get(filter.id, filter);
+                dialogs.removeIf(dialog -> !folder.includesDialog(AccountInstance.getInstance(account), dialog.id));
+            }
+            return dialogs;
+        }, filter == null || TextUtils.isEmpty(filter.name) ? LocaleController.getString(R.string.FilterAllChats) : filter.name, choose);
+    }
+
+    /** @param list tells apart the lists */
+    private static void openDialogs(BaseFragment fragment, String list, Supplier<List<TLRPC.Dialog>> dialogs, CharSequence title, boolean choose) {
+        if (!isShown(fragment)) {
+            return;
         }
+        var starter = new Starter() {
+            @Override
+            public void start(BaseFragment on, int afterId, boolean again, Period period) {
+                summarizeDialogs(on, list, null, dialogs.get(), title, period, period != null, this, again, false, 0);
+            }
+        };
+        if (choose) {
+            pickPeriod(fragment, getListKey(list), null, null, null, starter);
+        } else {
+            openDialogs(fragment, list, starter);
+        }
+    }
+
+    /**
+     * Of a chat that is not on the screen: only what is unread there now is known, not where the unread messages began
+     * before it was opened.
+     */
+    private static Starter ofChat(long dialogId, long topicId, CharSequence title) {
+        return new Starter() {
+            @Override
+            public void start(BaseFragment on, int afterId, boolean again, Period period) {
+                if (period != null) {
+                    summarizeChat(on, dialogId, topicId, title, period, this, again);
+                    return;
+                }
+                var controller = on.getMessagesController();
+                int readId = 0;
+                int newestId = 0;
+                int unread = 0;
+                if (topicId != 0) {
+                    var topic = controller.getTopicsController().findTopic(-dialogId, topicId);
+                    if (topic != null) {
+                        readId = topic.read_inbox_max_id;
+                        newestId = topic.top_message;
+                        unread = topic.unread_count;
+                    }
+                } else {
+                    var dialog = controller.dialogs_dict.get(dialogId);
+                    if (dialog != null) {
+                        readId = getReadInboxMaxId(controller, dialog);
+                        newestId = dialog.top_message;
+                        unread = dialog.unread_count;
+                    }
+                }
+                if (afterId > 0) {
+                    // what the user has read since the summary is left out, unless there is nothing else
+                    summarizeChat(on, dialogId, topicId, title, unread > 0 ? Math.max(afterId, readId) : afterId, 0, this, again);
+                    return;
+                }
+                var topics = topicId == 0 ? getUnreadTopics(controller, dialogId) : null;
+                if (topics == null) {
+                    summarizeChat(on, dialogId, topicId, title, unread > 0 ? readId : Math.max(readId, newestId), unread, this, again);
+                } else if (!summarizeTopics(on, dialogId, title, topics, this, again)) {
+                    // the read position of a forum does not follow its topics
+                    summarizeChat(on, dialogId, 0, title, 0, 0, this, again);
+                }
+            }
+        };
     }
 
     /**
@@ -383,7 +466,7 @@ public class UnreadSummaryHelper {
      * @param current what the open one is about, null for the usual one
      * @param before  closes the open one, or null
      */
-    private static void pickPeriod(BaseFragment fragment, String key, String usual, Period current, Runnable before, Starter starter) {
+    private static PeriodPicker pickPeriod(BaseFragment fragment, String key, String usual, Period current, Runnable before, Starter starter) {
         Consumer<Runnable> replace = action -> {
             if (before != null) {
                 before.run();
@@ -393,17 +476,22 @@ public class UnreadSummaryHelper {
             }
         };
         var picker = new PeriodPicker(fragment.getParentActivity(), fragment.getResourceProvider(), period -> replace.accept(() -> {
+            var folded = AiTabs.find(getKey(fragment.getCurrentAccount(), key + PERIOD_KEY));
             if (period == null) {
                 open(fragment, key, starter);
+            } else if (folded != null && folded.isWorking() && folded.owner instanceof Job job && period.equals(job.period)) {
+                // it is being made in the bar
+                folded.open(fragment);
             } else {
-                starter.start(0, false, period);
+                starter.start(fragment, 0, false, period);
             }
         })).setUsual(usual).setCurrent(current);
         var last = getKept(fragment.getCurrentAccount(), key + PERIOD_KEY);
-        if (last != null && last.sheet == null && !last.shown.isEmpty()) {
+        if (last != null && !last.isOpen() && !last.shown.isEmpty()) {
             picker.setKept(last.period, last.madeAt, () -> replace.accept(() -> last.reopen(fragment, starter)));
         }
         picker.show();
+        return picker;
     }
 
     /** The next visit does not begin with the answers of this one. */
@@ -418,9 +506,7 @@ public class UnreadSummaryHelper {
         if (!isShown(fragment) || !canSummarize(dialogId)) {
             return;
         }
-        var questions = getKept(fragment.getCurrentAccount(), getQuestionsKey(dialogId, topicId));
-        if (questions != null) {
-            questions.reopen(fragment, null);
+        if (openLast(fragment, getQuestionsKey(dialogId, topicId), null) != null) {
             return;
         }
         var controller = fragment.getMessagesController();
@@ -440,9 +526,7 @@ public class UnreadSummaryHelper {
         if (!isShown(fragment)) {
             return;
         }
-        var questions = getKept(fragment.getCurrentAccount(), getQuestionsKey(ALL_CHANNELS, 0));
-        if (questions != null) {
-            questions.reopen(fragment, null);
+        if (openLast(fragment, getQuestionsKey(ALL_CHANNELS, 0), null) != null) {
             return;
         }
         var target = getTarget(fragment.getMessagesController(), ALL_CHANNELS);
@@ -453,8 +537,11 @@ public class UnreadSummaryHelper {
         new Job(fragment, getQuestionsKey(ALL_CHANNELS, 0), getChannels(target, title), title, KIND_QUESTIONS, false).openQuestions();
     }
 
-    /** @param list tells apart the lists of chats */
-    public static boolean openDialogs(BaseFragment fragment, String list, Starter starter) {
+    /**
+     * @param list tells apart the lists of chats
+     * @return false if the screen cannot show it yet
+     */
+    static boolean openDialogs(BaseFragment fragment, String list, Starter starter) {
         return open(fragment, getListKey(list), starter);
     }
 
@@ -467,12 +554,33 @@ public class UnreadSummaryHelper {
         if (!isShown(fragment)) {
             return false;
         }
-        var job = getKept(fragment.getCurrentAccount(), key);
-        if (job == null) {
-            starter.start(0, false, null);
+        var opened = openLast(fragment, key, starter);
+        if (opened == null) {
+            starter.start(fragment, 0, false, null);
             return true;
         }
-        return job.reopen(fragment, starter);
+        return opened;
+    }
+
+    /**
+     * What there is already: the folded window, or what is kept without one.
+     *
+     * @return null if there is nothing, false if the screen cannot show it yet
+     */
+    private static Boolean openLast(BaseFragment fragment, String key, Starter starter) {
+        var last = getKept(fragment.getCurrentAccount(), key);
+        var folded = AiTabs.find(getKey(fragment.getCurrentAccount(), key));
+        if (folded != null && folded.owner != last) {
+            // one that has failed is tried again from the start, unless there is an older one: then it tells why that is not renewed
+            if (folded.isWorking() || folded.hasFailed() == (last != null)) {
+                return folded.open(fragment);
+            }
+            if (last != null) {
+                // a digest has been made in the background since then
+                folded.close();
+            }
+        }
+        return last == null ? null : last.reopen(fragment, starter);
     }
 
     /**
@@ -752,11 +860,6 @@ public class UnreadSummaryHelper {
         return skipped;
     }
 
-    /** @param period null for the unread messages */
-    public static void summarizeDialogs(BaseFragment fragment, String list, List<TLRPC.Dialog> dialogs, CharSequence title, Period period, Starter starter, boolean again) {
-        summarizeDialogs(fragment, list, null, dialogs, title, period, period != null, starter, again, false, 0);
-    }
-
     /** Asks which of the chats to summarize, the last choice is marked. */
     public static void chooseDialogs(BaseFragment fragment) {
         if (!isShown(fragment)) {
@@ -779,7 +882,7 @@ public class UnreadSummaryHelper {
         String title = TextUtils.isEmpty(name) ? LocaleController.formatPluralString("Chats", chats.size()) : name;
         // the same chats have the same summary
         String list = "chosen" + TextUtils.join(",", new TreeSet<>(chats));
-        pickPeriod(fragment, getListKey(list), LocaleController.getString(R.string.AiPeriodUnread), null, null, withMuted(fragment, list, title, chats.size(), () -> {
+        pickPeriod(fragment, getListKey(list), LocaleController.getString(R.string.AiPeriodUnread), null, null, withMuted(list, title, chats.size(), () -> {
             var dialogs = new ArrayList<TLRPC.Dialog>();
             for (long id : chats) {
                 var dialog = controller.dialogs_dict.get(id);
@@ -792,12 +895,12 @@ public class UnreadSummaryHelper {
     }
 
     /** @param count how many chats there must be, some of them can be not loaded yet */
-    private static Starter withMuted(BaseFragment fragment, String list, CharSequence title, int count, Supplier<List<TLRPC.Dialog>> dialogs) {
+    private static Starter withMuted(String list, CharSequence title, int count, Supplier<List<TLRPC.Dialog>> dialogs) {
         return new Starter() {
             @Override
-            public void start(int afterId, boolean again, Period period) {
+            public void start(BaseFragment on, int afterId, boolean again, Period period) {
                 var loaded = dialogs.get();
-                summarizeDialogs(fragment, list, null, loaded, title, period, period != null, this, again, true, count - loaded.size());
+                summarizeDialogs(on, list, null, loaded, title, period, period != null, this, again, true, count - loaded.size());
             }
         };
     }
@@ -806,7 +909,7 @@ public class UnreadSummaryHelper {
     private static void offerMuted(BaseFragment fragment, String list, List<TLRPC.Dialog> dialogs, CharSequence title, Period period) {
         // not in place of the usual summary, that one is asked for again
         String all = list + "|muted";
-        var starter = withMuted(fragment, all, title, dialogs.size(), () -> dialogs);
+        var starter = withMuted(all, title, dialogs.size(), () -> dialogs);
         fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
                 .setTitle(LocaleController.getString(R.string.AiSummary))
                 .setMessage(LocaleController.getString(R.string.AiSummaryMutedAsk))
@@ -815,10 +918,10 @@ public class UnreadSummaryHelper {
                         open(fragment, getListKey(all), starter);
                     } else {
                         var last = getKept(fragment.getCurrentAccount(), getListKey(all) + PERIOD_KEY);
-                        if (last != null && last.sheet == null && !last.shown.isEmpty() && period.equals(last.period)) {
+                        if (last != null && !last.isOpen() && !last.shown.isEmpty() && period.equals(last.period)) {
                             last.reopen(fragment, starter);
                         } else {
-                            starter.start(0, false, period);
+                            starter.start(fragment, 0, false, period);
                         }
                     }
                 })
@@ -845,8 +948,8 @@ public class UnreadSummaryHelper {
         digest.period = usual;
         open(fragment, getListKey(DailyDigest.getList(digest)), new Starter() {
             @Override
-            public void start(int afterId, boolean again, Period period) {
-                summarizeDialogs(fragment, digest, Collections.emptyList(), period, this, again);
+            public void start(BaseFragment on, int afterId, boolean again, Period period) {
+                summarizeDialogs(on, digest, Collections.emptyList(), period, this, again);
             }
         });
     }
@@ -1028,6 +1131,8 @@ public class UnreadSummaryHelper {
     /** The old one is not shown any more: a new one is made, or the digest is off. */
     static void forgetDigest(Digest digest) {
         kept.values().removeIf(job -> job.digest != null && job.digest.id == digest.id);
+        // one that is being made for the user goes on
+        AiTabs.close(window -> !window.isWorking() && window.owner instanceof Job job && job.digest != null && job.digest.id == digest.id);
         Utilities.globalQueue.postRunnable(() -> new AtomicFile(getDigestFile(digest.id)).delete());
     }
 
@@ -1051,6 +1156,7 @@ public class UnreadSummaryHelper {
     }
 
     static void forgetUser(long user) {
+        AiTabs.close(window -> window.user == user);
         kept.keySet().removeIf(key -> key.startsWith(user + "|"));
         cache.clear();
     }
@@ -1247,7 +1353,7 @@ public class UnreadSummaryHelper {
     }
 
     /** The messages of a point as a list: a tap on a row opens the message. One message is opened at once. */
-    static void showSources(BaseFragment fragment, String point, List<SummaryPrompt.Entry> messages, boolean noforwards, int now, Function<SummaryPrompt.Entry, String> sender, Consumer<SummaryPrompt.Entry> open) {
+    static void showSources(BaseFragment fragment, SummaryBottomSheet over, String point, List<SummaryPrompt.Entry> messages, boolean noforwards, int now, Function<SummaryPrompt.Entry, String> sender, Consumer<SummaryPrompt.Entry> open) {
         if (messages.size() == 1) {
             open.accept(messages.get(0));
             return;
@@ -1260,7 +1366,7 @@ public class UnreadSummaryHelper {
         for (var entry : messages) {
             rows.add(new SourcesBottomSheet.Source(sender.apply(entry), SummaryBottomSheet.getNameColor(fragment, entry.senderId), formatTime(entry.date, now), entry.body == null ? "" : entry.body.trim(), () -> open.accept(entry)));
         }
-        new SourcesBottomSheet(context, fragment.getResourceProvider(), People.plain(point).replaceFirst("^[•\\-–—]\\s*", ""), rows, noforwards).show();
+        over.showChild(new SourcesBottomSheet(context, fragment.getResourceProvider(), People.plain(point).replaceFirst("^[•\\-–—]\\s*", ""), rows, noforwards));
     }
 
     /** With the day if it is not today. */
@@ -1276,6 +1382,11 @@ public class UnreadSummaryHelper {
 
     private static boolean isShown(BaseFragment fragment) {
         return fragment != null && fragment.getParentActivity() != null;
+    }
+
+    /** The messages of the chat, or of the topic, are on this screen. */
+    static boolean isChat(BaseFragment fragment, long dialogId, long topicId) {
+        return fragment instanceof ChatActivity chat && chat.getDialogId() == dialogId && chat.getChatMode() == 0 && (chat.isTopic ? chat.getTopicId() == topicId : !chat.isThreadChat());
     }
 
     static boolean checkReady(BaseFragment fragment, AiClient.Target target) {
@@ -1677,8 +1788,8 @@ public class UnreadSummaryHelper {
         }
     }
 
-    private static class Job {
-        // null while the summary is kept without a window
+    private static class Job implements AiWindow.Owner {
+        // null while there is no view: the summary is kept without a window, or the window is folded
         private BaseFragment fragment;
         private Starter starter;
         private final int account;
@@ -1690,7 +1801,12 @@ public class UnreadSummaryHelper {
         // chosen, but not loaded by the application yet
         private int missingChats;
 
-        private SummaryBottomSheet sheet;
+        // null if there is no window, open or folded: the summary is kept, or made in the background
+        private AiWindow window;
+        // what has come while it was folded, see present; -1 if nothing has
+        private int unseen = -1;
+        // the settings can have changed since the last work began
+        private boolean opened;
         private int generation;
         private int sourceIndex;
         private int requestToken;
@@ -1797,12 +1913,14 @@ public class UnreadSummaryHelper {
             subtitle = shownSubtitle = getFullTitle();
             if (show()) {
                 present(null, null, -1);
-                sheet.focusAsk();
+                window.getView().focusAsk();
             }
         }
 
         void start(Starter starter, boolean again) {
             this.starter = starter;
+            // the one about the same thing gives its place to this one
+            AiTabs.close(window -> window.key.equals(getKey(account, key)));
             notBefore = again ? SystemClock.elapsedRealtime() : 0;
             var controller = MessagesController.getInstance(account);
             for (var source : sources) {
@@ -2056,14 +2174,19 @@ public class UnreadSummaryHelper {
 
         /** Shows the finished summary as it was left. */
         boolean reopen(BaseFragment fragment, Starter starter) {
-            dismiss();
+            if (window != null && !window.isOpen()) {
+                if (!window.open(fragment)) {
+                    return false;
+                }
+                left = false;
+                // the one of the screen knows more
+                this.starter = starter;
+                return true;
+            }
+            closeWindow();
             this.fragment = fragment;
             this.starter = starter;
             left = false;
-            for (var source : sources) {
-                // what comes next goes to the model that the settings name now
-                source.target = getTarget(MessagesController.getInstance(account), source.dialogId);
-            }
             subtitle = shownSubtitle;
             note = shownNote;
             warning = shownWarning;
@@ -2071,12 +2194,16 @@ public class UnreadSummaryHelper {
             if (!show()) {
                 return false;
             }
-            sheet.setSubtitle(subtitle);
+            window.setSubtitle(subtitle);
             present(null, null, -1);
             if (scroll > 0) {
-                sheet.setTextScroll(scroll);
+                window.getView().setTextScroll(scroll);
             }
             return true;
+        }
+
+        boolean isOpen() {
+            return window != null && window.isOpen();
         }
 
         private int getHeading() {
@@ -2091,32 +2218,60 @@ public class UnreadSummaryHelper {
         private boolean show() {
             // there are questions in every window, and the first of them comes later
             ExchangeRates.refresh();
-            var context = fragment.getParentActivity();
-            if (context != null) {
-                var created = new SummaryBottomSheet(context, fragment.getResourceProvider(), LocaleController.getString(getHeading()), getFullTitle());
-                created.setOnDismissListener((Runnable) () -> close(created));
-                created.setNoforwards(noforwards);
-                created.setOnAgain(kind == KIND_QUESTIONS ? null : () -> restart(0), () -> !questions.isEmpty());
-                created.setOnPeriod(this::pickPeriod);
-                created.setOnStop(this::stop);
-                created.setOnAsk(LocaleController.getString(kind != KIND_QUESTIONS ? R.string.AiAskHint : isAboutChannels() ? R.string.AiFindPostsHint : R.string.AiAskChatHint), this::ask);
-                created.setKnownLinks(this::isKnownLink);
-                sheet = created;
-                if (fragment.showDialog(created) != null) {
-                    return true;
-                }
+            unseen = -1;
+            window = new AiWindow(this, account, getKey(account, key), LocaleController.getString(getHeading()), getFullTitle(), noforwards);
+            if (window.show(fragment)) {
+                return true;
             }
-            sheet = null;
+            window = null;
             fragment = null;
             starter = null;
             return false;
         }
 
-        /** The window is closed; a kept summary must not hold the screen. */
-        private void close(SummaryBottomSheet closed) {
-            if (sheet != closed) {
-                return;
+        @Override
+        public SummaryBottomSheet create(BaseFragment fragment) {
+            this.fragment = fragment;
+            opened = true;
+            left = false;
+            var chat = getChat();
+            // a forum can show all its topics where one of them was
+            if (chat != null && chat.getTopicId() == (kind == KIND_TOPICS ? 0 : sources.get(0).topicId)) {
+                starter = chat.getSummaryStarter();
             }
+            var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(getHeading()), getFullTitle());
+            created.setNoforwards(noforwards);
+            created.setOnAgain(kind == KIND_QUESTIONS ? null : () -> restart(0), () -> !questions.isEmpty());
+            created.setOnPeriod(this::pickPeriod);
+            created.setOnStop(this::stop);
+            created.setOnAsk(LocaleController.getString(kind != KIND_QUESTIONS ? R.string.AiAskHint : isAboutChannels() ? R.string.AiFindPostsHint : R.string.AiAskChatHint), this::ask);
+            created.setKnownLinks(this::isKnownLink);
+            return created;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return shown.isEmpty() && questions.isEmpty();
+        }
+
+        @Override
+        public void onFolded() {
+            var chat = fragment instanceof ChatActivity activity ? activity : null;
+            fragment = null;
+            leaves = false;
+            if (kind == KIND_CHAT || kind == KIND_TOPICS) {
+                // the one of the screen would hold it
+                starter = ofChat(sources.get(0).dialogId, kind == KIND_TOPICS ? 0 : sources.get(0).topicId, title);
+            }
+            if (chat != null) {
+                chat.updateUnreadSummaryButton(true);
+            }
+        }
+
+        /** A kept summary must not hold the screen. */
+        @Override
+        public void onClosed() {
+            var closed = window;
             cancel();
             if (asking != null) {
                 // the question stays, with a link to ask it again
@@ -2126,14 +2281,14 @@ public class UnreadSummaryHelper {
             for (var question : questions) {
                 question.release();
             }
-            shownScroll = sheet.getTextScroll();
-            if (finishedAt > 0 && (leaves || sheet.isLinkOpened())) {
+            shownScroll = closed.getTextScroll();
+            if (finishedAt > 0 && (leaves || closed.isLinkOpened())) {
                 var from = fragment;
                 var by = starter;
                 watchLeaving(from, new Returning() {
                     @Override
                     public boolean isOpen() {
-                        return Job.this.fragment != null;
+                        return window != null;
                     }
 
                     @Override
@@ -2143,8 +2298,11 @@ public class UnreadSummaryHelper {
                 });
             }
             leaves = false;
-            var chat = fragment instanceof ChatActivity activity ? activity : null;
-            sheet = null;
+            left = false;
+            // a folded one has no screen, but the chat that is there can have the button as the way back to it
+            var on = fragment != null ? fragment : LaunchActivity.getLastFragment();
+            var chat = on instanceof ChatActivity activity ? activity : null;
+            window = null;
             fragment = null;
             starter = null;
             if (chat != null) {
@@ -2159,22 +2317,25 @@ public class UnreadSummaryHelper {
                 return;
             }
             if (kind == KIND_QUESTIONS) {
-                new PeriodPicker(context, fragment.getResourceProvider(), chosen -> {
+                var picker = new PeriodPicker(context, fragment.getResourceProvider(), chosen -> {
                     period = chosen;
                     subtitle = shownSubtitle = getFullTitle();
-                    if (sheet == null) {
+                    if (window == null) {
                         return;
                     }
-                    sheet.setSubtitle(subtitle);
+                    window.setSubtitle(subtitle);
                     if (asking == null) {
                         present(null, null, -1);
                     }
-                }).setUsual(LocaleController.getString(R.string.AiPeriodAll)).setCurrent(period).show();
+                }).setUsual(LocaleController.getString(R.string.AiPeriodAll)).setCurrent(period);
+                window.getView().setChild(picker::close);
+                picker.show();
                 return;
             }
             var usual = digest == null ? null : digest.getPeriod();
             String name = usual != null ? PeriodPicker.describeAlone(usual) : LocaleController.getString(found ? R.string.AiPeriodAll : R.string.AiPeriodUnread);
-            UnreadSummaryHelper.pickPeriod(fragment, once ? key.substring(0, key.length() - PERIOD_KEY.length()) : key, name, once ? period : null, this::dismiss, starter);
+            var view = window.getView();
+            view.setChild(UnreadSummaryHelper.pickPeriod(fragment, once ? key.substring(0, key.length() - PERIOD_KEY.length()) : key, name, once ? period : null, this::closeWindow, starter)::close);
         }
 
         /** The user does not wait for what is loading below the text. */
@@ -2187,24 +2348,32 @@ public class UnreadSummaryHelper {
             subtitle = shownSubtitle;
             note = shownNote;
             warning = shownWarning;
-            sheet.setSubtitle(subtitle);
+            window.setSubtitle(subtitle);
             present(null, null, -1);
         }
 
-        private void dismiss() {
-            if (sheet != null) {
-                var closed = sheet;
-                closed.dismiss();
-                // does nothing if the listener has done it
-                close(closed);
+        private void closeWindow() {
+            if (window != null) {
+                window.close();
+            }
+        }
+
+        /** Something else is shown instead: the window waits in the bar, or it closes and the summary is kept. */
+        private void hideWindow() {
+            if (window != null) {
+                window.hide();
             }
         }
 
         private void restart(int afterId) {
             var current = starter;
-            dismiss();
+            var on = fragment;
+            if (on == null) {
+                return;
+            }
+            closeWindow();
             if (current != null) {
-                current.start(afterId, afterId == 0, once ? period : null);
+                current.start(on, afterId, afterId == 0, once ? period : null);
             }
         }
 
@@ -2238,13 +2407,41 @@ public class UnreadSummaryHelper {
                 SummaryBottomSheet.appendAction(text, R.string.AiSummaryNewerOnly, () -> restart(source.newestId));
                 text.append("     ");
             }
-            SummaryBottomSheet.appendAction(text, R.string.AiSummaryNewerAll, sheet::again);
+            SummaryBottomSheet.appendAction(text, R.string.AiSummaryNewerAll, window.getView()::again);
             text.setSpan(new TypefaceSpan(AndroidUtilities.bold()), TextUtils.indexOf(text, '\n'), text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             return text;
         }
 
+        /**
+         * What comes next goes to the models that the settings name now, also in a window that was folded for a long time.
+         *
+         * @return they are not the ones that it began with
+         */
+        private boolean renewTargets() {
+            boolean changed = false;
+            if (opened) {
+                opened = false;
+                for (var source : sources) {
+                    var target = getTarget(MessagesController.getInstance(account), source.dialogId);
+                    changed |= !target.isSame(source.target);
+                    source.target = target;
+                }
+            }
+            if (changed) {
+                // what was made for the old models would go to them when it is tried again
+                for (var question : questions) {
+                    question.release();
+                }
+                if (presentedError != null && !shown.isEmpty()) {
+                    presentedRetry = this::loadPortion;
+                }
+            }
+            return changed;
+        }
+
         /** From the beginning. */
         private void run() {
+            renewTargets();
             shown.clear();
             questions.clear();
             emptyPortions = 0;
@@ -2306,32 +2503,34 @@ public class UnreadSummaryHelper {
 
         private void loadPortion() {
             cancel();
+            renewTargets();
             // one that has failed before has nothing to do with it
             portion = null;
             sourceIndex = 0;
             lastError = null;
             for (var source : sources) {
                 source.startPortion();
+                source.failed = false;
             }
             showProgress(LocaleController.getString(R.string.AiSummaryLoadingMessages));
             fetchNextSource();
         }
 
         private void showProgress(String status) {
-            if (sheet == null) {
+            if (window == null) {
                 return;
             }
             if (asking != null) {
                 boolean first = asking.status == null;
                 String last = asking.status;
                 asking.status = status;
-                if (first || !sheet.replaceText(last, status)) {
+                if (first || !window.replaceText(last, status)) {
                     present(presentedError, presentedRetry, first ? getPosition(asking) : -1);
                 }
             } else if (shown.isEmpty()) {
-                sheet.showLoading(status);
+                window.showLoading(status);
             } else {
-                sheet.showMoreLoading(status);
+                window.showMoreLoading(status);
             }
         }
 
@@ -2431,6 +2630,7 @@ public class UnreadSummaryHelper {
                             failedSources++;
                             source.startPortion();
                             source.done = true;
+                            source.failed = true;
                             lastError = error.text;
                             finishSource();
                         }
@@ -2438,8 +2638,8 @@ public class UnreadSummaryHelper {
                     }
                     if (page.noforwards) {
                         noforwards = true;
-                        if (sheet != null) {
-                            sheet.setNoforwards(true);
+                        if (window != null) {
+                            window.setNoforwards();
                         }
                     }
                     if (response instanceof TLRPC.messages_Messages res) {
@@ -2601,11 +2801,21 @@ public class UnreadSummaryHelper {
             }
             if (portion.groups.isEmpty()) {
                 if (failedSources > 0 && lastError != null) {
+                    if (!shown.isEmpty()) {
+                        // the next try asks for the same messages of these chats again
+                        for (var source : sources) {
+                            if (source.failed) {
+                                source.failed = false;
+                                source.done = false;
+                                failedSources--;
+                            }
+                        }
+                    }
                     fail(lastError, shown.isEmpty() ? this::run : this::loadPortion);
-                } else if (sheet == null) {
+                } else if (window == null) {
                     finishInBackground(null);
                 } else if (shown.isEmpty()) {
-                    sheet.showMessage(LocaleController.getString(getNothing()));
+                    window.showMessage(LocaleController.getString(getNothing()));
                 } else {
                     // messages without anything to summarize, or the rest has been deleted
                     updateInfo();
@@ -2785,9 +2995,9 @@ public class UnreadSummaryHelper {
                         // everything is processed: the counter of the chat, some of the messages may be deleted
                         : LocaleController.formatString(R.string.AiSummaryChatInfo, title, older ? counted : total);
             };
-            if (shown.isEmpty() && sheet != null) {
+            if (shown.isEmpty() && window != null) {
                 // later it changes together with the text
-                sheet.setSubtitle(subtitle);
+                window.setSubtitle(subtitle);
             }
 
             note = "";
@@ -2896,6 +3106,15 @@ public class UnreadSummaryHelper {
 
         private void requestSummary() {
             cancel();
+            if (asking == null && renewTargets()) {
+                // the prompts are made for the models
+                if (shown.isEmpty()) {
+                    run();
+                } else {
+                    loadPortion();
+                }
+                return;
+            }
             portion.partError = null;
             portion.planLimit = false;
             portion.blockedError = null;
@@ -3121,10 +3340,10 @@ public class UnreadSummaryHelper {
             if (older && shown.isEmpty() && ++emptyPortions < MAX_EMPTY_PORTIONS) {
                 // it can be in the messages before them
                 loadPortion();
-            } else if (sheet == null) {
+            } else if (window == null) {
                 finishInBackground(null);
             } else if (shown.isEmpty()) {
-                sheet.showMessage(LocaleController.getString(getNothing()));
+                window.showMessage(LocaleController.getString(getNothing()));
             } else {
                 addWarning(LocaleController.getString(older ? R.string.AiSummaryNothingAbout : R.string.AiSummaryNoOlder));
                 present(null, null, -1);
@@ -3133,8 +3352,8 @@ public class UnreadSummaryHelper {
 
         /** The next portion starts below this one. */
         private void finishPortion() {
-            if (sheet != null) {
-                sheet.setSubtitle(subtitle);
+            if (window != null) {
+                window.setSubtitle(subtitle);
             }
             for (var source : sources) {
                 if (source.done) {
@@ -3190,10 +3409,30 @@ public class UnreadSummaryHelper {
                 shownWarning = warning;
                 shownSubtitle = subtitle;
             }
-            if (sheet == null) {
+            if (window == null) {
                 finishInBackground(error);
                 return;
             }
+            window.setResult();
+            if (fragment == null) {
+                unseen = scrollTo >= 0 ? scrollTo : unseen;
+                return;
+            }
+            render(scrollTo);
+        }
+
+        @Override
+        public boolean render() {
+            int scrollTo = unseen;
+            unseen = -1;
+            render(scrollTo);
+            return scrollTo >= 0;
+        }
+
+        /** What the window shows since the last {@link #present}: an unfinished portion has changed the notes and the warnings already. */
+        private void render(int scrollTo) {
+            String error = presentedError;
+            var view = window.getView();
             var text = new SpannableStringBuilder();
             int offset = 0;
             for (int i = 0; i < shown.size(); i++) {
@@ -3209,8 +3448,7 @@ public class UnreadSummaryHelper {
                 }
                 appendPortion(text, shown.get(i));
             }
-            // an unfinished portion has notes of its own
-            var about = new StringBuilder(error == null ? note : shownNote);
+            var about = new StringBuilder(shownNote);
             if (madeAt > 0) {
                 about.append(about.length() == 0 ? "" : "\n").append(LocaleController.formatString(R.string.AiSummaryMade, PeriodPicker.formatMoment(madeAt)));
             }
@@ -3222,14 +3460,14 @@ public class UnreadSummaryHelper {
                 }
                 appendQuestion(text, question);
             }
-            var notes = new SpannableStringBuilder(error == null ? warning : addLine(getWarnings(), LocaleController.formatString(R.string.AiSummaryMoreFailed, error)));
+            var notes = new SpannableStringBuilder(error == null ? shownWarning : addLine(getWarnings(), LocaleController.formatString(R.string.AiSummaryMoreFailed, error)));
             var limits = new ArrayList<>(shown);
             if (error != null) {
                 // one that was given up does not matter any more
                 limits.add(asking == null ? portion : suspended);
             }
             if (notes.length() > 0 && limits.stream().anyMatch(portion -> portion != null && portion.planLimit)) {
-                SummaryBottomSheet.appendPlanUsage(notes, fragment);
+                SummaryBottomSheet.appendPlanUsage(notes);
             }
             if (limitSaved) {
                 limitSaved = false;
@@ -3242,11 +3480,16 @@ public class UnreadSummaryHelper {
             if (examples) {
                 appendExamples(text);
             }
-            sheet.setOnContinue(kind == KIND_DIGEST || kind == KIND_QUESTIONS || !(fragment instanceof ChatActivity) ? null : this::continueReading);
-            sheet.setNewer(getNewer());
+            view.setOnContinue(getChat() == null ? null : this::continueReading);
+            view.setNewer(getNewer());
             String more = error != null ? LocaleController.getString(R.string.Retry) : getMoreText();
-            sheet.setCopyable(!examples);
-            sheet.showResult(text, notes, more, error != null ? retry : this::loadPortion, scrollTo > 0 ? offset : scrollTo);
+            view.setCopyable(!examples);
+            view.showResult(text, notes, more, error != null ? presentedRetry : this::loadPortion, scrollTo > 0 ? offset : scrollTo);
+        }
+
+        /** The screen of the chat that the summary is about, null if the window is on another one. */
+        private ChatActivity getChat() {
+            return (kind == KIND_CHAT || kind == KIND_TOPICS) && isChat(fragment, sources.get(0).dialogId, kind == KIND_TOPICS ? 0 : sources.get(0).topicId) ? (ChatActivity) fragment : null;
         }
 
         /** The questions come after the portions. */
@@ -3255,7 +3498,7 @@ public class UnreadSummaryHelper {
         }
 
         private void ask(String text) {
-            if (asking != null || sheet == null || shown.isEmpty() && kind != KIND_QUESTIONS) {
+            if (asking != null || window == null || shown.isEmpty() && kind != KIND_QUESTIONS) {
                 return;
             }
             var question = new Question(text);
@@ -3265,7 +3508,10 @@ public class UnreadSummaryHelper {
 
         /** Asks the models about the messages that they have summarized. */
         private void ask(Question question) {
-            boolean repeat = question.canRepeat();
+            if (asking != null || isBusy()) {
+                return;
+            }
+            boolean repeat = !renewTargets() && question.canRepeat();
             if (!startQuestion(question)) {
                 return;
             }
@@ -3292,6 +3538,7 @@ public class UnreadSummaryHelper {
         /** The first words of a question, for the ones who do not know what can be asked. */
         private void appendExamples(SpannableStringBuilder text) {
             boolean channels = isAboutChannels();
+            var view = window.getView();
             appendGray(text, period != null ? LocaleController.formatString(R.string.AiAskPeriodInfo, PeriodPicker.describe(period)) : LocaleController.getString(channels ? R.string.AiFindPostsInfo : sources.get(0).topicId != 0 ? R.string.AiAskTopicInfo : R.string.AiAskChatInfo));
             for (int example : channels ? new int[]{R.string.AiAskChatNews, R.string.AiFindPostsWhen, R.string.AiFindPostsSaid}
                     : new int[]{R.string.AiAskChatNews, R.string.AiAskChatSaid, R.string.AiAskChatDecided, R.string.AiAskChatWho}) {
@@ -3299,7 +3546,7 @@ public class UnreadSummaryHelper {
                 String words = LocaleController.getString(example);
                 int start = text.length();
                 text.append(words).append("…");
-                text.setSpan(new SummaryBottomSheet.ActionSpan(true, () -> sheet.suggest(words + " ")), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                text.setSpan(new SummaryBottomSheet.ActionSpan(true, () -> view.suggest(words + " ")), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
 
@@ -3393,8 +3640,8 @@ public class UnreadSummaryHelper {
                         var page = pages.get(source.dialogId);
                         if (page.noforwards || controller.isPeerNoForwards(source.dialogId)) {
                             noforwards = true;
-                            if (sheet != null) {
-                                sheet.setNoforwards(true);
+                            if (window != null) {
+                                window.setNoforwards();
                             }
                         }
                         source.entries.addAll(page.entries);
@@ -3448,7 +3695,7 @@ public class UnreadSummaryHelper {
                     }
                     if (page.noforwards) {
                         noforwards = true;
-                        sheet.setNoforwards(true);
+                        window.setNoforwards();
                     }
                     copy.voices.putAll(page.voices);
                     copy.entries.addAll(page.entries);
@@ -3467,7 +3714,7 @@ public class UnreadSummaryHelper {
         }
 
         private boolean startQuestion(Question question) {
-            if (asking != null || sheet == null || isBusy()) {
+            if (asking != null || window == null || isBusy()) {
                 // older messages are being summarized
                 return false;
             }
@@ -3477,7 +3724,7 @@ public class UnreadSummaryHelper {
             suspended = portion;
             asking = question;
             portion = question;
-            sheet.setAsking(true);
+            window.setAsking(true);
             return true;
         }
 
@@ -3490,8 +3737,8 @@ public class UnreadSummaryHelper {
             portion = suspended;
             suspended = null;
             asking = null;
-            if (sheet != null) {
-                sheet.setAsking(false);
+            if (window != null) {
+                window.setAsking(false);
             }
         }
 
@@ -3600,6 +3847,7 @@ public class UnreadSummaryHelper {
         /** The answer is not in the summary, or not in this topic. */
         private void searchInstead(Question question) {
             if (startQuestion(question)) {
+                renewTargets();
                 question.everywhere = question.search != null;
                 question.clear();
                 search(question);
@@ -3672,7 +3920,7 @@ public class UnreadSummaryHelper {
         private void openDigest(Question question) {
             var from = fragment;
             if (isShown(from) && asking == null) {
-                dismiss();
+                hideWindow();
                 summarizeFound(from, question.text, question.period);
             }
         }
@@ -3681,7 +3929,7 @@ public class UnreadSummaryHelper {
             var from = fragment;
             if (isShown(from)) {
                 leaves = true;
-                dismiss();
+                hideWindow();
                 from.presentFragment(new NekoDigestSettingsActivity(DailyDigest.createAbout(account, question.text)).turnOnAtOnce());
             }
         }
@@ -3704,7 +3952,7 @@ public class UnreadSummaryHelper {
                 }
                 rows.add(new SourcesBottomSheet.Source(getDialogTitle(controller, post.dialogId), 0, LocaleController.formatShortDate(post.date), text, () -> openMessage(post.dialogId, 0, post.id)));
             }
-            new SourcesBottomSheet(context, fragment.getResourceProvider(), point, rows, noforwards).show();
+            window.getView().showChild(new SourcesBottomSheet(context, fragment.getResourceProvider(), point, rows, noforwards));
         }
 
         private void appendGray(SpannableStringBuilder text, String note) {
@@ -3797,7 +4045,7 @@ public class UnreadSummaryHelper {
             var from = fragment;
             if (isShown(from) && hasProfile(from, id)) {
                 leaves = true;
-                dismiss();
+                hideWindow();
                 from.presentFragment(ProfileActivity.of(id));
             }
         }
@@ -3837,7 +4085,7 @@ public class UnreadSummaryHelper {
 
         private void openMessages(String point, List<SummaryPrompt.Entry> messages) {
             if (fragment != null) {
-                showSources(fragment, point, messages, noforwards, ConnectionsManager.getInstance(account).getCurrentTime(), this::getSenderName, this::openMessage);
+                showSources(fragment, window.getView(), point, messages, noforwards, ConnectionsManager.getInstance(account).getCurrentTime(), this::getSenderName, this::openMessage);
             }
         }
 
@@ -3908,15 +4156,16 @@ public class UnreadSummaryHelper {
             for (var source : sources) {
                 newestId = Math.max(newestId, source.newestId);
             }
-            if (fragment instanceof ChatActivity chat) {
-                dismiss();
+            var chat = getChat();
+            if (chat != null) {
+                closeWindow();
                 if (newestId > 0) {
                     chat.scrollToMessageId(newestId, 0, true, 0, true, 0);
                 }
             }
         }
 
-        /** Closes the window, the summary is kept: the button of the chat brings it back, a list of chats shows it again on return. */
+        /** The window goes into the bar. Without one it closes and the summary is kept: the button of the chat brings it back, a list of chats shows it again on return. */
         private void openMessage(SummaryPrompt.Entry entry) {
             openMessage(entry.dialogId, entry.topicId, entry.id);
         }
@@ -3926,9 +4175,9 @@ public class UnreadSummaryHelper {
             if (!isShown(from)) {
                 return;
             }
-            var chat = kind != KIND_DIGEST && from instanceof ChatActivity activity && (!activity.isTopic || topicId == activity.getTopicId()) ? activity : null;
+            var chat = kind != KIND_DIGEST && isChat(from, dialogId, topicId) ? (ChatActivity) from : null;
             leaves = chat == null;
-            dismiss();
+            hideWindow();
             if (chat != null) {
                 onChatClosed(account, sources.get(0).dialogId, kind == KIND_TOPICS ? 0 : sources.get(0).topicId);
                 left = kind == KIND_QUESTIONS || once;
@@ -3964,7 +4213,7 @@ public class UnreadSummaryHelper {
         /** After the text about the used up limit. */
         private void appendPlanUsage(SpannableStringBuilder text, Portion portion) {
             if (portion != null && portion.planLimit) {
-                SummaryBottomSheet.appendPlanUsage(text, fragment);
+                SummaryBottomSheet.appendPlanUsage(text);
             }
         }
 
@@ -3977,12 +4226,12 @@ public class UnreadSummaryHelper {
                 question.error = message;
                 endQuestion();
                 present(presentedError, presentedRetry, getPosition(question));
-            } else if (sheet == null) {
+            } else if (window == null) {
                 finishInBackground(message);
             } else if (shown.isEmpty()) {
                 var text = new SpannableStringBuilder(message);
                 appendPlanUsage(text, portion);
-                sheet.showError(text, retry);
+                window.showError(text, retry);
             } else {
                 // the summary of the newer messages stays
                 present(message, retry, -1);

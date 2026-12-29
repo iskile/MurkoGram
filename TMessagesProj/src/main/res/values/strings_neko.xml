@@ -495,6 +495,9 @@
     <string name="AiSummaryMoreAll">Summarize older ones: %1$d</string>
     <string name="AiSummaryMoreOf">≈%1$d more of %2$d older ones</string>
     <string name="AiSummaryMoreFailed">The older messages could not be summarized: %1$s</string>
+    <string name="AiWindowFold">Minimize</string>
+    <string name="AiWindowTabs">Minimize AI windows</string>
+    <string name="AiWindowTabsAbout">A window of the AI that you leave goes on working. It waits in the bar at the bottom, next to the mini apps, until you close it there; of more than five, the oldest one closes. When this is off, the window closes as soon as you leave it.</string>
     <string name="AiSummaryHide">Hide</string>
     <string name="AiSummaryContinue">Continue reading</string>
     <string name="AiSummaryAgain">Make again</string>

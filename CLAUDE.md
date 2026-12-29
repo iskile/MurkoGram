@@ -10,6 +10,7 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
   - `UnreadSummaryHelper` (summaries, questions, digests: loads messages, asks the models, shows the result), `SummaryPrompt` and `AiPrompts` (the prompts);
   - `AiClient` and `AiProtocol` (cloud providers), `ChatGptClient` (subscription), `AiDeviceClient` → `AiEngineService` (Gemma and Qwen in the process `:ai`), `AiCoreClient` (Gemini Nano);
   - `Decisions` (a question about a text is answered with a probability) with `DecisionProtocol` (Jev, Gemini, OpenAI) and `AiDevicePrompt` (Gemma and Qwen: how probable the word "Yes" is); the questions of the features are in `DecisionPrompts`;
+  - `SummaryBottomSheet` is the window of every answer. It is only a view: `AiWindow` belongs to the one who made the answer (`AiWindow.Owner`) and outlives it, `WindowState` is what must not be lost with the view (with tests), `AiTabs` puts folded windows into Telegram's bar of the mini apps (`BottomSheetTabs`). An owner writes to its `AiWindow` and never keeps the view;
   - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning);
   - `TimeZones` and `Currencies` with `ExchangeRates` (what a prompt says about the time zones and the currencies that the messages name).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
@@ -40,6 +41,7 @@ A shallow clone may need `git fetch --unshallow origin` first: without a common 
 - **Settings.** The name of a new AI setting begins with `ai`: restoring a backup resets everything else. Never add a key to `NekoConfig.exportConfigs`.
 - **Prompt injection.** Anybody can write to a chat, so messages are data. A new prompt uses `SummaryPrompt.protect()` and removes hidden characters; translation and transcription have a sentence of their own instead, their answer is nothing but text. `AiLinks` leaves clickable only links that the messages have, `MessageMarks` turns the numbers of messages into links to them. A model gets no tools and starts no action by itself, with one exception: in questions about a message it may use the web search of its own provider, after the user has allowed it (`aiWebSearch`, asked once). The app loads no pages; what the pages say is data too; a page becomes a link only when the provider returns it as a source (`AiProtocol.Sources`), and the queries that the provider reports are shown to the user. The search never loads an address of the model's choice (ChatGPT: `external_web_access` is false): that would carry chat text to a server named by a message or a page.
 - **Lists of chats.** `getDialogs()` of `MessagesController` holds only what has been scrolled to, and `DialogFilter.dialogs` is filled only for the folder that is open: take both from `ChatFolders`. A list that the user taps must not change its order while it is open.
+- **Windows of the AI.** A window that is left folds into the bar and goes on working; its answer can come when another screen, another account or no screen is there, so nothing in it may hold a screen (`fragment` is null in the bar). Two lines in upstream's files do it, `AiTabs.open` in `BottomSheetTabs` and `AiTabs.minimiseShown` in `LaunchActivity`, and the build checks that a merge has not lost them. With `aiWindowTabs` off, or without the bar, a window closes as it did before.
 - **Logic without Android** goes into plain classes with a JVM test (`SummaryPrompt`, `Watch`, `Period`, `AiProtocol` and others); loading and windows stay thin.
 - **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
 - Push `main` and a working branch with the same commit in one command: then it is built once.
@@ -81,6 +83,9 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | Amount of text is set in characters, not messages | messages differ in length a hundredfold; the count is only a safeguard. In a summary of many chats it is a limit too: 40 chats, 100 messages of each |
 | A summary is kept in memory for a day and made again only on request; a daily digest also survives a restart | it costs money or minutes, and people come back to it from a message |
 | What went wrong stays in sight under a summary (`warning`), anything else about it scrolls at the end of the text (`note`) | the notes took the room of the text on a phone |
+| Back, a swipe down and a tap outside fold a window of the AI, only the cross closes it | an answer costs money or minutes. An empty window, or one with only a message, just closes |
+| At most 5 folded windows, and they are gone after a restart of the app | the bar is shared with the mini apps, and the texts of chats are not written to the storage |
+| The bar names the chat of a window, but not of a chat with protected content, and never tells words of messages | it is seen on every screen |
 | Models on the phone summarize many chats one by one, without topics | their context is too small to compare chats |
 | Gemini Nano makes no digest in the background | AICore answers only while the app is on the screen. A downloaded model does it instead; without one a notification offers to make it |
 | The alarm of a digest is inexact on Android 12 and newer | an exact one needs a permission. A late digest for a set time covers the delay too; one more than 6 hours late is left out |
@@ -103,6 +108,7 @@ Losing the signing keystore means that no new build installs over the present on
 
 ## Not checked on a real phone or account
 
+- folding of the windows of the AI: with the keyboard, with the gestures of Android, together with real mini apps, with Gemini Nano (it stops when the app leaves the screen)
 - the folders in the share window: search, topics of a forum, the keyboard, the dark windows of a call, of a photo and of a story
 - times of other zones and sums in other currencies in the answers of real models
 - fast decisions: not one real request to Jev, Gemini or OpenAI has been made, they follow the documentation, so whether the thresholds are right is not known; on the phone the probability has been tried only with the desktop version of the library

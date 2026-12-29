@@ -219,6 +219,8 @@ public class NekoConfig {
     /** Tokens, 0 if the server tells itself that a question is too long. */
     public static int aiOpenAiContext = 0;
     public static boolean aiSummaryButton = true;
+    /** The windows of the AI go into the bar with the mini apps, see AiTabs. */
+    public static boolean aiWindowTabs = true;
     /** "Ask about message" in the menu of a message. */
     public static boolean aiExplain = true;
     /** In questions about a message the model may use the search of the web that its provider has. */
@@ -372,6 +374,7 @@ public class NekoConfig {
             aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
+            aiWindowTabs = preferences.getBoolean("aiWindowTabs", true);
             aiExplain = preferences.getBoolean("aiExplain", true);
             aiWebSearch = preferences.getBoolean("aiWebSearch", false);
             aiWebSearchAsked = preferences.getBoolean("aiWebSearchAsked", false);
@@ -1539,6 +1542,11 @@ public class NekoConfig {
         } else {
             preferences.edit().putString("aiSummaryChats" + user, TextUtils.join(",", chats)).apply();
         }
+    }
+
+    public static void toggleAiWindowTabs() {
+        aiWindowTabs = !aiWindowTabs;
+        preferences.edit().putBoolean("aiWindowTabs", aiWindowTabs).apply();
     }
 
     public static void toggleAiExplain() {

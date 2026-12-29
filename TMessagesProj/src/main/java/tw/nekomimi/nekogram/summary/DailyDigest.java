@@ -231,6 +231,8 @@ public final class DailyDigest {
     public static void onLogout(int account) {
         long user = UserConfig.getInstance(account).getClientUserId();
         AndroidUtilities.runOnUIThread(() -> {
+            // the user is not known any more if another device has ended the session
+            AiTabs.close(window -> window.account == account);
             UnreadSummaryHelper.forgetUser(user);
             MessageExplainer.forgetUser(user);
             NekoConfig.setAiSummaryChats(user, Collections.emptySet());
@@ -889,8 +891,8 @@ public final class DailyDigest {
         UnreadSummaryHelper.loadSavedDigest(account, digest);
         return UnreadSummaryHelper.openDialogs(fragment, getList(digest), new UnreadSummaryHelper.Starter() {
             @Override
-            public void start(int afterId, boolean again, Period period) {
-                UnreadSummaryHelper.summarizeDialogs(fragment, digest, getDialogs(account, digest), period, this, again);
+            public void start(BaseFragment on, int afterId, boolean again, Period period) {
+                UnreadSummaryHelper.summarizeDialogs(on, digest, getDialogs(account, digest), period, this, again);
             }
         });
     }

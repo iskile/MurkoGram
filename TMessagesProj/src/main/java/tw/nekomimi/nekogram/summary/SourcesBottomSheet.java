@@ -14,7 +14,6 @@ import android.widget.LinearLayout;
 
 import androidx.core.widget.NestedScrollView;
 
-import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -51,8 +50,7 @@ class SourcesBottomSheet extends BottomSheet {
         }
         fixNavigationBar();
 
-        var layout = new LinearLayout(context);
-        layout.setOrientation(LinearLayout.VERTICAL);
+        var layout = new SummaryBottomSheet.ContentLayout(context);
         var titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true, resourcesProvider);
         titleView.setText(title);
         layout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 22, 6, 22, 0));
@@ -75,7 +73,7 @@ class SourcesBottomSheet extends BottomSheet {
         var scrollView = new NestedScrollView(context) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((int) (AndroidUtilities.displaySize.y * 0.6f), MeasureSpec.AT_MOST));
+                super.onMeasure(widthMeasureSpec, SummaryBottomSheet.limitHeight(heightMeasureSpec, 0.6f));
             }
         };
         scrollView.addView(list, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));

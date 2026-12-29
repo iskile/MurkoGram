@@ -158,6 +158,10 @@ public final class MessageExplainer {
     private final HashMap<String, ArrayList<Long>> names;
     private final LinkedHashSet<People.Person> people = new LinkedHashSet<>();
     private String note = "";
+    // the answer that the note is about: the last one
+    private Question noted;
+    // what has not worked, under the text all the time
+    private String warning = "";
 
     // null while the explanation is kept without a window
     private BaseFragment fragment;
@@ -1020,6 +1024,8 @@ public final class MessageExplainer {
                 question.answer = text;
                 // about the last answer
                 note = "";
+                warning = "";
+                noted = question;
                 addNote(isPart ? LocaleController.getString(R.string.AiExplainPart) : null);
                 addNote(answer.getCut() ? LocaleController.getString(R.string.AiSummaryCut) : null);
                 if (seen == 0 && pictureCount > 0) {
@@ -1035,7 +1041,7 @@ public final class MessageExplainer {
                 if (answer.noSearch != null) {
                     webRefused.add(asked.key);
                     String reason = answer.noSearch.length() > MAX_REFUSAL_CHARS ? answer.noSearch.substring(0, MAX_REFUSAL_CHARS).trim() + "…" : answer.noSearch;
-                    addNote((LocaleController.formatString(R.string.AiWebRefused, asked.getDestination()) + " " + reason).trim());
+                    warning = (LocaleController.formatString(R.string.AiWebRefused, asked.getDestination()) + " " + reason).trim();
                 }
                 // the ones that the answer can name are kept
                 question.found = Collections.emptyList();
@@ -1091,6 +1097,7 @@ public final class MessageExplainer {
         if (explanation.answer != null) {
             text.append(text.length() == 0 ? "" : "\n\n");
             appendAnswer(text, explanation);
+            appendNote(text, explanation);
         }
         int offset = -1;
         boolean answered = explanation.answer != null;
@@ -1112,11 +1119,18 @@ public final class MessageExplainer {
             } else {
                 answered = true;
                 appendAnswer(text, question);
+                appendNote(text, question);
             }
         }
         sheet.setCopyable(answered);
         boolean explains = !article && !isExplained();
-        sheet.showResult(text, note, explains ? LocaleController.getString(R.string.AiExplain) : null, explains ? this::explain : null, offset);
+        sheet.showResult(text, warning, explains ? LocaleController.getString(R.string.AiExplain) : null, explains ? this::explain : null, offset);
+    }
+
+    private void appendNote(SpannableStringBuilder text, Question question) {
+        if (question == noted) {
+            SummaryBottomSheet.appendAbout(text, note, fragment.getResourceProvider());
+        }
     }
 
     /** With links to the messages of the chat that the lines come from. */

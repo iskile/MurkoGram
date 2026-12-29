@@ -183,8 +183,11 @@ final class SearchPlan {
             known.add(new People.Person(known.size() + 1, name, true));
         }
         for (var name : People.read(question, known, false).names()) {
-            if (people.size() < MAX_PEOPLE && name.id() > 0) {
-                people.add(known.get((int) name.id() - 1).name());
+            // two people can have this name
+            for (long id : name.maybe()) {
+                if (people.size() < MAX_PEOPLE) {
+                    people.add(known.get((int) id - 1).name());
+                }
             }
         }
         if (isEmpty() && tried.isEmpty()) {

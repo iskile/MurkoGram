@@ -80,6 +80,7 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 |---|---|
 | Amount of text is set in characters, not messages | messages differ in length a hundredfold; the count is only a safeguard. In a summary of many chats it is a limit too: 40 chats, 100 messages of each |
 | A summary is kept in memory for a day and made again only on request; a daily digest also survives a restart | it costs money or minutes, and people come back to it from a message |
+| What went wrong stays in sight under a summary (`warning`), anything else about it scrolls at the end of the text (`note`) | the notes took the room of the text on a phone |
 | Models on the phone summarize many chats one by one, without topics | their context is too small to compare chats |
 | Gemini Nano makes no digest in the background | AICore answers only while the app is on the screen. A downloaded model does it instead; without one a notification offers to make it |
 | The alarm of a digest is inexact on Android 12 and newer | an exact one needs a permission. A late digest for a set time covers the delay too; one more than 6 hours late is left out |

@@ -1572,6 +1572,11 @@ public class UnreadSummaryHelper {
         String partError;
         // the limit of the ChatGPT plan is used up
         boolean planLimit;
+        // what is missing in it, told as long as it is shown
+        String warning = "";
+        // the messages that a content filter has stopped, and whose filter it was
+        int lost;
+        String lostBy = "";
         // told by a note of its own if there is anything else to show
         String blockedError;
         // models that take no more questions for now
@@ -1712,14 +1717,20 @@ public class UnreadSummaryHelper {
         private String selfName = "";
         // its limit can be saved in the settings
         private AiClient.Target limited;
+        // the answer to a tap on this, told once
+        private boolean limitSaved;
         private String subtitle = "";
+        // about the summary, the end of it tells this
         private String note = "";
+        // what has not worked, under the summary all the time
+        private String warning = "";
         // answers from before this moment are not taken from the cache
         private long notBefore;
         private long finishedAt;
         // what the kept summary shows: an unfinished portion has changed the others already
         private String shownSubtitle = "";
         private String shownNote = "";
+        private String shownWarning = "";
         private int shownScroll;
         private int madeAt;
         private boolean noforwards;
@@ -1956,7 +1967,7 @@ public class UnreadSummaryHelper {
                     }
                     parts.put(new JSONObject().put("answer", part.answer).put("model", part.model).put("byTopics", part.byTopics).put("entries", entries));
                 }
-                portions.put(new JSONObject().put("from", portion.from).put("to", portion.to).put("count", portion.count).put("parts", parts));
+                portions.put(new JSONObject().put("from", portion.from).put("to", portion.to).put("count", portion.count).put("warning", portion.warning).put("lost", portion.lost).put("lostBy", portion.lostBy).put("planLimit", portion.planLimit).put("parts", parts));
             }
             return new JSONObject()
                     .put("key", getKey(account, key))
@@ -1966,6 +1977,7 @@ public class UnreadSummaryHelper {
                     .put("selfName", selfName)
                     .put("subtitle", shownSubtitle)
                     .put("note", shownNote)
+                    .put("warning", shownWarning)
                     .put("skippedChats", skippedChats)
                     .put("noforwards", noforwards)
                     .put("period", period == null ? "" : period.write())
@@ -2002,6 +2014,10 @@ public class UnreadSummaryHelper {
                 portion.from = saved.getInt("from");
                 portion.to = saved.getInt("to");
                 portion.count = saved.getInt("count");
+                portion.warning = saved.optString("warning");
+                portion.lost = saved.optInt("lost");
+                portion.lostBy = saved.optString("lostBy");
+                portion.planLimit = saved.optBoolean("planLimit");
                 var parts = saved.getJSONArray("parts");
                 for (int j = 0; j < parts.length(); j++) {
                     var prompt = new SummaryPrompt.Result();
@@ -2029,6 +2045,7 @@ public class UnreadSummaryHelper {
             job.selfName = json.getString("selfName");
             job.shownSubtitle = json.getString("subtitle");
             job.shownNote = json.getString("note");
+            job.shownWarning = json.optString("warning");
             job.noforwards = json.getBoolean("noforwards");
             job.period = Period.read(json.optString("period"));
             job.madeAt = json.getInt("madeAt");
@@ -2049,6 +2066,7 @@ public class UnreadSummaryHelper {
             }
             subtitle = shownSubtitle;
             note = shownNote;
+            warning = shownWarning;
             int scroll = shownScroll;
             if (!show()) {
                 return false;
@@ -2168,6 +2186,7 @@ public class UnreadSummaryHelper {
             }
             subtitle = shownSubtitle;
             note = shownNote;
+            warning = shownWarning;
             sheet.setSubtitle(subtitle);
             present(null, null, -1);
         }
@@ -2287,6 +2306,8 @@ public class UnreadSummaryHelper {
 
         private void loadPortion() {
             cancel();
+            // one that has failed before has nothing to do with it
+            portion = null;
             sourceIndex = 0;
             lastError = null;
             for (var source : sources) {
@@ -2590,7 +2611,7 @@ public class UnreadSummaryHelper {
                     updateInfo();
                     finishPortion();
                     if (getMoreText() == null) {
-                        addNote(LocaleController.getString(R.string.AiSummaryNoOlder));
+                        addWarning(LocaleController.getString(R.string.AiSummaryNoOlder));
                     }
                     present(null, null, -1);
                 }
@@ -2770,6 +2791,9 @@ public class UnreadSummaryHelper {
             }
 
             note = "";
+            portion.warning = "";
+            portion.lost = 0;
+            warning = getWarnings();
             for (var group : portion.groups.values()) {
                 var target = group.get(0).target;
                 if (portion.groups.size() > 1) {
@@ -2785,10 +2809,10 @@ public class UnreadSummaryHelper {
                 addNote(LocaleController.formatString(period != null ? R.string.AiSummarySkippedChatsPeriod : R.string.AiSummarySkippedChats, sources.size()));
             }
             if (failedSources > 0 || missingChats > 0) {
-                addNote(LocaleController.getString(R.string.AiSummaryPartial));
+                addWarning(LocaleController.getString(R.string.AiSummaryPartial));
             }
             if (notReady != null) {
-                addNote(LocaleController.formatString(R.string.AiSummaryPartFailed, notReady));
+                addWarning(LocaleController.formatString(R.string.AiSummaryPartFailed, notReady));
             }
             if (lostVoices > 0) {
                 addNote(LocaleController.formatString(R.string.AiVoicesLost, lostVoices));
@@ -2826,6 +2850,48 @@ public class UnreadSummaryHelper {
             } else {
                 note = note.isEmpty() ? text : note + "\n" + text;
             }
+        }
+
+        private void addWarning(String text) {
+            if (asking != null) {
+                addNote(text);
+            } else {
+                // an error of a server can have several lines
+                text = text.trim().replaceAll("\\s*[\\r\\n]+\\s*", " ");
+                portion.warning = addLine(portion.warning, text);
+                warning = addLine(warning, text);
+            }
+        }
+
+        /** A line that differs only in a number is told once, as it was the last time: "try again in 43 s". */
+        private static String addLine(String lines, String line) {
+            if (line.isEmpty()) {
+                return lines;
+            }
+            var result = new StringBuilder();
+            for (var other : lines.split("\n")) {
+                if (!other.isEmpty() && !other.replaceAll("\\d+", "0").equals(line.replaceAll("\\d+", "0"))) {
+                    result.append(other).append('\n');
+                }
+            }
+            return result.append(line).toString();
+        }
+
+        /** What is missing in the portions that are shown. */
+        private String getWarnings() {
+            String warnings = "";
+            int lost = 0;
+            String lostBy = "";
+            for (var portion : shown) {
+                for (var line : portion.warning.split("\n")) {
+                    warnings = addLine(warnings, line);
+                }
+                if (portion.lost > 0) {
+                    lost += portion.lost;
+                    lostBy = portion.lostBy;
+                }
+            }
+            return lost == 0 ? warnings : addLine(warnings, LocaleController.formatString(R.string.AiSummaryBlocked, lostBy, lost));
         }
 
         private void requestSummary() {
@@ -2947,8 +3013,11 @@ public class UnreadSummaryHelper {
             if (!replaced.isEmpty()) {
                 addNote(LocaleController.formatString(R.string.AiSummaryBlockedOther, by.getDestination(), replaced.size(), other.getDestination()));
             }
-            if (!lost.isEmpty()) {
+            if (!lost.isEmpty() && asking != null) {
                 addNote(LocaleController.formatString(R.string.AiSummaryBlocked, by.getDestination(), lost.size()));
+            } else if (!lost.isEmpty()) {
+                portion.lost = lost.size();
+                portion.lostBy = by.getDestination();
             }
         }
 
@@ -2995,11 +3064,11 @@ public class UnreadSummaryHelper {
                 return;
             }
             if (portion.isCut()) {
-                addNote(LocaleController.getString(R.string.AiSummaryCut));
+                addWarning(LocaleController.getString(R.string.AiSummaryCut));
             }
             addBlockedNotes();
             if (portion.partError != null) {
-                addNote(LocaleController.formatString(kind == KIND_CHAT ? R.string.AiSummaryPartFailedChat : R.string.AiSummaryPartFailed, portion.partError));
+                addWarning(LocaleController.formatString(kind == KIND_CHAT ? R.string.AiSummaryPartFailedChat : R.string.AiSummaryPartFailed, portion.partError));
             }
             if (asking != null) {
                 showAnswer();
@@ -3007,6 +3076,7 @@ public class UnreadSummaryHelper {
             }
             finishPortion();
             shown.add(portion);
+            warning = getWarnings();
             for (var part : portion.parts) {
                 part.release();
                 for (var entry : part.prompt.included) {
@@ -3022,6 +3092,7 @@ public class UnreadSummaryHelper {
             if (digest != null && !once && (digest.on || digest.isPosted())) {
                 // the app can be stopped before the user opens it again
                 shownNote = note;
+                shownWarning = warning;
                 shownSubtitle = subtitle;
                 saveDigest(this);
             }
@@ -3055,7 +3126,7 @@ public class UnreadSummaryHelper {
             } else if (shown.isEmpty()) {
                 sheet.showMessage(LocaleController.getString(getNothing()));
             } else {
-                addNote(LocaleController.getString(older ? R.string.AiSummaryNothingAbout : R.string.AiSummaryNoOlder));
+                addWarning(LocaleController.getString(older ? R.string.AiSummaryNothingAbout : R.string.AiSummaryNoOlder));
                 present(null, null, -1);
             }
         }
@@ -3116,6 +3187,7 @@ public class UnreadSummaryHelper {
             presentedRetry = retry;
             if (error == null) {
                 shownNote = note;
+                shownWarning = warning;
                 shownSubtitle = subtitle;
             }
             if (sheet == null) {
@@ -3137,6 +3209,12 @@ public class UnreadSummaryHelper {
                 }
                 appendPortion(text, shown.get(i));
             }
+            // an unfinished portion has notes of its own
+            var about = new StringBuilder(error == null ? note : shownNote);
+            if (madeAt > 0) {
+                about.append(about.length() == 0 ? "" : "\n").append(LocaleController.formatString(R.string.AiSummaryMade, PeriodPicker.formatMoment(madeAt)));
+            }
+            SummaryBottomSheet.appendAbout(text, about, fragment.getResourceProvider());
             for (var question : questions) {
                 text.append(text.length() == 0 ? "" : "\n\n");
                 if (scrollTo > 0 && scrollTo == getPosition(question)) {
@@ -3144,13 +3222,21 @@ public class UnreadSummaryHelper {
                 }
                 appendQuestion(text, question);
             }
-            var notes = new SpannableStringBuilder(error == null ? note : LocaleController.formatString(R.string.AiSummaryMoreFailed, error));
-            appendPlanUsage(notes, asking == null ? portion : suspended);
+            var notes = new SpannableStringBuilder(error == null ? warning : addLine(getWarnings(), LocaleController.formatString(R.string.AiSummaryMoreFailed, error)));
+            var limits = new ArrayList<>(shown);
+            if (error != null) {
+                // one that was given up does not matter any more
+                limits.add(asking == null ? portion : suspended);
+            }
+            if (notes.length() > 0 && limits.stream().anyMatch(portion -> portion != null && portion.planLimit)) {
+                SummaryBottomSheet.appendPlanUsage(notes, fragment);
+            }
+            if (limitSaved) {
+                limitSaved = false;
+                notes.append(notes.length() == 0 ? "" : "\n").append(LocaleController.getString(R.string.AiSummaryTooLongSaved));
+            }
             if (error == null && limited != null && limited.getCanSaveLimit()) {
                 appendLimitHint(notes, limited);
-            }
-            if (error == null && madeAt > 0) {
-                notes.append(notes.length() == 0 ? "" : "\n").append(LocaleController.formatString(R.string.AiSummaryMade, PeriodPicker.formatMoment(madeAt)));
             }
             boolean examples = kind == KIND_QUESTIONS && questions.isEmpty();
             if (examples) {
@@ -3859,7 +3945,7 @@ public class UnreadSummaryHelper {
             SummaryBottomSheet.appendAction(notes, R.string.AiSummaryTooLongSave, () -> {
                 target.saveLimit();
                 limited = null;
-                note = LocaleController.getString(R.string.AiSummaryTooLongSaved);
+                limitSaved = true;
                 present(null, null, -1);
             });
             notes.append(" · ");

@@ -94,6 +94,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private boolean asking;
     // the keyboard leaves no room for the note and the buttons
     private boolean typing;
+    private boolean low;
 
     /** A part of the text that does something. */
     public static class ActionSpan extends ClickableSpan {
@@ -180,6 +181,59 @@ public class SummaryBottomSheet extends BottomSheet {
         text.setSpan(new ActionSpan(true, action), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
+    /**
+     * A text scrolls inside of its window instead of growing over the whole screen.
+     *
+     * @param heightMeasureSpec the room that the rest of the window has left: the end of a taller view cannot be reached
+     * @param part              of the screen
+     */
+    static int limitHeight(int heightMeasureSpec, float part) {
+        int height = (int) (AndroidUtilities.displaySize.y * part);
+        if (View.MeasureSpec.getMode(heightMeasureSpec) != View.MeasureSpec.UNSPECIFIED) {
+            height = Math.min(height, View.MeasureSpec.getSize(heightMeasureSpec));
+        }
+        return View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST);
+    }
+
+    /** A phone lies or its screen is split: the text needs the room of everything that can be left out. */
+    private static boolean isLow() {
+        return AndroidUtilities.displaySize.y < dp(480);
+    }
+
+    /** What a window consists of. A full window ends below the status bar, which would cover the buttons at the top. */
+    static class ContentLayout extends LinearLayout {
+
+        ContentLayout(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int mode = MeasureSpec.getMode(heightMeasureSpec);
+            // the text of a phone that lies needs this room too
+            if (mode != MeasureSpec.UNSPECIFIED && (!isLow() || AndroidUtilities.isInMultiwindow)) {
+                heightMeasureSpec = MeasureSpec.makeMeasureSpec(Math.max(0, MeasureSpec.getSize(heightMeasureSpec) - AndroidUtilities.statusBarHeight), mode);
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    /** On a line that {@link #appendAbout} has added. */
+    private static class AboutSpan {
+    }
+
+    /** Appends what is good to know about the text above. It scrolls with the text and is not copied with all of it. */
+    static void appendAbout(SpannableStringBuilder text, CharSequence about, Theme.ResourcesProvider resourcesProvider) {
+        if (TextUtils.isEmpty(about)) {
+            return;
+        }
+        int start = text.length();
+        text.append(start == 0 ? "" : "\n\n");
+        appendGray(text, about, 13, resourcesProvider);
+        text.setSpan(new AboutSpan(), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
     /** Appends a line about the answer and not of it. */
     static void appendGray(SpannableStringBuilder text, CharSequence line, int size, Theme.ResourcesProvider resourcesProvider) {
         int start = text.length();
@@ -226,8 +280,18 @@ public class SummaryBottomSheet extends BottomSheet {
         super(context, true, resourcesProvider);
         fixNavigationBar();
 
-        var linearLayout = new LinearLayout(context);
-        linearLayout.setOrientation(LinearLayout.VERTICAL);
+        var linearLayout = new ContentLayout(context) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                if (typing != keyboardVisible || low != isLow()) {
+                    typing = keyboardVisible;
+                    low = isLow();
+                    // not in the middle of a layout
+                    post(SummaryBottomSheet.this::updateBottom);
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+        };
         // takes the focus instead of the question field: the keyboard opens after a tap on it
         linearLayout.setFocusableInTouchMode(true);
 
@@ -282,14 +346,7 @@ public class SummaryBottomSheet extends BottomSheet {
         scrollView = new NestedScrollView(context) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                // the text scrolls inside the sheet instead of growing over the whole screen
-                int maxHeight = (int) (AndroidUtilities.displaySize.y * 0.55f);
-                if (typing != keyboardVisible) {
-                    typing = keyboardVisible;
-                    // not in the middle of a layout
-                    post(SummaryBottomSheet.this::updateBottom);
-                }
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
+                super.onMeasure(widthMeasureSpec, limitHeight(heightMeasureSpec, 0.55f));
             }
         };
         scrollView.setVisibility(View.GONE);
@@ -424,7 +481,7 @@ public class SummaryBottomSheet extends BottomSheet {
 
     /** One under the other, or in a row if the screen lies: the text needs the room. */
     private void placeButtons() {
-        boolean row = AndroidUtilities.displaySize.y < dp(480);
+        boolean row = isLow();
         buttonsLayout.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         moreButton.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 0, 12) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 0));
         button.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 14, 12) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 12));
@@ -435,7 +492,8 @@ public class SummaryBottomSheet extends BottomSheet {
         noteView.setVisibility(TextUtils.isEmpty(noteView.getText()) || typing ? View.GONE : View.VISIBLE);
         moreButton.setVisibility(hasMore && !typing ? View.VISIBLE : View.GONE);
         button.setVisibility(typing ? View.GONE : View.VISIBLE);
-        if (typing) {
+        subtitleView.setVisibility(isLow() ? View.GONE : View.VISIBLE);
+        if (typing || isLow()) {
             newerView.setVisibility(View.GONE);
         } else if (askLayout.getVisibility() == View.VISIBLE) {
             newerView.setVisibility(newer != null ? View.VISIBLE : View.GONE);
@@ -486,7 +544,11 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     private void copy() {
-        copy(textView.getText());
+        var text = new SpannableStringBuilder(textView.getText());
+        for (var about : text.getSpans(0, text.length(), AboutSpan.class)) {
+            text.delete(text.getSpanStart(about), text.getSpanEnd(about));
+        }
+        copy(text);
     }
 
     /** What is under the finger, up to the end of the line. */
@@ -606,7 +668,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private void showActions(boolean result) {
         copyButton.setVisibility(result && copyable && !noforwards ? View.VISIBLE : View.GONE);
         againButton.setVisibility(result && againAction != null ? View.VISIBLE : View.GONE);
-        newerView.setVisibility(result && newer != null && !typing ? View.VISIBLE : View.GONE);
+        newerView.setVisibility(result && newer != null && !typing && !isLow() ? View.VISIBLE : View.GONE);
         askLayout.setVisibility(result && askAction != null ? View.VISIBLE : View.GONE);
         hasMore &= result;
         updateBottom();
@@ -640,6 +702,8 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     /**
+     * @param note     what has just gone wrong or has to be decided: it stays in sight, anything else is told by
+     *                 {@link #appendAbout}
      * @param more     the text of the button for the older messages, null if there are none
      * @param scrollTo the offset in the text to show, -1 to stay
      */

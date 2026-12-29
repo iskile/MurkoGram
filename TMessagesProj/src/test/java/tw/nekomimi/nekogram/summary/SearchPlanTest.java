@@ -17,6 +17,15 @@ public class SearchPlanTest {
     private static final int DAY = 1798416000; // 2026-12-28
 
     @Test
+    public void peopleWithTheSameName() {
+        // a small model gives only words, or nothing
+        var plan = SearchPlan.parse("", "Що писала Олена про ремонт?", List.of("Олена Петренко", "Олена Іванова", "Олег"), List.of(), UTC);
+        assertEquals(List.of("Олена Петренко", "Олена Іванова"), plan.people.stream().sorted(java.util.Comparator.reverseOrder()).toList());
+        assertEquals(List.of("Вікторія"), SearchPlan.parse("", "Які плани у Вікторії на вихідні?", List.of("Віктор", "Вікторія"), List.of(), UTC).people);
+        assertTrue(SearchPlan.parse("", "Людей скільки було на зборах?", List.of("Люда"), List.of(), UTC).people.isEmpty());
+    }
+
+    @Test
     public void planIsRead() {
         var plan = SearchPlan.parse("WORDS: проєкт; \"проєкту\"; Project; PROJECT; старе\nFROM: [[Степан]]; @user_42\nAFTER: 2026-12-28\nBEFORE: 2026-12-29\nLATEST: no", "?", List.of(), List.of("Старе"), UTC);
         assertEquals(List.of("проєкт", "проєкту", "Project"), plan.words);

@@ -233,6 +233,7 @@ public final class DailyDigest {
         AndroidUtilities.runOnUIThread(() -> {
             UnreadSummaryHelper.forgetUser(user);
             MessageExplainer.forgetUser(user);
+            NekoConfig.setAiSummaryChats(user, Collections.emptySet());
             for (var digest : new ArrayList<>(getAll())) {
                 if (digest.user == user) {
                     delete(digest);

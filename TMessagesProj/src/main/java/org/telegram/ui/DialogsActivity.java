@@ -284,6 +284,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
 import tw.nekomimi.nekogram.folder.FolderIconHelper;
+import tw.nekomimi.nekogram.summary.AiMenu;
 import tw.nekomimi.nekogram.summary.Period;
 import tw.nekomimi.nekogram.summary.SummaryBottomSheet;
 import tw.nekomimi.nekogram.summary.UnreadSummaryHelper;
@@ -13658,7 +13659,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void showItemOptions() {
-        ItemOptions io = ItemOptions.makeOptions(this, optionsItem);
+        ItemOptions io = ItemOptions.makeOptions(this, optionsItem, true); // fork: with a second page for the AI items
         io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));
         io.setDimAlpha(0x08);
 
@@ -13768,13 +13769,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 presentFragment(new DialogsActivity(args));
             });
         }
-        io.add(R.drawable.ai_summary, getString(R.string.AiSummaryUnread), () -> {
-            openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats), false);
-        });
-        io.add(R.drawable.msg_calendar2, getString(R.string.AiSummaryPeriod), () -> {
-            openUnreadSummary("folder" + folderId, new ArrayList<>(getMessagesController().getDialogs(folderId)), getString(R.string.FilterAllChats), true);
-        });
-        io.add(R.drawable.msg_search, getString(R.string.AiFindPosts), () -> UnreadSummaryHelper.askChannels(this));
+        // fork: everything about AI is behind one item
+        AiMenu.add(io, this,
+                () -> openUnreadSummary(null, new ArrayList<>(getMessagesController().getDialogs(folderId)), false),
+                () -> openUnreadSummary(null, new ArrayList<>(getMessagesController().getDialogs(folderId)), true));
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });

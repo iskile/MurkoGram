@@ -353,6 +353,10 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity implements No
             return new NekoChatSettingsActivity();
         } else if (icon == R.drawable.msg_fave) {
             return new NekoExperimentalSettingsActivity();
+        } else if (icon == R.drawable.input_ai) {
+            return new NekoAiSettingsActivity();
+        } else if (icon == R.drawable.input_ai_star) {
+            return new NekoAiModelsActivity();
         }
         return new NekoSettingsActivity();
     }
@@ -364,6 +368,8 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity implements No
                 R.drawable.msg_theme,
                 R.drawable.msg_discussion,
                 R.drawable.msg_fave,
+                R.drawable.input_ai,
+                R.drawable.input_ai_star,
         };
         for (var i = 0; i < icons.length; i++) {
             var icon = icons[i];
@@ -387,7 +393,7 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity implements No
                     fragment1.scrollToRow(item.slug, null);
                 }));
             }
-            searchResultList.add(new SearchResult(10000 + i, fragmentTitle, icon, () -> presentFragment(fragment)));
+            searchResultList.add(new SearchResult(10000 + i, fragmentTitle, icon, () -> presentFragment(createFragment(icon))));
         }
         searchResultList.add(new SearchResult(8000, LocaleController.getString(R.string.EmojiUseDefault), null, LocaleController.getString(R.string.Chat), LocaleController.getString(R.string.EmojiSets), R.drawable.msg_theme, () -> {
             var fragment = new NekoEmojiSettingsActivity();

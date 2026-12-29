@@ -45,7 +45,7 @@ import java.util.stream.Collectors;
 import app.nekogram.translator.exception.Http429Exception;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.PopupHelper;
-import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
+import tw.nekomimi.nekogram.settings.NekoAiModelsActivity;
 import tw.nekomimi.nekogram.settings.NekoLanguagesSelectActivity;
 
 public class Translator {
@@ -350,7 +350,7 @@ public class Translator {
                 .setNeutralButton(LocaleController.getString(R.string.AiSettings), (dialog, which) -> {
                     NekoConfig.setTranslationProvider(PROVIDER_AI);
                     if (callback != null) callback.accept(true);
-                    fragment.presentFragment(new NekoAiSettingsActivity());
+                    fragment.presentFragment(new NekoAiModelsActivity());
                 })
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
                 .create());

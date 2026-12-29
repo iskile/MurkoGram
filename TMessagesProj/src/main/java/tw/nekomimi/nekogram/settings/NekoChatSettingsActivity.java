@@ -457,7 +457,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
                             .setTitle(LocaleController.getString(R.string.SpeechToTextTranscriptionHeader))
                             .setMessage(LocaleController.formatString(R.string.TranscribeProviderNoKey, arrayList.get(i)))
                             .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                            .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> presentFragment(new NekoAiSettingsActivity()))
+                            .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> presentFragment(new NekoAiModelsActivity()))
                             .create());
                 }
             });

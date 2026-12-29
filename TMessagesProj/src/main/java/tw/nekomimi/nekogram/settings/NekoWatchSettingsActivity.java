@@ -13,7 +13,6 @@ import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
-import org.telegram.ui.UsersSelectActivity;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -21,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import tw.nekomimi.nekogram.picker.ChatPickerActivity;
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.Watch;
 import tw.nekomimi.nekogram.summary.WatchComposer;
@@ -313,7 +313,8 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
             case Watch.OWN_CHANNELS -> LocaleController.getString(R.string.AiWatchOwnChannels);
             case Watch.OWN_CHOSEN -> {
                 String name = watch.chats.size() == 1 ? NekoDigestSettingsActivity.getName(account, watch.chats.iterator().next()) : "";
-                yield TextUtils.isEmpty(name) ? getCount(watch.chats) : watch.topics.isEmpty() ? name : name + " › " + LocaleController.getString(R.string.AiWatchTopic);
+                String chats = TextUtils.isEmpty(name) ? getCount(watch.chats) : name;
+                yield watch.topics.isEmpty() ? chats : chats + " › " + LocaleController.getString(R.string.AiWatchTopic);
             }
             default -> LocaleController.getString(R.string.AiWatchOwnNone);
         };
@@ -402,22 +403,26 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
 
     private void setOwn(int own) {
         watch.own = own;
+        watch.topics.clear();
         saveChats();
     }
 
-    private void chooseChats(CharSequence title, LinkedHashSet<Long> chats, Runnable onChosen) {
-        var picker = new UsersSelectActivity(true, new ArrayList<>(chats), 0).asChats(title);
-        var controller = getMessagesController();
-        picker.setDelegate((ids, flags) -> {
-            // the picker does not show the chats that are not loaded
-            chats.removeIf(id -> id > 0 ? controller.getUser(id) != null : controller.getChat(-id) != null);
-            chats.addAll(ids);
+    private void chooseChats(String title, LinkedHashSet<Long> chats, Runnable onChosen) {
+        presentFragment(new ChatPickerActivity(title, chats, chosen -> {
+            boolean same = chosen.equals(chats);
+            int own = watch.own;
+            chats.clear();
+            chats.addAll(chosen);
             if (onChosen != null) {
                 onChosen.run();
             }
-            saveChats();
-        });
-        presentFragment(picker);
+            // it begins to look from now on, and nothing must be missed because of a look at the list
+            if (onChosen != null && !same || own != watch.own) {
+                saveChats();
+            } else if (!same) {
+                save();
+            }
+        }));
     }
 
     private void addChannel(String link) {

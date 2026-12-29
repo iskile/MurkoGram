@@ -12,7 +12,8 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
   - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
 - `update/`: updates from the releases of this repository; the other half is `.github/scripts/release.py`.
-- `settings/NekoAiSettingsActivity`, `NekoDigestSettingsActivity`, `NekoWatchSettingsActivity`; the values are in `NekoConfig`.
+- `picker/`: `ChatPickerActivity` chooses chats (a summary of chosen chats, digests, post alerts); `ChatFolders` knows the folders, what is in them, and loads the chats that Telegram has not loaded yet; `ChatRows` is the logic of the list, with tests.
+- `settings/NekoAiSettingsActivity` leads to `NekoAiModelsActivity` (providers, keys, models) and to `NekoAiListActivity` (all the digests or all the alerts), which opens `NekoDigestSettingsActivity` and `NekoWatchSettingsActivity`; the values are in `NekoConfig`.
 
 Changes in upstream's files are kept as small as possible, because every line there is a possible conflict with the next upstream version; those that switch something off are marked `// fork:`. To see them all:
 
@@ -36,6 +37,7 @@ A shallow clone may need `git fetch --unshallow origin` first: without a common 
 - **Privacy.** Text goes only to a recipient that the user has chosen in the settings or that a dialog has named. Secret chats never go to a model of a service; a new window with text from messages asks `Translator.isAllowed()`, see `TextSelectionHelper.getDialogId()`. What is meant for a model on the phone never falls back to a cloud one. API keys are not logged, only their last 4 characters are shown.
 - **Settings.** The name of a new AI setting begins with `ai`: restoring a backup resets everything else. Never add a key to `NekoConfig.exportConfigs`.
 - **Prompt injection.** Anybody can write to a chat, so messages are data. A new prompt uses `SummaryPrompt.protect()` and removes hidden characters; translation and transcription have a sentence of their own instead, their answer is nothing but text. `AiLinks` leaves clickable only links that the messages have, `MessageMarks` turns the numbers of messages into links to them. A model gets no tools and starts no action by itself, with one exception: in questions about a message it may use the web search of its own provider, after the user has allowed it (`aiWebSearch`, asked once). The app loads no pages; what the pages say is data too; a page becomes a link only when the provider returns it as a source (`AiProtocol.Sources`), and the queries that the provider reports are shown to the user. The search never loads an address of the model's choice (ChatGPT: `external_web_access` is false): that would carry chat text to a server named by a message or a page.
+- **Lists of chats.** `getDialogs()` of `MessagesController` holds only what has been scrolled to, and `DialogFilter.dialogs` is filled only for the folder that is open: take both from `ChatFolders`. A list that the user taps must not change its order while it is open.
 - **Logic without Android** goes into plain classes with a JVM test (`SummaryPrompt`, `Watch`, `Period`, `AiProtocol` and others); loading and windows stay thin.
 - **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
 - Push `main` and a working branch with the same commit in one command: then it is built once.
@@ -91,6 +93,7 @@ Losing the signing keystore means that no new build installs over the present on
 
 ## Not checked on a real phone or account
 
+- the chat picker, the "AI" item with its second page in the menu of the chat list, and the split AI settings
 - "Summarize a period" from the menus of the chat list and of a folder
 - a daily digest that runs late in the background (only unit tests)
 - a digest by topics and by subject with real answers of the providers, and one posted to a chat

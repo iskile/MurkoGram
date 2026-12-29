@@ -55,11 +55,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import tw.nekomimi.nekogram.NekoConfig;
-import tw.nekomimi.nekogram.settings.NekoAiSettingsActivity;
+import tw.nekomimi.nekogram.picker.ChatPickerActivity;
+import tw.nekomimi.nekogram.settings.NekoAiModelsActivity;
 import tw.nekomimi.nekogram.settings.NekoDigestSettingsActivity;
 
 /**
@@ -751,7 +754,78 @@ public class UnreadSummaryHelper {
 
     /** @param period null for the unread messages */
     public static void summarizeDialogs(BaseFragment fragment, String list, List<TLRPC.Dialog> dialogs, CharSequence title, Period period, Starter starter, boolean again) {
-        summarizeDialogs(fragment, list, null, dialogs, title, period, period != null, starter, again);
+        summarizeDialogs(fragment, list, null, dialogs, title, period, period != null, starter, again, false, 0);
+    }
+
+    /** Asks which of the chats to summarize, the last choice is marked. */
+    public static void chooseDialogs(BaseFragment fragment) {
+        if (!isShown(fragment)) {
+            return;
+        }
+        long user = fragment.getUserConfig().getClientUserId();
+        fragment.presentFragment(new ChatPickerActivity(LocaleController.getString(R.string.AiSummaryChosenTitle), NekoConfig.getAiSummaryChats(user), chats -> {
+            NekoConfig.setAiSummaryChats(user, chats);
+            openChosen(fragment, chats);
+        }).setOnlyUnread().setRequired());
+    }
+
+    /** The user has named these chats, so the muted ones are not left out. What to take from them is asked first. */
+    private static void openChosen(BaseFragment fragment, Set<Long> chats) {
+        if (!isShown(fragment)) {
+            return;
+        }
+        var controller = fragment.getMessagesController();
+        String name = chats.size() == 1 ? getDialogTitle(controller, chats.iterator().next()) : "";
+        String title = TextUtils.isEmpty(name) ? LocaleController.formatPluralString("Chats", chats.size()) : name;
+        // the same chats have the same summary
+        String list = "chosen" + TextUtils.join(",", new TreeSet<>(chats));
+        pickPeriod(fragment, getListKey(list), LocaleController.getString(R.string.AiPeriodUnread), null, null, withMuted(fragment, list, title, chats.size(), () -> {
+            var dialogs = new ArrayList<TLRPC.Dialog>();
+            for (long id : chats) {
+                var dialog = controller.dialogs_dict.get(id);
+                if (dialog != null) {
+                    dialogs.add(dialog);
+                }
+            }
+            return dialogs;
+        }));
+    }
+
+    /** @param count how many chats there must be, some of them can be not loaded yet */
+    private static Starter withMuted(BaseFragment fragment, String list, CharSequence title, int count, Supplier<List<TLRPC.Dialog>> dialogs) {
+        return new Starter() {
+            @Override
+            public void start(int afterId, boolean again, Period period) {
+                var loaded = dialogs.get();
+                summarizeDialogs(fragment, list, null, loaded, title, period, period != null, this, again, true, count - loaded.size());
+            }
+        };
+    }
+
+    /** Something new is only in the chats that are left out. */
+    private static void offerMuted(BaseFragment fragment, String list, List<TLRPC.Dialog> dialogs, CharSequence title, Period period) {
+        // not in place of the usual summary, that one is asked for again
+        String all = list + "|muted";
+        var starter = withMuted(fragment, all, title, dialogs.size(), () -> dialogs);
+        fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.AiSummary))
+                .setMessage(LocaleController.getString(R.string.AiSummaryMutedAsk))
+                .setPositiveButton(LocaleController.getString(R.string.AiSummaryMutedToo), (dialog, which) -> {
+                    if (period == null) {
+                        open(fragment, getListKey(all), starter);
+                    } else {
+                        var last = getKept(fragment.getCurrentAccount(), getListKey(all) + PERIOD_KEY);
+                        if (last != null && last.sheet == null && !last.shown.isEmpty() && period.equals(last.period)) {
+                            last.reopen(fragment, starter);
+                        } else {
+                            starter.start(0, false, period);
+                        }
+                    }
+                })
+                .setNeutralButton(LocaleController.getString(R.string.AiSummaryMutedChoose), (dialog, which) -> chooseDialogs(fragment))
+                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                .forceVerticalButtons()
+                .create());
     }
 
     /**
@@ -760,7 +834,7 @@ public class UnreadSummaryHelper {
      * @param period null for the one from its settings
      */
     static void summarizeDialogs(BaseFragment fragment, Digest digest, List<TLRPC.Dialog> dialogs, Period period, Starter starter, boolean again) {
-        summarizeDialogs(fragment, DailyDigest.getList(digest), digest, dialogs, DailyDigest.getTitle(digest), period == null ? digest.getPeriod() : period, period != null, starter, again);
+        summarizeDialogs(fragment, DailyDigest.getList(digest), digest, dialogs, DailyDigest.getTitle(digest), period == null ? digest.getPeriod() : period, period != null, starter, again, false, 0);
     }
 
     /** A digest of everything that the channels write about something, only once. */
@@ -777,8 +851,12 @@ public class UnreadSummaryHelper {
         });
     }
 
-    /** @param once the period is not from the settings */
-    private static void summarizeDialogs(BaseFragment fragment, String list, Digest digest, List<TLRPC.Dialog> dialogs, CharSequence title, Period period, boolean once, Starter starter, boolean again) {
+    /**
+     * @param once      the period is not from the settings
+     * @param withMuted whatever the settings say
+     * @param missing   how many of the chats are not loaded, so they are not among the dialogs
+     */
+    private static void summarizeDialogs(BaseFragment fragment, String list, Digest digest, List<TLRPC.Dialog> dialogs, CharSequence title, Period period, boolean once, Starter starter, boolean again, boolean withMuted, int missing) {
         if (!isShown(fragment)) {
             return;
         }
@@ -794,12 +872,17 @@ public class UnreadSummaryHelper {
             return;
         }
         var collector = new Collector(fragment.getCurrentAccount(), false, digest, period, false);
+        collector.withMuted = withMuted;
         collector.addAll(dialogs);
         if (again && period == null) {
             collector.skipped |= addSummarized(fragment, key, collector.sources);
         }
         if (collector.sources.isEmpty()) {
-            int message = collector.muted > 0 ? R.string.AiSummaryOnlyMuted : period != null ? R.string.AiPeriodNothing : R.string.AiSummaryNoUnread;
+            if (collector.muted > 0 && digest == null) {
+                offerMuted(fragment, list, dialogs, title, period);
+                return;
+            }
+            int message = missing > 0 ? R.string.AiSummaryPartial : collector.muted > 0 ? R.string.AiSummaryOnlyMuted : period != null ? R.string.AiPeriodNothing : R.string.AiSummaryNoUnread;
             BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(message)).show();
             return;
         }
@@ -817,6 +900,7 @@ public class UnreadSummaryHelper {
             }
         }
         var job = new Job(fragment, key, collector.sources, title, KIND_DIGEST, collector.skipped);
+        job.missingChats = missing;
         job.setDigest(digest);
         job.setPeriod(period, once);
         if (destinations.isEmpty()) {
@@ -988,6 +1072,8 @@ public class UnreadSummaryHelper {
         String notReady;
         final ArrayList<Source> sources = new ArrayList<>();
         final HashSet<Long> seen = new HashSet<>();
+        // the user has chosen the chats one by one, or has agreed to the muted ones
+        boolean withMuted;
         // chats left out because they are muted
         int muted;
         // chats left out because there are too many
@@ -1095,7 +1181,7 @@ public class UnreadSummaryHelper {
                 // not about itself, and what may not be copied, or perhaps may not, is not copied
                 return false;
             }
-            if (NekoConfig.aiSummarySkipMuted && (digest == null || digest.isAboutAll()) && controller.isDialogMuted(dialogId, topicId)) {
+            if (NekoConfig.aiSummarySkipMuted && !withMuted && (digest == null || digest.isAboutAll()) && controller.isDialogMuted(dialogId, topicId)) {
                 muted++;
                 return false;
             }
@@ -1200,7 +1286,7 @@ public class UnreadSummaryHelper {
                 .setTitle(LocaleController.getString(R.string.AiSettings))
                 .setMessage(target.getNotReadyText())
                 .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
-                .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> fragment.presentFragment(new NekoAiSettingsActivity()))
+                .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> fragment.presentFragment(new NekoAiModelsActivity()))
                 .create());
         return false;
     }
@@ -1596,6 +1682,8 @@ public class UnreadSummaryHelper {
         private final CharSequence title;
         private final int kind;
         private final boolean skippedChats;
+        // chosen, but not loaded by the application yet
+        private int missingChats;
 
         private SummaryBottomSheet sheet;
         private int generation;
@@ -2679,7 +2767,7 @@ public class UnreadSummaryHelper {
             if (skippedChats) {
                 addNote(LocaleController.formatString(period != null ? R.string.AiSummarySkippedChatsPeriod : R.string.AiSummarySkippedChats, sources.size()));
             }
-            if (failedSources > 0) {
+            if (failedSources > 0 || missingChats > 0) {
                 addNote(LocaleController.getString(R.string.AiSummaryPartial));
             }
             if (notReady != null) {

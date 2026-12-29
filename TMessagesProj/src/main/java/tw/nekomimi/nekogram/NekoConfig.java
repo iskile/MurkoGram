@@ -2,6 +2,7 @@ package tw.nekomimi.nekogram;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.text.TextUtils;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -11,9 +12,11 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.ui.ActionBar.Theme;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 import tw.nekomimi.nekogram.helpers.AnalyticsHelper;
@@ -1481,6 +1484,25 @@ public class NekoConfig {
     public static void setAiWatches(String watches) {
         aiWatches = watches;
         preferences.edit().putString("aiWatches", watches).apply();
+    }
+
+    /** The chats that this user has summarized together the last time. */
+    public static LinkedHashSet<Long> getAiSummaryChats(long user) {
+        var chats = new LinkedHashSet<Long>();
+        for (var id : preferences.getString("aiSummaryChats" + user, "").split(",")) {
+            if (!id.isEmpty()) {
+                chats.add(Long.parseLong(id));
+            }
+        }
+        return chats;
+    }
+
+    public static void setAiSummaryChats(long user, Collection<Long> chats) {
+        if (chats.isEmpty()) {
+            preferences.edit().remove("aiSummaryChats" + user).apply();
+        } else {
+            preferences.edit().putString("aiSummaryChats" + user, TextUtils.join(",", chats)).apply();
+        }
     }
 
     public static void toggleAiExplain() {

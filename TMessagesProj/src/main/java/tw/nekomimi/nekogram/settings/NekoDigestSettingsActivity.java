@@ -30,12 +30,12 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.DialogsActivity;
-import org.telegram.ui.UsersSelectActivity;
 
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.LinkedHashSet;
 
+import tw.nekomimi.nekogram.picker.ChatPickerActivity;
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.Digest;
 import tw.nekomimi.nekogram.summary.PeriodPicker;
@@ -326,15 +326,11 @@ public class NekoDigestSettingsActivity extends BaseNekoSettingsActivity impleme
     // --- the chats ---
 
     private void chooseChats() {
-        var picker = new UsersSelectActivity(true, new ArrayList<>(digest.chats), 0).asChats(LocaleController.getString(R.string.AiDigestChats));
-        var controller = getMessagesController();
-        picker.setDelegate((ids, flags) -> {
-            // the picker does not show the chats that are not loaded
-            digest.chats.removeIf(id -> id > 0 ? controller.getUser(id) != null : controller.getChat(-id) != null);
-            digest.chats.addAll(ids);
+        presentFragment(new ChatPickerActivity(LocaleController.getString(R.string.AiDigestChats), digest.chats, chosen -> {
+            digest.chats.clear();
+            digest.chats.addAll(chosen);
             save();
-        });
-        presentFragment(picker);
+        }));
     }
 
     /** The folders of this account without the list of all the chats. */

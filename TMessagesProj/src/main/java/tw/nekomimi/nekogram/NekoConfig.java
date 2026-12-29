@@ -202,6 +202,8 @@ public class NekoConfig {
     // empty: the model of the provider
     public static final String[] aiChatsModel = {"", "", "", ""};
     public static String aiSummaryInstructions = "";
+    /** The answers add the sums in this currency; empty if they do not. */
+    public static String aiCurrency = "UAH";
     /** A language code, "app", or empty: the target language of the translator. */
     public static String aiSummaryLanguage = "";
     /** An index of SummaryPrompt.VOLUME_CHARS. */
@@ -354,6 +356,7 @@ public class NekoConfig {
                 aiChatsModel[i] = preferences.getString("aiModel" + AI_CHATS_KEYS[i], "");
             }
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
+            aiCurrency = preferences.getString("aiCurrency", "UAH");
             aiSummaryLanguage = preferences.getString("aiSummaryLanguage", "");
             // before the volume there was a number of messages, 100 was the smallest one
             aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
@@ -1438,6 +1441,11 @@ public class NekoConfig {
     public static void setAiSummaryInstructions(String value) {
         aiSummaryInstructions = value;
         preferences.edit().putString("aiSummaryInstructions", value).apply();
+    }
+
+    public static void setAiCurrency(String value) {
+        aiCurrency = value;
+        preferences.edit().putString("aiCurrency", value).apply();
     }
 
     public static void setAiSummaryLanguage(String value) {

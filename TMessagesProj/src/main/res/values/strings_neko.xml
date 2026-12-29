@@ -400,7 +400,7 @@
     <string name="AiSummarySkipPostsAbout">In the discussions of channels, without the posts</string>
     <string name="AiSummaryVoices">Transcribe voice messages</string>
     <string name="AiSummaryButton">Show the button in chats</string>
-    <string name="AiSummaryAbout">The text of unread messages, or of all messages from the period that you choose, goes to the chosen model together with chat titles, sender names and your name; when nothing is unread, the latest messages are used. For a question about a chat, it gets the latest messages, the ones the search has found and the ones around them; for an explanation, the message with its pictures and the linked article, and a few messages before it. Voice messages are turned into text first: by Telegram, by the phone itself, or by the service from Neko Settings → Chat, which then gets the recordings; it is not used for chats whose model is on the phone. Chats are not marked as read. Secret chats are never included.</string>
+    <string name="AiSummaryAbout">The text of unread messages, or of all messages from the period that you choose, goes to the chosen model together with chat titles, sender names, your name and your time zone; when nothing is unread, the latest messages are used. For a question about a chat, it gets the latest messages, the ones the search has found and the ones around them; for an explanation, the message with its pictures and the linked article, and a few messages before it. Voice messages are turned into text first: by Telegram, by the phone itself, or by the service from Neko Settings → Chat, which then gets the recordings; it is not used for chats whose model is on the phone. Chats are not marked as read. Secret chats are never included.</string>
     <string name="AiSummaryNotConfigured">Enter your API key for %1$s in AI settings → Models, or choose another provider.</string>
     <string name="AiSummaryNoUnread">There are no unread messages to summarize.</string>
     <string name="AiSummaryLoadingMessages">Loading messages…</string>
@@ -552,6 +552,9 @@
     <string name="AiAskMessageInfo">Ask anything about this message, or tap Explain. The answer also uses what the chat says about it in other places.</string>
     <string name="AiWebSearch">Search the web</string>
     <string name="AiWebSearchAbout">In questions about a message the model may search the web with the search of its provider: Claude, Gemini and the ChatGPT plan have one. The model writes the queries itself, from your question, the message and what it has read in the chat. The queries that the provider reports are shown below the answer. A provider may charge for searches apart from the model.</string>
+    <string name="AiCurrency">Sums in your currency</string>
+    <string name="AiCurrencyOff">As in the message</string>
+    <string name="AiCurrencyAbout">When a message has a sum in another currency, the answer adds what it is in yours by the rate of the National Bank of Ukraine. The rates are downloaded once a day, and nothing about you or your chats is sent for it.</string>
     <string name="AiWebSearchAsk">Let the model search the web when a message or a question needs it?\n\nThe model **%1$s** writes the search queries itself, from your question, the message and what it has read in the chat, and sends them to the search of its provider. The queries that the provider reports are shown below the answer. The provider may charge for searches apart from the model.\n\nYou can change this in the AI settings.</string>
     <string name="AiWebSearchAllow">Allow</string>
     <string name="AiWebSearchDeny">No</string>

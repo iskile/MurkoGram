@@ -2071,6 +2071,8 @@ public class UnreadSummaryHelper {
         }
 
         private boolean show() {
+            // there are questions in every window, and the first of them comes later
+            ExchangeRates.refresh();
             var context = fragment.getParentActivity();
             if (context != null) {
                 var created = new SummaryBottomSheet(context, fragment.getResourceProvider(), LocaleController.getString(getHeading()), getFullTitle());
@@ -2629,7 +2631,7 @@ public class UnreadSummaryHelper {
             int maxTokens = target.getMaxPromptTokens();
             String told = getTold(target, maxTokens);
             // before the messages
-            String before = getToday() + told;
+            String before = getToday(getTexts(group), "", target) + told;
             var options = new SummaryPrompt.Options();
             options.digest = kind != KIND_CHAT;
             // a small model gets a few chats at once and mixes them up
@@ -2670,8 +2672,23 @@ public class UnreadSummaryHelper {
             return parts;
         }
 
-        private String getToday() {
-            return AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), TimeZone.getDefault());
+        /** @param texts where other time zones can be named */
+        private String getToday(List<TimeZones.Text> texts, String question, AiClient.Target target) {
+            long now = ConnectionsManager.getInstance(account).getCurrentTime();
+            var timeZone = TimeZone.getDefault();
+            var all = new ArrayList<>(texts);
+            all.add(0, new TimeZones.Text(question, now));
+            return AiPrompts.today(now, timeZone) + TimeZones.describe(all, now, timeZone, target.isDevice, background != null && digest.isPosted());
+        }
+
+        private static ArrayList<TimeZones.Text> getTexts(List<Source> group) {
+            var texts = new ArrayList<TimeZones.Text>();
+            for (var source : group) {
+                for (var entry : source.entries) {
+                    texts.add(new TimeZones.Text(entry.body, entry.date));
+                }
+            }
+            return texts;
         }
 
         /** What this model has written about the newer messages. The answer of another one can be about chats that it must not get. */
@@ -3370,6 +3387,7 @@ public class UnreadSummaryHelper {
             }
             question.error = null;
             question.note = "";
+            ExchangeRates.refresh();
             suspended = portion;
             asking = question;
             portion = question;
@@ -3422,7 +3440,8 @@ public class UnreadSummaryHelper {
             String system = AiPrompts.question(getLanguage(), selfName, sources.size() > 1 || isAboutChannels(), personal, asking.search == null ? AiPrompts.Searched.NONE : isAboutChannels() ? AiPrompts.Searched.POSTS : AiPrompts.Searched.CHAT);
             String before = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
             String limited = asking.period == null ? "" : AiPrompts.limited(asking.from, asking.period.to(), TimeZone.getDefault());
-            String after = "\n" + getToday() + limited + AiPrompts.questionTail(asking.text);
+            var texts = getTexts(group);
+            String after = "\n" + getToday(texts, asking.text, target) + ExchangeRates.describe(asking.text, TimeZones.Text.plain(texts)) + limited + AiPrompts.questionTail(asking.text);
             if (target.isDevice) {
                 before = SummaryPrompt.basicPlane(before);
                 after = SummaryPrompt.basicPlane(after);

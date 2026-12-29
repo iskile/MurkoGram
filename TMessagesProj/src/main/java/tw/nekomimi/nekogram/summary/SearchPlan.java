@@ -72,7 +72,7 @@ final class SearchPlan {
     }
 
     private static void appendTime(StringBuilder prompt) {
-        prompt.append("AFTER: the first day as YYYY-MM-DD, or YYYY-MM-DD HH:MM if the question tells hours or minutes, only if the question tells a time; otherwise -\n");
+        prompt.append("AFTER: the first day as YYYY-MM-DD, or YYYY-MM-DD HH:MM in the time zone of the user if the question tells hours or minutes, only if the question tells a time; otherwise -\n");
         prompt.append("BEFORE: the last day in the same form, only if the question tells when the time ends; otherwise -\n");
     }
 
@@ -92,7 +92,7 @@ final class SearchPlan {
 
     /** As {@link #user}. */
     static String userForPosts(long now, TimeZone timeZone, String earlier, String question, Collection<String> tried) {
-        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(earlier);
+        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone)).append(earlier);
         appendTried(prompt, tried);
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
     }
@@ -112,7 +112,7 @@ final class SearchPlan {
      */
     static String user(String chat, String type, long now, TimeZone timeZone, Collection<String> names, List<String> messages, String earlier, String question, Collection<String> tried) {
         var prompt = new StringBuilder("=== The chat ===\n");
-        prompt.append(getLine(chat, 128)).append(" (").append(type).append(").\n").append(AiPrompts.today(now, timeZone));
+        prompt.append(getLine(chat, 128)).append(" (").append(type).append(").\n").append(AiPrompts.today(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone));
         if (!names.isEmpty()) {
             var shown = new ArrayList<String>();
             for (var name : names) {

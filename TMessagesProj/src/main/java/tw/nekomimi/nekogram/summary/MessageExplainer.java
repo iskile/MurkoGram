@@ -60,6 +60,8 @@ public final class MessageExplainer {
     private static final int MAX_PLAN_CHARS = 1500;
     // the lines around the found messages
     private static final int FOUND_TEMPLATE_TOKENS = 60;
+    // the time zones and the rates that the found messages can add
+    private static final int MAX_ADDED_TOKENS = 350;
     // with less room the messages of the chat are left out
     private static final int MIN_FOUND_TOKENS = 300;
     // of the found messages: a question about one message is asked often, and what stands next to it matters most
@@ -431,6 +433,7 @@ public final class MessageExplainer {
 
     /** @return false if the screen cannot show it yet */
     private boolean open(BaseFragment fragment) {
+        ExchangeRates.refresh();
         boolean article = message.isArticle();
         var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(article ? R.string.AiArticle : message.selected.isEmpty() ? R.string.AiAskMessage : R.string.AiExplainAsk), title);
         created.setOnDismissListener((Runnable) () -> close(created));
@@ -760,6 +763,8 @@ public final class MessageExplainer {
             question.found = null;
         }
         question.status = getStatus(R.string.AiExplainAnswering);
+        // if it has not worked before
+        ExchangeRates.refresh();
         sheet.setAsking(true);
         present(question);
         // the voice message or the pictures can still be unknown
@@ -869,6 +874,15 @@ public final class MessageExplainer {
         return entry.id == about.id || about.grouped_id != 0 && entry.albumId == about.grouped_id;
     }
 
+    /** The input begins with it. @param texts all that the answer can be made of */
+    private String getTime(TimeZone timeZone, String question, List<TimeZones.Text> texts) {
+        long now = ConnectionsManager.getInstance(account).getCurrentTime();
+        var all = new ArrayList<>(texts);
+        all.add(0, new TimeZones.Text(question, now));
+        return AiPrompts.today(now, timeZone) + (date == 0 ? "" : AiPrompts.written(date, timeZone))
+                + TimeZones.describe(all, now, timeZone, target.isDevice, false) + ExchangeRates.describe(question, TimeZones.Text.plain(texts));
+    }
+
     private void request(Question question, int shortened) {
         cancel();
         question.error = null;
@@ -893,7 +907,15 @@ public final class MessageExplainer {
         String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched, web);
         String more = question == explanation || question.explain ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         var timeZone = TimeZone.getDefault();
-        message.time = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), timeZone) + (date == 0 ? "" : AiPrompts.written(date, timeZone));
+        var texts = new ArrayList<TimeZones.Text>();
+        long written = date == 0 ? ConnectionsManager.getInstance(account).getCurrentTime() : date;
+        for (var text : List.of(message.text, message.article, message.selected)) {
+            texts.add(new TimeZones.Text(text, written));
+        }
+        for (var line : before) {
+            texts.add(new TimeZones.Text(line, written));
+        }
+        message.time = getTime(timeZone, question.text, texts);
         int maxTokens = target.getMaxPromptTokens();
         int chars = MAX_CHARS;
         String prompt;
@@ -910,7 +932,7 @@ public final class MessageExplainer {
         question.read = Collections.emptyMap();
         if (searched) {
             // the messages of the chat get the room that the message itself leaves
-            int room = maxTokens == 0 ? 0 : maxTokens - SummaryPrompt.estimateTokens(system) - SummaryPrompt.estimateTokens(prompt) - PROMPT_TEMPLATE_TOKENS - attached.size() * PICTURE_TOKENS - FOUND_TEMPLATE_TOKENS;
+            int room = maxTokens == 0 ? 0 : maxTokens - SummaryPrompt.estimateTokens(system) - SummaryPrompt.estimateTokens(prompt) - PROMPT_TEMPLATE_TOKENS - attached.size() * PICTURE_TOKENS - FOUND_TEMPLATE_TOKENS - MAX_ADDED_TOKENS;
             var lines = maxTokens != 0 && room < MIN_FOUND_TOKENS ? null : buildFound(question, room, timeZone);
             int own = 0;
             var read = new HashMap<Integer, SummaryPrompt.Entry>();
@@ -936,6 +958,10 @@ public final class MessageExplainer {
                     }
                 }
                 context.addAll(replied);
+                for (var entry : lines.included) {
+                    texts.add(new TimeZones.Text(entry.body, entry.date));
+                }
+                message.time = getTime(timeZone, question.text, texts);
                 prompt = AiPrompts.explained(message, context, chars, true) + AiPrompts.found(lines.text, own) + more;
                 if (target.isDevice) {
                     prompt = SummaryPrompt.basicPlane(prompt);

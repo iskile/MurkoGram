@@ -11,9 +11,12 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.util.ArrayList;
+import java.util.Currency;
+import java.util.List;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.summary.DailyDigest;
+import tw.nekomimi.nekogram.summary.ExchangeRates;
 import tw.nekomimi.nekogram.summary.SummaryPrompt;
 import tw.nekomimi.nekogram.summary.Watcher;
 
@@ -36,6 +39,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int voicesRow = rowId++;
     private final int showButtonRow = rowId++;
     private final int webSearchRow = rowId++;
+    private final int currencyRow = rowId++;
 
     @Override
     public void onResume() {
@@ -82,6 +86,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiAskMessage)));
         items.add(UItem.asCheck(webSearchRow, LocaleController.getString(R.string.AiWebSearch)).slug("aiWebSearch").setChecked(NekoConfig.aiWebSearch));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiWebSearchAbout)));
+        items.add(TextSettingsCellFactory.of(currencyRow, LocaleController.getString(R.string.AiCurrency), getCurrency(NekoConfig.aiCurrency)).slug("aiCurrency"));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiCurrencyAbout)));
     }
 
     @Override
@@ -148,6 +154,18 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummaryButton);
             }
+        } else if (id == currencyRow) {
+            var codes = new ArrayList<>(List.of(""));
+            codes.addAll(ExchangeRates.getChoice());
+            var names = new ArrayList<String>();
+            for (var code : codes) {
+                names.add(getCurrency(code));
+            }
+            showPopup(names, codes.indexOf(NekoConfig.aiCurrency), item, view, i -> {
+                NekoConfig.setAiCurrency(codes.get(i));
+                item.textValue = names.get(i);
+                listView.adapter.notifyItemChanged(position, PARTIAL);
+            });
         } else if (id == webSearchRow) {
             NekoConfig.setAiWebSearch(!NekoConfig.aiWebSearch);
             item.checked = NekoConfig.aiWebSearch;
@@ -155,6 +173,13 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiWebSearch);
             }
         }
+    }
+
+    private static String getCurrency(String code) {
+        if (code.isEmpty()) {
+            return LocaleController.getString(R.string.AiCurrencyOff);
+        }
+        return Currency.getInstance(code).getDisplayName(LocaleController.getInstance().getCurrentLocale()) + " (" + code + ")";
     }
 
     @Override

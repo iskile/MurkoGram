@@ -9,7 +9,8 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
 - `summary/`: all AI features. Most classes begin with a comment about their job. Start with
   - `UnreadSummaryHelper` (summaries, questions, digests: loads messages, asks the models, shows the result), `SummaryPrompt` and `AiPrompts` (the prompts);
   - `AiClient` and `AiProtocol` (cloud providers), `ChatGptClient` (subscription), `AiDeviceClient` → `AiEngineService` (Gemma and Qwen in the process `:ai`), `AiCoreClient` (Gemini Nano);
-  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning).
+  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning);
+  - `TimeZones` and `Currencies` with `ExchangeRates` (what a prompt says about the time zones and the currencies that the messages name).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
 - `update/`: updates from the releases of this repository; the other half is `.github/scripts/release.py`.
 - `picker/`: `ChatPickerActivity` chooses chats (a summary of chosen chats, digests, post alerts); `ChatFolders` knows the folders, what is in them, and loads the chats that Telegram has not loaded yet; `ChatRows` is the logic of the list, with tests. `ShareFolders` is the tabs in the share window (`ShareAlert`) and the loading of its other chats: a view of its own that follows the header of the window and changes its list, `ShareChats` is the logic of it, with tests.
@@ -83,6 +84,8 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | The alarm of a digest is inexact on Android 12 and newer | an exact one needs a permission. A late digest for a set time covers the delay too; one more than 6 hours late is left out |
 | A scheduled digest with nothing to tell stays silent | an empty notification every day is noise |
 | Alerts match words on the phone. A model turns the wish of the user into these words, and reads what was found only if this is on | fast, private and free; the test on old messages shows why a post was taken or left out |
+| A cloud model is always told the time zone of the user, a model on the phone only when the messages name another one. The difference to other zones is counted for the date of each message, and only for zones that are named; rates are told only when the messages or the question name a currency. In a digest that is posted to a chat the converted time names the place, because other people read it | a prompt stays short, and a model that is given rates begins to convert everything. The model does the arithmetic, so a small one can be wrong |
+| Rates are those of the National Bank of Ukraine, once a day | no key, and the request is the same for everybody: it tells nothing about the chats |
 | Search for the original never spends stars | only Telegram's free tries are used |
 | The version code is upstream's, the number of the build is shown apart | Telegram gets the version code, and a smaller one would not install over the previous build |
 | Releases are encrypted, the last 3 are kept | the APK holds `API_HASH`; details are in the workflow file |
@@ -94,6 +97,7 @@ Losing the signing keystore means that no new build installs over the present on
 ## Not checked on a real phone or account
 
 - the folders in the share window: search, topics of a forum, the keyboard, the dark windows of a call, of a photo and of a story
+- times of other zones and sums in other currencies in the answers of real models
 - the chat picker, the "AI" item with its second page in the menu of the chat list, and the split AI settings
 - "Summarize a period" from the menus of the chat list and of a folder
 - a daily digest that runs late in the background (only unit tests)

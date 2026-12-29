@@ -9,7 +9,7 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
 - `summary/`: all AI features. Most classes begin with a comment about their job. Start with
   - `UnreadSummaryHelper` (summaries, questions, digests: loads messages, asks the models, shows the result), `SummaryPrompt` and `AiPrompts` (the prompts);
   - `AiClient` and `AiProtocol` (cloud providers), `ChatGptClient` (subscription), `AiDeviceClient` → `AiEngineService` (Gemma and Qwen in the process `:ai`), `AiCoreClient` (Gemini Nano);
-  - `Decisions` (a question about a text is answered with a probability) with `DecisionProtocol` (Jev, Gemini, OpenAI) and `AiDevicePrompt` (Gemma and Qwen: how probable the word "Yes" is);
+  - `Decisions` (a question about a text is answered with a probability) with `DecisionProtocol` (Jev, Gemini, OpenAI) and `AiDevicePrompt` (Gemma and Qwen: how probable the word "Yes" is); the questions of the features are in `DecisionPrompts`;
   - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning);
   - `TimeZones` and `Currencies` with `ExchangeRates` (what a prompt says about the time zones and the currencies that the messages name).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
@@ -87,6 +87,8 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | Alerts match words on the phone. A model turns the wish of the user into these words, and reads what was found only if this is on | fast, private and free; the test on old messages shows why a post was taken or left out |
 | A cloud model is always told the time zone of the user, a model on the phone only when the messages name another one. The difference to other zones is counted for the date of each message, and only for zones that are named; rates are told only when the messages or the question name a currency. In a digest that is posted to a chat the converted time names the place, because other people read it | a prompt stays short, and a model that is given rates begins to convert everything. The model does the arithmetic, so a small one can be wrong |
 | Rates are those of the National Bank of Ukraine, once a day | no key, and the request is the same for everybody: it tells nothing about the chats |
+| Fast decisions are only a help: alerts (`Watcher.decide`) and the choice of found messages (`ChatSearch.judge`, `PostSearch.judge`) go on in their usual way when there is no answer | the services are new and can fail or refuse. When the user keeps a kind of chats on the phone, a service does not get their texts from here either (`Decisions.isAllowed`) |
+| At least 5 found messages stay, whatever the decisions say about them | what is left out by mistake cannot be answered from |
 | One request of a fast decision is about one text | posts in one request could speak for each other, and a post inside of a question would stand where the instructions are |
 | The versions of the decision models are fixed in `DecisionProtocol` | another version answers with other numbers, and a threshold is chosen for these |
 | A model on the phone tells a probability without new libraries: `Session.runTextScoring` of LiteRT-LM | the model is there already. A new session for each question and both words in one call: a second call would see the first word, and Qwen mixes up the copies of a session |
@@ -102,7 +104,7 @@ Losing the signing keystore means that no new build installs over the present on
 
 - the folders in the share window: search, topics of a forum, the keyboard, the dark windows of a call, of a photo and of a story
 - times of other zones and sums in other currencies in the answers of real models
-- fast decisions: not one real request to Jev, Gemini or OpenAI has been made, they follow the documentation; on the phone the probability has been tried only with the desktop version of the library
+- fast decisions: not one real request to Jev, Gemini or OpenAI has been made, they follow the documentation, so whether the thresholds are right is not known; on the phone the probability has been tried only with the desktop version of the library
 - the chat picker, the "AI" item with its second page in the menu of the chat list, and the split AI settings
 - "Summarize a period" from the menus of the chat list and of a folder
 - a daily digest that runs late in the background (only unit tests)

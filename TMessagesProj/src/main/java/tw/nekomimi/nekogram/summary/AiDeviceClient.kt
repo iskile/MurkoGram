@@ -45,6 +45,10 @@ internal object AiDeviceClient {
     private class Connection : ServiceConnection {
         val events = LinkedBlockingQueue<Message>()
         val replyTo = Messenger(Handler(Looper.getMainLooper()) {
+            if (it.what == AiEngineService.MSG_NO_GPU) {
+                // also of a question that nobody waits for any more: the model stays loaded, so it is not told again
+                NekoConfig.setAiDeviceGpu(false)
+            }
             events.add(Message.obtain(it))
             true
         })
@@ -339,7 +343,6 @@ internal object AiDeviceClient {
             }
             deadline = System.nanoTime() + (if (loading) LOADING_TIMEOUT_MS else ANSWER_TIMEOUT_MS) * 1_000_000
             when (event.what) {
-                AiEngineService.MSG_NO_GPU -> AndroidUtilities.runOnUIThread { NekoConfig.setAiDeviceGpu(false) }
                 AiEngineService.MSG_ERROR -> throw EngineErrorException("${model.title}: ${event.data.getString(AiEngineService.KEY_TEXT).orEmpty().take(400)}", !loading)
                 AiEngineService.MSG_RESULT -> return event.data
             }

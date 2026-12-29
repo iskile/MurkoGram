@@ -31,11 +31,18 @@ final class WatchPosts {
     /**
      * @param username of the channel if the user has not joined it, else empty
      * @param words    what has been found in it
+     * @param percent  how sure the fast decisions are that it fits, {@link #UNKNOWN} without them
      */
-    record Post(long dialogId, long topicId, int id, int date, String chat, String username, String text, String words, State state) {
+    record Post(long dialogId, long topicId, int id, int date, String chat, String username, String text, String words, State state, int percent) {
+
+        static final int UNKNOWN = -1;
 
         Post with(State state) {
-            return new Post(dialogId, topicId, id, date, chat, username, text, words, state);
+            return with(state, percent);
+        }
+
+        Post with(State state, int percent) {
+            return new Post(dialogId, topicId, id, date, chat, username, text, words, state, percent);
         }
 
         /** For the list and the notifications. */
@@ -49,12 +56,12 @@ final class WatchPosts {
 
         private JSONObject write() throws JSONException {
             return new JSONObject().put("dialog", dialogId).put("topic", topicId).put("id", id).put("date", date).put("chat", chat)
-                    .put("username", username).put("text", getShownText()).put("words", words).put("state", state.ordinal());
+                    .put("username", username).put("text", getShownText()).put("words", words).put("state", state.ordinal()).put("percent", percent);
         }
 
         private static Post read(JSONObject json) {
             return new Post(json.optLong("dialog"), json.optLong("topic"), json.optInt("id"), json.optInt("date"), json.optString("chat"),
-                    json.optString("username"), json.optString("text"), json.optString("words"), State.values()[Math.min(json.optInt("state"), State.values().length - 1)]);
+                    json.optString("username"), json.optString("text"), json.optString("words"), State.values()[Math.min(json.optInt("state"), State.values().length - 1)], json.optInt("percent", UNKNOWN));
         }
     }
 

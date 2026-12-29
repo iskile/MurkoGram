@@ -81,6 +81,7 @@ final class PostSearch implements MessageSearch {
     private final int maxWords;
     private int maxPosts;
     private int foundByWords = FOUND_BY_WORDS;
+    private boolean digest;
     // the time that the user has chosen, 0 without a limit
     private final int from;
     private final int to;
@@ -120,6 +121,7 @@ final class PostSearch implements MessageSearch {
     /** @param wanted leaves out the posts that the digest is not about */
     PostSearch forDigest(Predicate<TLRPC.Message> wanted) {
         this.wanted = wanted;
+        digest = true;
         if (!target.isDevice) {
             maxPosts = DIGEST_POSTS;
         }
@@ -275,7 +277,7 @@ final class PostSearch implements MessageSearch {
             return;
         }
         var sorted = new ArrayList<>(found.values());
-        int newest = plan.latest ? ConnectionsManager.getInstance(account).getCurrentTime() - NEW_SECONDS : 0;
+        int newest = getNewest();
         Collections.sort(sorted, (a, b) -> {
             boolean isNew = a.message.date >= newest;
             if (isNew != b.message.date >= newest) {
@@ -294,9 +296,44 @@ final class PostSearch implements MessageSearch {
             AndroidUtilities.runOnUIThread(() -> {
                 if (!cancelled) {
                     comparing = false;
-                    deliver(compared, groups);
+                    judge(compared, groups);
                 }
             });
+        });
+    }
+
+    /** Fast decisions leave out what the words have found by chance. Without them the number of the searches decides. */
+    private void judge(List<Found> compared, List<List<Integer>> groups) {
+        // a digest tells about all that is found
+        if (digest || groups.size() <= DecisionPrompts.MIN_KEPT || !Decisions.isAllowed(target, 0)) {
+            deliver(compared, groups, groups.size());
+            return;
+        }
+        String asked = DecisionPrompts.useful(question, describe(), false, false);
+        var items = new ArrayList<Decisions.Item>();
+        for (var group : groups.subList(0, Math.min(groups.size(), Decisions.getMaxItems()))) {
+            var post = compared.get(group.get(0));
+            var chat = chats.get(-post.dialogId);
+            items.add(new Decisions.Item(asked, DecisionPrompts.found(chat == null || chat.title == null ? "" : chat.title, LocaleController.formatDateAudio(post.message.date, true), post.text, null, "")));
+        }
+        listener.onProgress(LocaleController.getString(R.string.AiDecisionsChoosing));
+        aiTask = Decisions.ask(items, (probabilities, error) -> {
+            aiTask = null;
+            if (probabilities == null) {
+                deliver(compared, groups, groups.size());
+                return;
+            }
+            // all that nobody has said anything against is in the list
+            var sorted = new ArrayList<List<Integer>>();
+            for (int i : DecisionPrompts.pick(probabilities, items.size(), items.size())) {
+                sorted.add(groups.get(i));
+            }
+            int newest = getNewest();
+            Collections.sort(sorted, (a, b) -> Boolean.compare(compared.get(b.get(0)).message.date >= newest, compared.get(a.get(0)).message.date >= newest));
+            // of those that have not been judged the model reads as many as without the decisions
+            int readable = sorted.size() + Math.max(0, Math.min(groups.size(), maxPosts) - items.size());
+            sorted.addAll(groups.subList(items.size(), groups.size()));
+            deliver(compared, sorted, readable);
         });
     }
 
@@ -304,13 +341,21 @@ final class PostSearch implements MessageSearch {
         return text.replaceAll("[^0-9]+", " ").trim();
     }
 
-    private void deliver(List<Found> compared, List<List<Integer>> groups) {
+    /** What is new is not older; 0 if the question is not about it. */
+    private int getNewest() {
+        return plan.latest ? ConnectionsManager.getInstance(account).getCurrentTime() - NEW_SECONDS : 0;
+    }
+
+    /** @param readable that many of the first ones may be given to the model */
+    private void deliver(List<Found> compared, List<List<Integer>> groups, int readable) {
         var result = new TLRPC.TL_messages_messages();
         int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8);
         int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6);
         int chars = 0;
         int tokens = 0;
+        int number = 0;
         for (var group : groups) {
+            boolean canRead = number++ < readable;
             // the first of them all is most likely the source
             Found first = null;
             Found last = null;
@@ -336,7 +381,7 @@ final class PostSearch implements MessageSearch {
             String read = first.text.substring(0, Math.min(first.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS));
             chars += read.length();
             tokens += SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
-            if (result.messages.isEmpty() || result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens) {
+            if (result.messages.isEmpty() || canRead && result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens) {
                 result.messages.add(first.message);
                 if (!getNumbers(first.text).equals(getNumbers(last.text))) {
                     // the same news with other numbers is newer

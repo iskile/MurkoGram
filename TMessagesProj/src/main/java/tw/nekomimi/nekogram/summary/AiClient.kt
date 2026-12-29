@@ -55,9 +55,15 @@ object AiClient {
         var isCanceled = false
             private set
 
+        /** The same caller has asked it after this one: they are cancelled together. */
+        @Volatile
+        @JvmField
+        var next: Task? = null
+
         fun cancel() {
             isCanceled = true
             call?.cancel()
+            next?.cancel()
         }
     }
 

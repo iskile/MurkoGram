@@ -546,7 +546,7 @@
     <string name="AiDecisions">Швидкі рішення</string>
     <string name="AiDecisionsProvider">Хто вирішує</string>
     <string name="AiDecisionsOff">Вимкнено</string>
-    <string name="AiDecisionsAbout">Спеціальна модель каже, наскільки ймовірна відповідь «так» на запитання, і нічого не пише: це швидше й дешевше за звичайну відповідь. Якщо вона не відповість, усе працюватиме як без неї. Поки що це використовується лише на екрані «Спробувати». Текст із секретних чатів ніколи не надсилається сервісам.</string>
+    <string name="AiDecisionsAbout">Спеціальна модель каже, наскільки ймовірна відповідь «так» на запитання, і нічого не пише: це швидше й дешевше за звичайну відповідь. Якщо вона не відповість, усе працюватиме як без неї. Дописи підписок з увімкненим «Перевіряти через AI» і повідомлення, знайдені для вашого запитання про чат, повідомлення чи канали, отримає той, кого ви тут виберете. Текст із секретних чатів ніколи не надсилається сервісам.</string>
     <string name="AiDecisionsGeminiFree">На безкоштовному тарифі Gemini Google може використовувати тексти, щоб покращувати свої продукти.</string>
     <string name="AiDecisionsNoKey">Для %1$s потрібен API-ключ.</string>
     <string name="AiDecisionsNoModel">На телефоні немає завантаженої моделі. Завантажте її в розділі вище.</string>
@@ -768,6 +768,12 @@
     <string name="AiWatchPeriodicAbout">Поки застосунок відкритий, про дописи з ваших чатів сповіщає одразу. Коли закритий, перевіряє час від часу, а для економії заряду система може це затримати.</string>
     <string name="AiWatchCheck">Перевіряти через AI</string>
     <string name="AiWatchCheckAbout">Читає знайдені дописи й відкидає ті, що насправді про інше</string>
+    <string name="AiDecisionsChoosing">Відбираю корисні повідомлення…</string>
+    <string name="AiWatchSure">Наскільки точно має підходити</string>
+    <string name="AiWatchSureLow">від %1$d%%, менше пропусків</string>
+    <string name="AiWatchSureMiddle">від %1$d%%</string>
+    <string name="AiWatchSureHigh">від %1$d%%, менше зайвого</string>
+    <string name="AiWatchSureShown">підходить на %1$d%%</string>
     <string name="AiWatchSound">Мелодія та вібрація</string>
     <string name="AiWatchBattery">Не обмежувати у фоні</string>
     <string name="AiWatchBatteryAbout">Зараз система може обривати з’єднання для економії заряду</string>

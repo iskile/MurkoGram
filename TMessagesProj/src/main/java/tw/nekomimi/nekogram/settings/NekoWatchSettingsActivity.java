@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
 
 import tw.nekomimi.nekogram.picker.ChatPickerActivity;
 import tw.nekomimi.nekogram.summary.DailyDigest;
+import tw.nekomimi.nekogram.summary.Decisions;
 import tw.nekomimi.nekogram.summary.Watch;
 import tw.nekomimi.nekogram.summary.WatchComposer;
 import tw.nekomimi.nekogram.summary.Watcher;
@@ -31,6 +32,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
 
     private static final int[] MINUTES = {Watch.INSTANT, 15, 30, 60, 180};
     private static final int[] MINUTES_TEXTS = {R.string.AiWatchInstant, R.string.AiWatchEvery15, R.string.AiWatchEvery30, R.string.AiWatchEvery60, R.string.AiWatchEvery180};
+    private static final int[] SURE = {30, Watch.DEFAULT_SURE, 70, 90};
     private static final Pattern USERNAME = Pattern.compile("(?i)(?:^|/|@|domain=)([a-z][a-z0-9_]{3,31})(?:$|[/?#&].*$)");
 
     private final Watch watch;
@@ -48,6 +50,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
     private final int addChannelRow = rowId++;
     private final int whenRow = rowId++;
     private final int aiRow = rowId++;
+    private final int sureRow = rowId++;
     private final int soundRow = rowId++;
     private final int batteryRow = rowId++;
     private final int testRow = rowId++;
@@ -110,6 +113,9 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiWatchHow)));
         items.add(TextSettingsCellFactory.of(whenRow, LocaleController.getString(R.string.AiWatchWhen), getWhen(watch.minutes)));
         items.add(UItem.asCheck(aiRow, LocaleController.getString(R.string.AiWatchCheck), LocaleController.getString(R.string.AiWatchCheckAbout)).setChecked(watch.ai));
+        if (watch.ai && isDecided()) {
+            items.add(TextSettingsCellFactory.of(sureRow, LocaleController.getString(R.string.AiWatchSure), getSure(watch.sure)));
+        }
         items.add(TextSettingsCellFactory.of(soundRow, LocaleController.getString(R.string.AiWatchSound), ""));
         if (watch.isInstant() && !Watcher.isUnrestricted()) {
             items.add(TextDetailSettingsCellFactory.of(batteryRow, LocaleController.getString(R.string.AiWatchBattery), LocaleController.getString(R.string.AiWatchBatteryAbout)));
@@ -179,6 +185,15 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
             } else {
                 confirmCheck();
             }
+        } else if (id == sureRow) {
+            var options = ItemOptions.makeOptions(this, view);
+            for (int percent : SURE) {
+                options.addChecked(watch.sure == percent, getSure(percent), () -> {
+                    watch.sure = percent;
+                    save();
+                });
+            }
+            options.show();
         } else if (id == soundRow) {
             Watcher.openSoundSettings(this, watch);
         } else if (id == batteryRow) {
@@ -466,8 +481,25 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
                 return null;
             }
             services.add(target.getDestination());
+            if (Decisions.isAllowed(target, 0)) {
+                services.add(Decisions.getTitle());
+            }
         }
         return TextUtils.join(", ", services);
+    }
+
+    private static String getSure(int percent) {
+        return LocaleController.formatString(percent < 50 ? R.string.AiWatchSureLow : percent < 80 ? R.string.AiWatchSureMiddle : R.string.AiWatchSureHigh, percent);
+    }
+
+    /** Whether the fast decisions check the posts of some chats: not if a service would get what only a model on the phone reads. */
+    private static boolean isDecided() {
+        for (var target : DailyDigest.getTargets()) {
+            if (Decisions.isAllowed(target, 0)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The posts leave the phone from now on, also those of a test. */

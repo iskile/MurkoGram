@@ -810,7 +810,7 @@ public final class MessageExplainer {
             }
         });
         // the button asks nothing that could be looked for
-        search = created.about(about, !question.explain ? null : message.selected.isEmpty() ? message.text : message.selected, MAX_FOUND_CHARS);
+        search = created.about(about, message.text, message.selected, !question.explain ? null : message.selected.isEmpty() ? message.text : message.selected, MAX_FOUND_CHARS);
         created.find();
     }
 

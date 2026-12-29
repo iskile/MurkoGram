@@ -17,6 +17,7 @@ import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -81,6 +82,10 @@ final class ChatSearch implements MessageSearch {
     private final HashMap<Integer, SearchPlan.Hit> hits = new HashMap<>();
     // with the ranks
     private final HashMap<Integer, Integer> chosen = new HashMap<>();
+    private String aboutText;
+    private String aboutPart = "";
+    // the best of the hits, null if only the number of the searches tells it
+    private List<SearchPlan.Hit> judged;
     private final ArrayDeque<Runnable> steps = new ArrayDeque<>();
     private SearchPlan plan;
     private int round;
@@ -120,11 +125,15 @@ final class ChatSearch implements MessageSearch {
     /**
      * The question is about one message of the chat: what is written around it is read too, whatever the searches find.
      *
+     * @param text     what is said or written in it
+     * @param selected the part of it that is asked about, empty for all of it
      * @param words    what to look for if the model names nothing, null for the words of the question
      * @param maxChars of the found messages that the answer can take: a chat that is longer is searched, not given whole
      */
-    ChatSearch about(TLRPC.Message message, String words, int maxChars) {
+    ChatSearch about(TLRPC.Message message, String text, String selected, String words, int maxChars) {
         about = message;
+        aboutText = text;
+        aboutPart = selected;
         fallback = words;
         aboutChars = maxChars;
         messages.put(message.id, message);
@@ -188,6 +197,7 @@ final class ChatSearch implements MessageSearch {
         round++;
         hits.clear();
         chosen.clear();
+        judged = null;
         steps.clear();
         answered = 0;
         lastError = null;
@@ -381,10 +391,80 @@ final class ChatSearch implements MessageSearch {
         if (searched.isEmpty() && people.isEmpty() && (plan.after > 0 || plan.before > 0)) {
             steps.add(() -> readPeriod(0));
         }
+        steps.add(this::judge);
         steps.add(() -> {
             choose();
             next();
         });
+    }
+
+    /** Fast decisions leave out what the words have found by chance. Without them the number of the searches decides. */
+    private void judge() {
+        if (hits.size() <= DecisionPrompts.MIN_KEPT || !Decisions.isAllowed(target, dialogId)) {
+            next();
+            return;
+        }
+        var found = SearchPlan.choose(hits.values(), Math.max(maxHits, Decisions.getMaxItems()));
+        // the message itself is needed in any case
+        var own = new ArrayList<SearchPlan.Hit>();
+        found.removeIf(hit -> about != null && hit.id() == about.id && own.add(hit));
+        String asked = DecisionPrompts.useful(question, describe(), about != null, !aboutPart.isEmpty());
+        var items = new ArrayList<Decisions.Item>();
+        // the positions of the items: what is said in a voice message can be unknown
+        var asks = new ArrayList<Integer>();
+        // only the caption is known: it can speak for the recording, but not against it
+        var unheard = new HashSet<Integer>();
+        for (int i = 0; i < found.size() && i < Decisions.getMaxItems(); i++) {
+            var message = messages.get(found.get(i).id());
+            var object = new MessageObject(account, message, false, false);
+            boolean isRecording = object.isVoice() || object.isRoundVideo();
+            String said = isRecording ? getSaid(object) : "";
+            String body = isRecording ? (UnreadSummaryHelper.getText(message) + "\n" + said).trim() : UnreadSummaryHelper.getBody(object);
+            // the user has hidden it
+            if (object.shouldBlockMessage()) {
+                found.remove(i--);
+                continue;
+            }
+            if (body.isEmpty()) {
+                continue;
+            }
+            var user = users.get(MessageObject.getFromChatId(message));
+            String author = user == null ? title : UnreadSummaryHelper.getPersonName(user);
+            items.add(new Decisions.Item(asked, DecisionPrompts.found(author, LocaleController.formatDateAudio(message.date, true), body, aboutText, aboutPart)));
+            asks.add(i);
+            if (isRecording && said.isEmpty()) {
+                unheard.add(i);
+            }
+        }
+        if (items.isEmpty()) {
+            next();
+            return;
+        }
+        int seen = Math.min(found.size(), Decisions.getMaxItems());
+        listener.onProgress(LocaleController.getString(R.string.AiDecisionsChoosing));
+        aiTask = Decisions.ask(items, (probabilities, error) -> {
+            aiTask = null;
+            if (probabilities != null) {
+                judged = own;
+                var all = new double[seen];
+                Arrays.fill(all, Double.NaN);
+                for (int i = 0; i < asks.size(); i++) {
+                    int position = asks.get(i);
+                    all[position] = unheard.contains(position) ? Math.max(probabilities[i], DecisionPrompts.UNKNOWN) : probabilities[i];
+                }
+                for (int i : DecisionPrompts.pick(all, found.size(), maxHits - own.size())) {
+                    judged.add(found.get(i));
+                }
+            }
+            next();
+        });
+    }
+
+    /** Empty if the recording has not been written down yet. */
+    private static String getSaid(MessageObject recording) {
+        VoiceReader.fill(recording);
+        var message = recording.messageOwner;
+        return message.voiceTranscriptionFinal && message.voiceTranscription != null ? message.voiceTranscription.trim() : "";
     }
 
     /** Everything of the days that are asked about, the newest messages first. */
@@ -449,7 +529,7 @@ final class ChatSearch implements MessageSearch {
 
     /** The best of the found messages, what is written around them and what they reply to. */
     private void choose() {
-        var best = SearchPlan.choose(hits.values(), maxHits);
+        var best = judged != null ? judged : SearchPlan.choose(hits.values(), maxHits);
         var replied = new LinkedHashMap<Integer, Integer>();
         for (int i = 0; i < best.size(); i++) {
             int id = best.get(i).id();

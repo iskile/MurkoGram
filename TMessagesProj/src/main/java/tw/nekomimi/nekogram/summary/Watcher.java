@@ -15,6 +15,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
 
@@ -53,6 +54,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.PasscodeHelper;
@@ -488,7 +490,7 @@ public final class Watcher {
             chat = channel.title();
         }
         String shown = file.isEmpty() ? text : text.isEmpty() ? file : file + "\n" + text;
-        return new WatchPosts.Post(dialogId, getTopicId(account, dialogId, message), message.getId(), message.messageOwner.date, chat, channel == null ? "" : channel.username(), shown, words, WatchPosts.State.FITS);
+        return new WatchPosts.Post(dialogId, getTopicId(account, dialogId, message), message.getId(), message.messageOwner.date, chat, channel == null ? "" : channel.username(), shown, words, WatchPosts.State.FITS, WatchPosts.Post.UNKNOWN);
     }
 
     private static long getTopicId(int account, long dialogId, MessageObject message) {
@@ -557,6 +559,9 @@ public final class Watcher {
     private static AiClient.Task checking;
     private static Batch checkingBatch;
     private static final Runnable checkNext = Watcher::checkNext;
+    // there is only some time for all that waits: a model on the phone could need it for the decisions alone
+    private static final long DECIDING_MS = 60_000;
+    private static long checkingSince;
 
     /** Null if no model can do it now. */
     private static AiClient.Target getTarget(int account, Watch watch, long dialogId) {
@@ -602,6 +607,7 @@ public final class Watcher {
             checkingBatch = null;
         }
         AndroidUtilities.cancelRunOnUIThread(checkNext);
+        checkingSince = 0;
         while (!waiting.isEmpty()) {
             var batch = waiting.poll();
             tell(batch.account, batch.watch, getUnchecked(batch.posts));
@@ -614,7 +620,11 @@ public final class Watcher {
         }
         var batch = waiting.poll();
         if (batch == null) {
+            checkingSince = 0;
             return;
+        }
+        if (checkingSince == 0) {
+            checkingSince = SystemClock.elapsedRealtime();
         }
         if (find(batch.watch.id) != batch.watch || !batch.watch.on) {
             // the user has changed their mind
@@ -622,16 +632,17 @@ public final class Watcher {
             return;
         }
         checkingBatch = batch;
-        checking = check(batch.watch, batch.target, batch.posts, checked -> {
+        checking = check(batch.watch, batch.target, batch.posts, SystemClock.elapsedRealtime() - checkingSince < DECIDING_MS, checked -> {
             checking = null;
             checkingBatch = null;
-            if (!checked.isEmpty()) {
-                tell(batch.account, batch.watch, checked);
+            var fitting = getFitting(checked);
+            if (!fitting.isEmpty()) {
+                tell(batch.account, batch.watch, fitting);
             }
             var rejected = new ArrayList<WatchPosts.Post>();
-            for (var post : batch.posts) {
-                if (checked.stream().noneMatch(other -> other.isSame(post.dialogId(), post.id()))) {
-                    rejected.add(post.with(WatchPosts.State.REJECTED));
+            for (var post : checked) {
+                if (post.state() == WatchPosts.State.REJECTED) {
+                    rejected.add(post);
                 }
             }
             if (!rejected.isEmpty() && find(batch.watch.id) == batch.watch) {
@@ -641,13 +652,63 @@ public final class Watcher {
         });
     }
 
-    /** Leaves the posts that count. Nothing is lost if the model does not answer. */
-    private static AiClient.Task check(Watch watch, AiClient.Target target, List<WatchPosts.Post> posts, Utilities.Callback<List<WatchPosts.Post>> callback) {
+    private static List<WatchPosts.Post> getFitting(List<WatchPosts.Post> checked) {
+        var fitting = new ArrayList<>(checked);
+        fitting.removeIf(post -> post.state() == WatchPosts.State.REJECTED);
+        return fitting;
+    }
+
+    /** Gives back all the posts with what is thought of them. Nothing is lost if the model does not answer. */
+    private static AiClient.Task check(Watch watch, AiClient.Target target, List<WatchPosts.Post> posts, boolean canDecide, Utilities.Callback<List<WatchPosts.Post>> callback) {
         if (target == null) {
             // there is nobody to ask
             AndroidUtilities.runOnUIThread(() -> callback.run(getUnchecked(posts)));
             return new AiClient.Task();
         }
+        // all of them go to the same model
+        if (canDecide && DecisionPrompts.canAsk(watch) && Decisions.isAllowed(target, posts.get(0).dialogId())) {
+            return decide(watch, target, posts, callback);
+        }
+        return ask(watch, target, posts, callback);
+    }
+
+    /** How sure the fast decisions are about each post. The model of the chat reads the posts that they say nothing about. */
+    private static AiClient.Task decide(Watch watch, AiClient.Target target, List<WatchPosts.Post> posts, Utilities.Callback<List<WatchPosts.Post>> callback) {
+        var items = new ArrayList<Decisions.Item>();
+        for (var post : posts) {
+            items.add(new Decisions.Item(DecisionPrompts.wanted(watch, watch.local.contains(post.dialogId())), DecisionPrompts.post(post.chat(), post.text(), post.words())));
+        }
+        var task = new AiClient.Task[1];
+        task[0] = Decisions.ask(items, (probabilities, error) -> {
+            var checked = new ArrayList<>(posts);
+            var left = new ArrayList<Integer>();
+            for (int i = 0; i < posts.size(); i++) {
+                if (probabilities == null || Double.isNaN(probabilities[i])) {
+                    left.add(i);
+                    continue;
+                }
+                int percent = (int) Math.round(probabilities[i] * 100);
+                checked.set(i, posts.get(i).with(percent >= watch.sure ? WatchPosts.State.FITS : WatchPosts.State.REJECTED, percent));
+            }
+            if (left.isEmpty()) {
+                callback.run(checked);
+                return;
+            }
+            var others = new ArrayList<WatchPosts.Post>();
+            for (int i : left) {
+                others.add(posts.get(i));
+            }
+            task[0].next = ask(watch, target, others, asked -> {
+                for (int i = 0; i < left.size(); i++) {
+                    checked.set(left.get(i), asked.get(i));
+                }
+                callback.run(checked);
+            });
+        });
+        return task[0];
+    }
+
+    private static AiClient.Task ask(Watch watch, AiClient.Target target, List<WatchPosts.Post> posts, Utilities.Callback<List<WatchPosts.Post>> callback) {
         var questions = new ArrayList<WatchPlan.Post>();
         for (var post : posts) {
             questions.add(new WatchPlan.Post(post.chat(), post.text(), post.words(), watch.local.contains(post.dialogId())));
@@ -663,8 +724,8 @@ public final class Watcher {
                 return;
             }
             var checked = new ArrayList<WatchPosts.Post>();
-            for (int number : numbers) {
-                checked.add(posts.get(number));
+            for (int i = 0; i < posts.size(); i++) {
+                checked.add(numbers.contains(i) ? posts.get(i) : posts.get(i).with(WatchPosts.State.REJECTED));
             }
             callback.run(checked);
         });
@@ -1222,9 +1283,9 @@ public final class Watcher {
         var sources = new ArrayList<SourcesBottomSheet.Source>();
         for (var post : WatchPosts.get(watch.id)) {
             sources.add(createSource(fragment, post, switch (post.state()) {
-                case FITS -> "";
+                case FITS -> getSure(post);
                 case UNCHECKED -> LocaleController.getString(R.string.AiWatchUnchecked);
-                case REJECTED -> LocaleController.getString(R.string.AiWatchByModel);
+                case REJECTED -> getRejection(post);
             }));
         }
         if (sources.isEmpty()) {
@@ -1232,6 +1293,15 @@ public final class Watcher {
             return;
         }
         fragment.showDialog(new SourcesBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.AiWatchFound), getTitle(watch), sources, hasProtected(fragment, WatchPosts.get(watch.id))));
+    }
+
+    private static String getSure(WatchPosts.Post post) {
+        return post.percent() == WatchPosts.Post.UNKNOWN ? "" : LocaleController.formatString(R.string.AiWatchSureShown, post.percent());
+    }
+
+    private static String getRejection(WatchPosts.Post post) {
+        String sure = getSure(post);
+        return LocaleController.getString(R.string.AiWatchByModel) + (sure.isEmpty() ? "" : " · " + sure);
     }
 
     /** The text of such a chat must not be copied, also from the screen. */
@@ -1386,15 +1456,31 @@ public final class Watcher {
                 return;
             }
             var posts = getNewest(found.values(), watch.ai ? MAX_CHECKED : TEST_FOUND);
-            var target = !watch.ai || posts.isEmpty() ? null : getTarget(account, watch, posts.get(0).dialogId());
-            if (target == null) {
-                show(posts, posts);
+            if (watch.ai) {
+                check(posts, new ArrayList<>());
+            } else {
+                show(posts);
+            }
+        }
+
+        /** The posts of private chats can have another model than those of channels: each one gets only its own. */
+        private void check(List<WatchPosts.Post> left, List<WatchPosts.Post> checked) {
+            if (left.isEmpty()) {
+                show(getNewest(checked, checked.size()));
                 return;
             }
-            task = Watcher.check(watch, target, posts, checked -> {
+            var target = getTarget(account, watch, left.get(0).dialogId());
+            var posts = new ArrayList<WatchPosts.Post>();
+            var others = new ArrayList<WatchPosts.Post>();
+            for (var post : left) {
+                var own = getTarget(account, watch, post.dialogId());
+                (Objects.equals(own == null ? null : own.key, target == null ? null : target.key) ? posts : others).add(post);
+            }
+            task = Watcher.check(watch, target, posts, true, result -> {
                 task = null;
                 if (!stopped) {
-                    show(posts, checked);
+                    checked.addAll(result);
+                    check(others, checked);
                 }
             });
         }
@@ -1405,20 +1491,23 @@ public final class Watcher {
             return new ArrayList<>(sorted.subList(0, Math.min(max, sorted.size())));
         }
 
-        /** @param posts the ones that were given to the model, or all of them */
-        private void show(List<WatchPosts.Post> posts, List<WatchPosts.Post> checked) {
+        /** @param checked the ones that were given to the model, or all of them */
+        private void show(List<WatchPosts.Post> checked) {
             stopped = true;
             callback.onDone();
             if (fragment.getParentActivity() == null || fragment.isPaused()) {
                 return;
             }
             var sources = new ArrayList<SourcesBottomSheet.Source>();
-            for (var post : checked) {
-                sources.add(createSource(fragment, post, LocaleController.formatString(R.string.AiWatchHit, post.words()) + (post.state() == WatchPosts.State.FITS ? "" : "\n" + LocaleController.getString(R.string.AiWatchUnchecked))));
+            var fitting = getFitting(checked);
+            for (var post : fitting) {
+                String sure = getSure(post);
+                sources.add(createSource(fragment, post, LocaleController.formatString(R.string.AiWatchHit, post.words()) + (sure.isEmpty() ? "" : " · " + sure)
+                        + (post.state() == WatchPosts.State.FITS ? "" : "\n" + LocaleController.getString(R.string.AiWatchUnchecked))));
             }
-            for (var post : posts) {
-                if (checked.stream().noneMatch(other -> other.isSame(post.dialogId(), post.id()))) {
-                    sources.add(createSource(fragment, post, LocaleController.getString(R.string.AiWatchByModel)));
+            for (var post : checked) {
+                if (post.state() == WatchPosts.State.REJECTED) {
+                    sources.add(createSource(fragment, post, getRejection(post)));
                 }
             }
             var others = new ArrayList<>(rejected.values());
@@ -1426,12 +1515,12 @@ public final class Watcher {
             for (var other : others.subList(0, Math.min(TEST_REJECTED, others.size()))) {
                 sources.add(createSource(fragment, other.post, other.reason));
             }
-            String result = LocaleController.formatString(R.string.AiWatchTested, messages.size(), checked.size());
+            String result = LocaleController.formatString(R.string.AiWatchTested, messages.size(), fitting.size());
             if (sources.isEmpty()) {
                 BulletinFactory.of(fragment).createSimpleBulletin(R.raw.chats_infotip, result).show();
                 return;
             }
-            fragment.showDialog(new SourcesBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.AiWatchTest), result, sources, hasProtected(fragment, posts)));
+            fragment.showDialog(new SourcesBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.AiWatchTest), result, sources, hasProtected(fragment, checked)));
         }
 
         public void stop() {

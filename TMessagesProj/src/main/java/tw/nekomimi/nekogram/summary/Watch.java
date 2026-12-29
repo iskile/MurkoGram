@@ -27,6 +27,7 @@ public final class Watch {
     /** The connection is kept all the time. */
     public static final int INSTANT = 0;
     public static final int DEFAULT_MINUTES = 30;
+    public static final int DEFAULT_SURE = 50;
 
     private static final int MAX_NAME = 64;
     private static final int MAX_GROUPS = 6;
@@ -68,6 +69,8 @@ public final class Watch {
     public int minutes = DEFAULT_MINUTES;
     /** A model reads what the words have found. */
     public boolean ai;
+    /** With fast decisions: a post counts if they are so sure of it, in percent. */
+    public int sure = DEFAULT_SURE;
     /** In seconds: older posts do not count. */
     public int since;
     /** In milliseconds, the last check in the background. */
@@ -324,6 +327,7 @@ public final class Watch {
                         .put("channels", channels)
                         .put("minutes", watch.minutes)
                         .put("ai", watch.ai)
+                        .put("sure", watch.sure)
                         .put("since", watch.since)
                         .put("checked", watch.checked));
             }
@@ -379,6 +383,7 @@ public final class Watch {
             }
             watch.minutes = Math.max(INSTANT, json.optInt("minutes", DEFAULT_MINUTES));
             watch.ai = json.optBoolean("ai");
+            watch.sure = Math.max(1, Math.min(99, json.optInt("sure", DEFAULT_SURE)));
             watch.since = json.optInt("since");
             watch.checked = json.optLong("checked");
             watches.add(watch);

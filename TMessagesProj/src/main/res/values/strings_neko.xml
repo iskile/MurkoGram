@@ -553,7 +553,7 @@
     <string name="AiDecisions">Fast decisions</string>
     <string name="AiDecisionsProvider">Who decides</string>
     <string name="AiDecisionsOff">Off</string>
-    <string name="AiDecisionsAbout">A special model says how likely the answer to a question is \"yes\", and writes nothing: this is faster and cheaper than a usual answer. If it does not answer, everything works as without it. For now it is used only on the screen “Try it”. Text from secret chats is never sent to a service.</string>
+    <string name="AiDecisionsAbout">A special model says how likely the answer to a question is \"yes\", and writes nothing: this is faster and cheaper than a usual answer. If it does not answer, everything works as without it. The posts of alerts with “Check with AI”, and what is found for your question about a chat, a message or your channels, are sent to the one you choose here. Text from secret chats is never sent to a service.</string>
     <string name="AiDecisionsGeminiFree">On the free plan of Gemini, Google may use the texts to improve its products.</string>
     <string name="AiDecisionsNoKey">%1$s needs an API key.</string>
     <string name="AiDecisionsNoModel">There is no downloaded model on the phone. Download one in the section above.</string>
@@ -767,6 +767,12 @@
     <string name="AiWatchPeriodicAbout">While the app is open, you are told about posts from your chats at once. When it is closed, it checks from time to time, and the system can delay that to save the battery.</string>
     <string name="AiWatchCheck">Check with AI</string>
     <string name="AiWatchCheckAbout">It reads the found posts and leaves out the ones that are about something else</string>
+    <string name="AiDecisionsChoosing">Choosing the useful messages…</string>
+    <string name="AiWatchSure">Tell me if it surely fits</string>
+    <string name="AiWatchSureLow">from %1$d%%, misses less</string>
+    <string name="AiWatchSureMiddle">from %1$d%%</string>
+    <string name="AiWatchSureHigh">from %1$d%%, fewer extra ones</string>
+    <string name="AiWatchSureShown">fits: %1$d%%</string>
     <string name="AiWatchSound">Sound and vibration</string>
     <string name="AiWatchBattery">Do not limit in the background</string>
     <string name="AiWatchBatteryAbout">Now the system can cut the connection to save the battery</string>

@@ -2,10 +2,18 @@ package tw.nekomimi.nekogram.summary;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Outline;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -23,7 +31,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.FrameLayout;
@@ -35,6 +43,7 @@ import androidx.core.widget.NestedScrollView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
@@ -46,7 +55,9 @@ import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.RadialProgressView;
@@ -61,12 +72,15 @@ import java.util.function.Predicate;
 
 public class SummaryBottomSheet extends BottomSheet {
 
+    private static final int FOLD_MS = 280;
+
+    private final AiWindowLayout layout;
+    private final View headerLayout;
     private final TextView subtitleView;
-    private final ImageView periodButton;
-    private final ImageView copyButton;
-    private boolean copyable = true;
-    private final ImageView againButton;
     private final ImageView foldButton;
+    // copying and everything else that is not needed all the time
+    private final ImageView menuButton;
+    private boolean copyable = true;
     // about the messages that came after the summary
     private final TextView newerView;
     private CharSequence newer;
@@ -89,14 +103,23 @@ public class SummaryBottomSheet extends BottomSheet {
     private Runnable buttonAction;
     private Runnable moreAction;
     private Runnable againAction;
+    private Runnable periodAction;
+    private Runnable chatAction;
     private Runnable continueAction;
     private Runnable stopAction;
     private Runnable closeAction = this::dismiss;
     // null if there is no bar for the window
     private Runnable foldAction;
+    // null for the usual way off the screen
+    private RectF foldPlace;
+    // on the way there
+    private boolean folding;
     // closes what is shown over this window
     private Runnable child;
     private boolean noforwards;
+    // there is a text, and not only a message about it
+    private boolean result;
+    private boolean headerTouched;
     private boolean linkOpened;
     private boolean hasMore;
     private boolean asking;
@@ -204,11 +227,17 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     /** A phone lies or its screen is split: the text needs the room of everything that can be left out. */
-    private static boolean isLow() {
+    static boolean isLow() {
         return AndroidUtilities.displaySize.y < dp(480);
     }
 
-    /** What a window consists of. A full window ends below the status bar, which would cover the buttons at the top. */
+    /** What a window can take of the height that is there: a full one ends below the status bar, which would cover the buttons at the top. */
+    static int getRoom(int height) {
+        // the text of a phone that lies needs this room too
+        return isLow() && !AndroidUtilities.isInMultiwindow ? height : Math.max(0, height - AndroidUtilities.statusBarHeight);
+    }
+
+    /** What a window consists of that is as high as it has to be. */
     static class ContentLayout extends LinearLayout {
 
         ContentLayout(Context context) {
@@ -219,9 +248,8 @@ public class SummaryBottomSheet extends BottomSheet {
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int mode = MeasureSpec.getMode(heightMeasureSpec);
-            // the text of a phone that lies needs this room too
-            if (mode != MeasureSpec.UNSPECIFIED && (!isLow() || AndroidUtilities.isInMultiwindow)) {
-                heightMeasureSpec = MeasureSpec.makeMeasureSpec(Math.max(0, MeasureSpec.getSize(heightMeasureSpec) - AndroidUtilities.statusBarHeight), mode);
+            if (mode != MeasureSpec.UNSPECIFIED) {
+                heightMeasureSpec = MeasureSpec.makeMeasureSpec(getRoom(MeasureSpec.getSize(heightMeasureSpec)), mode);
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         }
@@ -296,7 +324,7 @@ public class SummaryBottomSheet extends BottomSheet {
         super(context, true, resourcesProvider);
         fixNavigationBar();
 
-        var linearLayout = new ContentLayout(context) {
+        layout = new AiWindowLayout(context, () -> keyboardVisible) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 if (typing != keyboardVisible || low != isLow()) {
@@ -309,36 +337,40 @@ public class SummaryBottomSheet extends BottomSheet {
             }
         };
         // takes the focus instead of the question field: the keyboard opens after a tap on it
-        linearLayout.setFocusableInTouchMode(true);
+        layout.setFocusableInTouchMode(true);
 
-        var titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true, resourcesProvider);
+        var header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(56));
+        var closeButton = createButton(R.drawable.ic_close_white, LocaleController.getString(R.string.Close), Theme.key_dialogTextBlack);
+        closeButton.setOnClickListener(v -> closeByUser());
+        header.addView(closeButton, LayoutHelper.createLinear(48, 48, Gravity.CENTER_VERTICAL, 4, 0, 0, 0));
+        var titlesLayout = new LinearLayout(context);
+        titlesLayout.setOrientation(LinearLayout.VERTICAL);
+        var titleView = TextHelper.makeTextView(context, 18, Theme.key_dialogTextBlack, true, resourcesProvider);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleView.setText(heading);
-        var headerLayout = new LinearLayout(context);
-        headerLayout.setOrientation(LinearLayout.HORIZONTAL);
-        headerLayout.setGravity(Gravity.CENTER_VERTICAL);
-        headerLayout.addView(titleView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 22, 0, 8, 0));
-        periodButton = createHeaderButton(R.drawable.msg_calendar2, LocaleController.getString(R.string.AiPeriod));
-        headerLayout.addView(periodButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
-        copyButton = createHeaderButton(R.drawable.msg_copy, LocaleController.getString(R.string.Copy));
-        copyButton.setOnClickListener(v -> copy());
-        headerLayout.addView(copyButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
-        againButton = createHeaderButton(R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain));
-        againButton.setOnClickListener(v -> again());
-        headerLayout.addView(againButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL, 6, 0, 0, 0));
-        foldButton = createHeaderButton(R.drawable.arrow_more, LocaleController.getString(R.string.AiWindowFold));
-        foldButton.setOnClickListener(v -> run(foldAction));
-        headerLayout.addView(foldButton, LayoutHelper.createLinear(44, 40, Gravity.CENTER_VERTICAL));
-        headerLayout.addView(new View(context), LayoutHelper.createLinear(10, 40));
-        linearLayout.addView(headerLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
-
-        subtitleView = TextHelper.makeTextView(context, 14, Theme.key_dialogTextGray2, false, resourcesProvider);
+        titlesLayout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        subtitleView = TextHelper.makeTextView(context, 13, Theme.key_dialogTextGray2, false, resourcesProvider);
         // a long title of the chat must not hide the number of messages after it
         subtitleView.setMaxLines(2);
         subtitleView.setEllipsize(TextUtils.TruncateAt.END);
         subtitleView.setText(title);
-        linearLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 0, 22, 0));
+        titlesLayout.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        header.addView(titlesLayout, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 8, 6, 8, 6));
+        foldButton = createButton(R.drawable.arrow_more, LocaleController.getString(R.string.AiWindowFold), Theme.key_dialogTextBlack);
+        foldButton.setVisibility(View.GONE);
+        foldButton.setOnClickListener(v -> run(foldAction));
+        header.addView(foldButton, LayoutHelper.createLinear(44, 48, Gravity.CENTER_VERTICAL));
+        menuButton = createButton(R.drawable.ic_ab_other, LocaleController.getString(R.string.AccDescrMoreOptions), Theme.key_dialogTextBlack);
+        menuButton.setVisibility(View.GONE);
+        menuButton.setOnClickListener(v -> showMenu());
+        header.addView(menuButton, LayoutHelper.createLinear(44, 48, Gravity.CENTER_VERTICAL));
+        header.addView(new View(context), LayoutHelper.createLinear(6, 48));
+        headerLayout = header;
+        layout.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         newerView = new SummaryTextView(context, resourcesProvider);
         newerView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, getTextSize(15));
@@ -348,7 +380,7 @@ public class SummaryBottomSheet extends BottomSheet {
         newerView.setPadding(dp(14), dp(9), dp(14), dp(10));
         newerView.setBackground(Theme.createRoundRectDrawable(dp(14), Theme.multAlpha(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider), 0.1f)));
         newerView.setVisibility(View.GONE);
-        linearLayout.addView(newerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 10, 14, 0));
+        layout.addView(newerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 4, 14, 0));
 
         var contentLayout = new FrameLayout(context);
 
@@ -363,12 +395,7 @@ public class SummaryBottomSheet extends BottomSheet {
         progressLayout.addView(statusView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 22, 10, 22, 0));
         contentLayout.addView(progressLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 0, 36, 0, 36));
 
-        scrollView = new NestedScrollView(context) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, limitHeight(heightMeasureSpec, 0.55f));
-            }
-        };
+        scrollView = new NestedScrollView(context);
         scrollView.setVisibility(View.GONE);
         // a selectable TextView opens the link under the cursor instead of the one under the finger; this one hit-tests
         var linksTextView = new SummaryTextView(context, resourcesProvider);
@@ -383,10 +410,11 @@ public class SummaryBottomSheet extends BottomSheet {
         textView.setTextIsSelectable(true);
         textView.setPadding(dp(22), dp(4), dp(22), dp(8));
         scrollView.addView(textView, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        contentLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        contentLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        layout.setScrollView(scrollView);
 
-        // with a weight it gives way when there is no room for everything below it
-        linearLayout.addView(contentLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 1f, 0, 10, 0, 0));
+        // everything between the header and what is at the bottom
+        layout.addView(contentLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f, 0, 4, 0, 0));
 
         var linksNoteView = new SummaryTextView(context, resourcesProvider);
         noteView = linksNoteView;
@@ -394,7 +422,7 @@ public class SummaryBottomSheet extends BottomSheet {
         ThemeBind.textColor(noteView, Theme.key_dialogTextGray2, resourcesProvider);
         noteView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink, resourcesProvider));
         noteView.setVisibility(View.GONE);
-        linearLayout.addView(noteView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 6, 22, 0));
+        layout.addView(noteView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, 22, 6, 22, 0));
 
         askLayout = new LinearLayout(context);
         askLayout.setOrientation(LinearLayout.HORIZONTAL);
@@ -439,11 +467,10 @@ public class SummaryBottomSheet extends BottomSheet {
             }
         });
         askLayout.addView(askField, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL, 16, 0, 0, 0));
-        askButton = createHeaderButton(R.drawable.msg_send, LocaleController.getString(R.string.Send));
-        askButton.setVisibility(View.VISIBLE);
+        askButton = createButton(R.drawable.msg_send, LocaleController.getString(R.string.Send), Theme.key_dialogTextGray2);
         askButton.setOnClickListener(v -> ask());
         askLayout.addView(askButton, LayoutHelper.createLinear(44, 44, Gravity.BOTTOM));
-        linearLayout.addView(askLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 10, 14, 0));
+        layout.addView(askLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 14, 10, 14, 0));
         updateAskButton();
 
         moreButton = new ButtonWithCounterView(context, true, resourcesProvider).setRound();
@@ -457,23 +484,42 @@ public class SummaryBottomSheet extends BottomSheet {
         buttonsLayout.addView(moreButton, new LinearLayout.LayoutParams(0, 0));
 
         button = new ButtonWithCounterView(context, true, resourcesProvider).setRound();
+        button.setVisibility(View.GONE);
         button.setOnClickListener(v -> run(buttonAction));
         buttonsLayout.addView(button, new LinearLayout.LayoutParams(0, 0));
-        linearLayout.addView(buttonsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        layout.addView(buttonsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         placeButtons();
 
-        setCustomView(linearLayout);
+        setCustomView(layout);
     }
 
-    private ImageView createHeaderButton(int icon, CharSequence description) {
+    private ImageView createButton(int icon, CharSequence description, int color) {
         var view = new ImageView(getContext());
         view.setScaleType(ImageView.ScaleType.CENTER);
         view.setImageResource(icon);
-        view.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogTextGray2, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        view.setColorFilter(new PorterDuffColorFilter(Theme.getColor(color, resourcesProvider), PorterDuff.Mode.SRC_IN));
         view.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider)));
         view.setContentDescription(description);
-        view.setVisibility(View.GONE);
         return view;
+    }
+
+    private void showMenu() {
+        var options = ItemOptions.makeOptions(container, resourcesProvider, menuButton)
+                .addIf(canCopy(), R.drawable.msg_copy, LocaleController.getString(R.string.Copy), this::copy)
+                .addIf(result && againAction != null, R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain), this::again)
+                .addIf(periodAction != null, R.drawable.msg_calendar2, LocaleController.getString(R.string.AiPeriod), () -> run(periodAction))
+                .addIf(chatAction != null, R.drawable.msg_discussion, LocaleController.getString(R.string.AiWindowOpenChat), () -> run(chatAction));
+        // it goes together with the window
+        setChild(options::dismiss);
+        options.show();
+    }
+
+    private boolean canCopy() {
+        return result && copyable && !noforwards;
+    }
+
+    private void updateMenuButton() {
+        menuButton.setVisibility(canCopy() || result && againAction != null || periodAction != null || chatAction != null ? View.VISIBLE : View.GONE);
     }
 
     private void ask() {
@@ -503,23 +549,23 @@ public class SummaryBottomSheet extends BottomSheet {
     private void placeButtons() {
         boolean row = isLow();
         buttonsLayout.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        moreButton.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 0, 12) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 0));
-        button.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 14, 12) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 12));
+        boolean both = row && hasMore && buttonAction != null;
+        moreButton.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, both ? 0 : 14, 0) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 0));
+        button.setLayoutParams(row ? LayoutHelper.createLinear(0, 48, 1f, 14, 12, 14, 0) : LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 14, 12, 14, 0));
     }
 
     private void updateBottom() {
         placeButtons();
         noteView.setVisibility(TextUtils.isEmpty(noteView.getText()) || typing ? View.GONE : View.VISIBLE);
         moreButton.setVisibility(hasMore && !typing ? View.VISIBLE : View.GONE);
-        button.setVisibility(typing ? View.GONE : View.VISIBLE);
+        button.setVisibility(typing || buttonAction == null ? View.GONE : View.VISIBLE);
         subtitleView.setVisibility(isLow() ? View.GONE : View.VISIBLE);
         if (typing || isLow()) {
             newerView.setVisibility(View.GONE);
         } else if (askLayout.getVisibility() == View.VISIBLE) {
             newerView.setVisibility(newer != null ? View.VISIBLE : View.GONE);
         }
-        ((ViewGroup.MarginLayoutParams) askLayout.getLayoutParams()).bottomMargin = typing ? dp(10) : 0;
-        askLayout.requestLayout();
+        layout.setPadding(0, 0, 0, dp(typing ? 10 : 12));
     }
 
     /** @param action answers a question about the text, null if nothing can be asked */
@@ -552,9 +598,12 @@ public class SummaryBottomSheet extends BottomSheet {
             setButton(false, R.string.AiAskStop, () -> run(stopAction));
         } else if (continueAction != null) {
             setButton(!hasMore, R.string.AiSummaryContinue, continueAction);
+        } else if (foldAction != null) {
+            // the arrow does it
+            buttonAction = null;
+            updateBottom();
         } else {
-            // an empty window does not go into the bar, unless the arrow is tapped
-            setButton(!hasMore, R.string.AiSummaryHide, foldAction != null ? this::dismiss : this::closeByUser);
+            setButton(!hasMore, R.string.AiSummaryHide, this::closeByUser);
         }
     }
 
@@ -598,6 +647,13 @@ public class SummaryBottomSheet extends BottomSheet {
     /** What is under the finger while the window leaves does nothing: nobody is there to do it. */
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            // the sheet has not seen the end of a drag that the window has taken
+            container.requestDisallowInterceptTouchEvent(false);
+            var place = new int[2];
+            headerLayout.getLocationOnScreen(place);
+            headerTouched = event.getRawY() < place[1] + headerLayout.getHeight();
+        }
         return isDismissed() || super.dispatchTouchEvent(event);
     }
 
@@ -649,6 +705,7 @@ public class SummaryBottomSheet extends BottomSheet {
         button.setFilled(filled);
         button.setText(LocaleController.getString(text), false);
         buttonAction = action;
+        updateBottom();
     }
 
     /**
@@ -672,8 +729,14 @@ public class SummaryBottomSheet extends BottomSheet {
 
     /** @param action lets the user choose the time that it is about */
     public void setOnPeriod(Runnable action) {
-        periodButton.setVisibility(View.VISIBLE);
-        periodButton.setOnClickListener(v -> action.run());
+        periodAction = action;
+        updateMenuButton();
+    }
+
+    /** @param action opens the chat that the window is about, null if it is the one on the screen or there are several */
+    public void setOnOpenChat(Runnable action) {
+        chatAction = action;
+        updateMenuButton();
     }
 
     /** @param text about the messages that came after this summary and what can be done with them, null if there are none */
@@ -744,8 +807,8 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     private void showActions(boolean result) {
-        copyButton.setVisibility(result && copyable && !noforwards ? View.VISIBLE : View.GONE);
-        againButton.setVisibility(result && againAction != null ? View.VISIBLE : View.GONE);
+        this.result = result;
+        updateMenuButton();
         newerView.setVisibility(result && newer != null && !typing && !isLow() ? View.VISIBLE : View.GONE);
         askLayout.setVisibility(result && askAction != null ? View.VISIBLE : View.GONE);
         hasMore &= result;
@@ -767,9 +830,7 @@ public class SummaryBottomSheet extends BottomSheet {
             return;
         }
         this.noforwards = noforwards;
-        if (noforwards) {
-            copyButton.setVisibility(View.GONE);
-        }
+        updateMenuButton();
         textView.setTextIsSelectable(!noforwards);
         if (noforwards) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -813,8 +874,134 @@ public class SummaryBottomSheet extends BottomSheet {
 
     @Override
     protected boolean canDismissWithSwipe() {
-        // a drag down scrolls the text back first; called from the super constructor too
-        return scrollView == null || scrollView.getVisibility() != View.VISIBLE || !scrollView.canScrollVertically(-1);
+        // called from the super constructor too
+        if (scrollView == null) {
+            return true;
+        }
+        // a drag down makes a full window low, or scrolls the text back first
+        return !layout.isExpanded() && (headerTouched || scrollView.getVisibility() != View.VISIBLE || !scrollView.canScrollVertically(-1));
+    }
+
+    /** @param place of the tab on the screen, null for the usual way down */
+    void setFoldPlace(RectF place) {
+        foldPlace = place;
+    }
+
+    /** Called for every way of closing, a swipe too, when it is known already whether the window is folded. */
+    @Override
+    public void onDismissAnimationStart() {
+        super.onDismissAnimationStart();
+        if (startFolding()) {
+            folding = true;
+            // of the sheet, it would close at once: this waits for the own one
+            skipDismissAnimation();
+        }
+    }
+
+    @Override
+    public void dismissInternal() {
+        if (!folding) {
+            super.dismissInternal();
+        }
+    }
+
+    /**
+     * The window shrinks into its tab in the bar: the header is about as high, and both have the cross and the name.
+     *
+     * @return false for the usual way down
+     */
+    private boolean startFolding() {
+        var place = foldPlace;
+        // the window moves by itself when the keyboard goes
+        if (place == null || keyboardVisible || containerView.getHeight() == 0) {
+            return false;
+        }
+        try {
+            var corner = new int[2];
+            containerView.getLocationOnScreen(corner);
+            int width = containerView.getWidth();
+            int height = containerView.getHeight();
+            float left = Math.max(0, place.left - corner[0]);
+            float right = Math.min(width, place.right - corner[0]);
+            float down = place.top - corner[1];
+            float start = containerView.getTranslationY();
+            if (right <= left || down <= 0) {
+                return false;
+            }
+            var shape = new Rect(0, 0, width, height);
+            var radius = new float[]{0};
+            containerView.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(shape, radius[0]);
+                }
+            });
+            containerView.setClipToOutline(true);
+            int dim = backDrawable.getAlpha();
+            var animator = ValueAnimator.ofFloat(0, 1);
+            animator.addUpdateListener(animation -> {
+                float part = (float) animation.getAnimatedValue();
+                shape.set(Math.round(left * part), 0, Math.round(AndroidUtilities.lerp(width, right, part)), Math.round(AndroidUtilities.lerp(height, place.height(), part)));
+                radius[0] = dp(18) * part;
+                containerView.setTranslationY(start + down * part);
+                containerView.setAlpha(Math.min(1f, (1f - part) * 3f));
+                containerView.invalidateOutline();
+                backDrawable.setAlpha(Math.round(dim * (1f - part)));
+                container.invalidate();
+            });
+            animator.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    // not in the middle of a frame
+                    AndroidUtilities.runOnUIThread(() -> {
+                        folding = false;
+                        try {
+                            dismissInternal();
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+                    });
+                }
+            });
+            animator.setDuration(FOLD_MS);
+            animator.setInterpolator(CubicBezierInterpolator.DEFAULT);
+            animator.start();
+            return true;
+        } catch (Exception e) {
+            FileLog.e(e);
+            containerView.setClipToOutline(false);
+            return false;
+        }
+    }
+
+    /** What is in sight of the text, for the card in the stack of folded windows. Null if there is nothing. */
+    Bitmap takePicture() {
+        int width = scrollView.getWidth() / 2;
+        int height = scrollView.getHeight() / 2;
+        if (width <= 0 || height <= 0 || scrollView.getVisibility() != View.VISIBLE) {
+            return null;
+        }
+        try {
+            var picture = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565);
+            var canvas = new Canvas(picture);
+            canvas.drawColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider) | 0xFF000000);
+            canvas.scale(0.5f, 0.5f);
+            canvas.translate(0, -scrollView.getScrollY());
+            textView.draw(canvas);
+            return picture;
+        } catch (Exception | OutOfMemoryError e) {
+            // only the card is empty
+            FileLog.e(e);
+            return null;
+        }
+    }
+
+    boolean isFull() {
+        return layout.isFull();
+    }
+
+    void setFull() {
+        layout.setFull();
     }
 
     /** @param known tells whether a link of the text comes from the messages: another one can be a trick of one of them */

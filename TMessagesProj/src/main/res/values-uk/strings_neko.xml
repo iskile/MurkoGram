@@ -489,6 +489,10 @@
     <string name="AiSummaryMoreOf">Ще ≈%1$d із %2$d старіших</string>
     <string name="AiSummaryMoreFailed">Не вдалося підсумувати старіші повідомлення: %1$s</string>
     <string name="AiWindowFold">Згорнути</string>
+    <string name="AiWindowOpenChat">Відкрити чат</string>
+    <string name="AiWindowReady">Готово</string>
+    <string name="AiWindowFailed">Помилка</string>
+    <string name="AiWindowQuestion">Питання</string>
     <string name="AiWindowTabs">Згортати вікна AI</string>
     <string name="AiWindowTabsAbout">Вікно AI, з якого ви вийшли, працює далі. Воно чекає в смужці внизу, поруч із мінізастосунками, поки ви його там не закриєте; якщо їх більше п’яти, найстаріше закривається. Якщо вимкнено, вікно закривається, щойно ви з нього виходите.</string>
     <string name="AiSummaryHide">Згорнути</string>

@@ -19,6 +19,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
@@ -1299,17 +1300,25 @@ public class UnreadSummaryHelper {
         }
     }
 
+    /** @param id 0 for the place where the user is in the chat */
     static void openMessage(BaseFragment from, long dialogId, long topicId, int id) {
         var topic = topicId == 0 ? null : from.getMessagesController().getTopicsController().findTopic(-dialogId, topicId);
-        if (topic != null) {
+        if (topic != null && dialogId < 0) {
             ForumUtilities.openTopic(from, -dialogId, topic, id);
             return;
         }
         var args = new Bundle();
         args.putLong(dialogId > 0 ? "user_id" : "chat_id", Math.abs(dialogId));
-        args.putInt("message_id", id);
+        if (id != 0) {
+            args.putInt("message_id", id);
+        }
         if (from.getMessagesController().checkCanOpenChat(args, from)) {
-            from.presentFragment(new ChatActivity(args));
+            var chat = new ChatActivity(args);
+            if (topic != null && topic.topicStartMessage != null) {
+                // of a bot with topics
+                ForumUtilities.applyTopic(chat, MessagesStorage.TopicKey.of(dialogId, topicId));
+            }
+            from.presentFragment(chat);
         }
     }
 
@@ -1387,6 +1396,11 @@ public class UnreadSummaryHelper {
     /** The messages of the chat, or of the topic, are on this screen. */
     static boolean isChat(BaseFragment fragment, long dialogId, long topicId) {
         return fragment instanceof ChatActivity chat && chat.getDialogId() == dialogId && chat.getChatMode() == 0 && (chat.isTopic ? chat.getTopicId() == topicId : !chat.isThreadChat());
+    }
+
+    /** The user is in this chat already, perhaps in a part of it: the comments of a post, or one topic when it is not known which. */
+    static boolean isOnScreen(BaseFragment fragment, long dialogId, long topicId) {
+        return fragment instanceof ChatActivity chat && chat.getDialogId() == dialogId && (topicId == 0 || !chat.isTopic || chat.getTopicId() == topicId);
     }
 
     static boolean checkReady(BaseFragment fragment, AiClient.Target target) {
@@ -2243,6 +2257,10 @@ public class UnreadSummaryHelper {
             created.setNoforwards(noforwards);
             created.setOnAgain(kind == KIND_QUESTIONS ? null : () -> restart(0), () -> !questions.isEmpty());
             created.setOnPeriod(this::pickPeriod);
+            // a digest is about many of them, and so are the questions about all the channels
+            boolean one = kind != KIND_DIGEST && !isAboutChannels();
+            long topicId = kind == KIND_TOPICS ? 0 : sources.get(0).topicId;
+            created.setOnOpenChat(one && !isChat(fragment, sources.get(0).dialogId, topicId) ? () -> UnreadSummaryHelper.openMessage(fragment, sources.get(0).dialogId, topicId, 0) : null);
             created.setOnStop(this::stop);
             created.setOnAsk(LocaleController.getString(kind != KIND_QUESTIONS ? R.string.AiAskHint : isAboutChannels() ? R.string.AiFindPostsHint : R.string.AiAskChatHint), this::ask);
             created.setKnownLinks(this::isKnownLink);
@@ -4218,6 +4236,9 @@ public class UnreadSummaryHelper {
         }
 
         private void fail(String message, Runnable retry) {
+            if (window != null) {
+                window.setFailed();
+            }
             if (TextUtils.isEmpty(message)) {
                 message = LocaleController.getString(R.string.ErrorOccurred);
             }

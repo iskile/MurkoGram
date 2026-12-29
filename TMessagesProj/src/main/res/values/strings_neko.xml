@@ -496,6 +496,10 @@
     <string name="AiSummaryMoreOf">≈%1$d more of %2$d older ones</string>
     <string name="AiSummaryMoreFailed">The older messages could not be summarized: %1$s</string>
     <string name="AiWindowFold">Minimize</string>
+    <string name="AiWindowOpenChat">Open the chat</string>
+    <string name="AiWindowReady">Ready</string>
+    <string name="AiWindowFailed">Failed</string>
+    <string name="AiWindowQuestion">Question</string>
     <string name="AiWindowTabs">Minimize AI windows</string>
     <string name="AiWindowTabsAbout">A window of the AI that you leave goes on working. It waits in the bar at the bottom, next to the mini apps, until you close it there; of more than five, the oldest one closes. When this is off, the window closes as soon as you leave it.</string>
     <string name="AiSummaryHide">Hide</string>

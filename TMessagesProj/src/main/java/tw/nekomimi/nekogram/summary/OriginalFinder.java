@@ -5,6 +5,7 @@ import android.text.Spanned;
 import android.text.TextUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
@@ -50,6 +51,7 @@ public final class OriginalFinder implements AiWindow.Owner {
     private boolean leaves;
     private int shownScroll;
     private int requestToken;
+    private int generation;
     private boolean searched;
     // at least one of the searches
     private boolean answered;
@@ -114,6 +116,15 @@ public final class OriginalFinder implements AiWindow.Owner {
         this.fragment = fragment;
         var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(R.string.FindOriginal), getSnippet(text));
         created.setNoforwards(isProtected());
+        long dialogId = message.getDialogId();
+        long topicId = dialogId < 0 && ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId)) ? MessageObject.getTopicId(account, message.messageOwner, true) : 0;
+        created.setOnOpenChat(UnreadSummaryHelper.isOnScreen(fragment, dialogId, topicId) ? null : () -> UnreadSummaryHelper.openMessage(fragment, dialogId, topicId, 0));
+        created.setOnStop(() -> {
+            // an answer that has just come is not taken either
+            generation++;
+            cancel();
+            present();
+        });
         return created;
     }
 
@@ -135,10 +146,7 @@ public final class OriginalFinder implements AiWindow.Owner {
 
     @Override
     public void onClosed() {
-        if (requestToken != 0) {
-            ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
-            requestToken = 0;
-        }
+        cancel();
         shownScroll = window.getTextScroll();
         if (leaves) {
             var from = fragment;
@@ -159,10 +167,18 @@ public final class OriginalFinder implements AiWindow.Owner {
         fragment = null;
     }
 
+    private void cancel() {
+        if (requestToken != 0) {
+            ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
+            requestToken = 0;
+        }
+    }
+
     private void send(TLObject request, Utilities.Callback2<TLObject, TLRPC.TL_error> callback) {
         var asked = window;
+        int current = generation;
         requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (window == asked && window != null) {
+            if (window == asked && window != null && current == generation) {
                 requestToken = 0;
                 callback.run(response, error);
             }
@@ -282,6 +298,9 @@ public final class OriginalFinder implements AiWindow.Owner {
     }
 
     private void present() {
+        if (!answered || note.equals(LocaleController.getString(R.string.FindOriginalFailed))) {
+            window.setFailed();
+        }
         window.setResult();
         if (fragment != null) {
             render();

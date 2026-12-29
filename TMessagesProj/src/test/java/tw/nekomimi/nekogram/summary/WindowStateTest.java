@@ -40,13 +40,13 @@ public class WindowStateTest {
     @Test
     public void aTypedQuestionIsKept() {
         var state = of(WindowState.Phase.RESULT);
-        state.leave("  \n", 0);
+        state.leave("  \n", 0, false);
         assertFalse(state.isWorthKeeping(true));
-        state.leave("who is", -5);
+        state.leave("who is", -5, false);
         assertTrue(state.isWorthKeeping(true));
         assertEquals("who is", state.getTyped());
         assertEquals(0, state.getScroll());
-        state.leave(null, 12);
+        state.leave(null, 12, false);
         assertEquals("", state.getTyped());
         assertEquals(12, state.getScroll());
     }
@@ -65,10 +65,10 @@ public class WindowStateTest {
 
     @Test
     public void theTitleOfAProtectedChatIsGeneral() {
-        assertEquals("AI summary · Friends", WindowState.getTitle("AI summary", " Friends\n", false));
-        assertEquals("AI summary", WindowState.getTitle("AI summary", "Friends", true));
-        assertEquals("AI summary", WindowState.getTitle("AI summary", " ", false));
-        assertEquals("AI summary", WindowState.getTitle("AI summary", null, false));
+        assertEquals("AI summary · Friends", WindowState.getTitle("", "AI summary", " Friends\n", false));
+        assertEquals("AI summary", WindowState.getTitle("", "AI summary", "Friends", true));
+        assertEquals("AI summary", WindowState.getTitle("", "AI summary", " ", false));
+        assertEquals("AI summary", WindowState.getTitle("", "AI summary", null, false));
     }
 
     @Test
@@ -93,5 +93,63 @@ public class WindowStateTest {
         assertTrue(state.hasFailed());
         state.setPhase(WindowState.Phase.RESULT, null, null);
         assertFalse(state.hasFailed());
+    }
+
+    @Test
+    public void markTellsWhatHasHappened() {
+        assertEquals("Ready · Friends", WindowState.getTitle("Ready", "AI summary", "Friends", false));
+        assertEquals("Ready · AI summary", WindowState.getTitle("Ready", "AI summary", "Friends", true));
+        assertEquals("Failed · AI summary", WindowState.getTitle("Failed", "AI summary", "", false));
+    }
+
+    @Test
+    public void onlyWorkThatEndsInTheBarIsMarked() {
+        var state = new WindowState();
+        state.setPhase(WindowState.Phase.RESULT, null, null);
+        state.leave("", 0, false);
+        assertFalse(state.updateMark());
+        assertEquals(WindowState.Mark.NONE, state.getMark());
+
+        state.setPhase(WindowState.Phase.LOADING, "", null);
+        state.leave("", 0, true);
+        assertTrue(state.isFull());
+        assertFalse(state.updateMark());
+        state.setPhase(WindowState.Phase.RESULT, null, null);
+        assertTrue(state.updateMark());
+        assertEquals(WindowState.Mark.READY, state.getMark());
+        assertFalse(state.updateMark());
+
+        // it goes on by itself, as with the questions that wait
+        state.setAsking(true);
+        assertTrue(state.updateMark());
+        assertEquals(WindowState.Mark.NONE, state.getMark());
+        state.setPhase(WindowState.Phase.ERROR, "", null);
+        state.setAsking(false);
+        assertTrue(state.updateMark());
+        assertEquals(WindowState.Mark.FAILED, state.getMark());
+
+        // the user has seen it
+        state.leave("", 0, false);
+        assertEquals(WindowState.Mark.NONE, state.getMark());
+    }
+
+    @Test
+    public void failedQuestionIsMarkedThoughTheTextIsThere() {
+        var state = new WindowState();
+        state.setPhase(WindowState.Phase.RESULT, null, null);
+        state.setAsking(true);
+        state.leave("", 0, false);
+        state.setFailed();
+        state.setAsking(false);
+        state.setPhase(WindowState.Phase.RESULT, null, null);
+        assertTrue(state.updateMark());
+        assertEquals(WindowState.Mark.FAILED, state.getMark());
+
+        // the next try is a new one
+        state.setAsking(true);
+        state.leave("", 0, false);
+        state.setAsking(false);
+        assertTrue(state.updateMark());
+        assertEquals(WindowState.Mark.READY, state.getMark());
     }
 }

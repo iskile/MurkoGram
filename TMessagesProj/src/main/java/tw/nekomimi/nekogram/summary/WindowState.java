@@ -30,12 +30,29 @@ final class WindowState {
     private String typed = "";
     // the offset of the line at the top
     private int scroll;
+    // it takes the whole screen
+    private boolean full;
+
+    /** What has become of a window that was folded while it worked. */
+    enum Mark {
+        NONE,
+        READY,
+        FAILED
+    }
+
+    private Mark mark = Mark.NONE;
+    private boolean awaited;
+    // the last work has not come to anything, also when there is a text to show
+    private boolean failed;
 
     Phase getPhase() {
         return phase;
     }
 
     void setPhase(Phase phase, CharSequence text, Runnable retry) {
+        if (phase == Phase.LOADING || phase == Phase.MORE) {
+            failed = false;
+        }
         this.phase = phase;
         this.text = text == null ? "" : text;
         this.retry = retry;
@@ -63,6 +80,9 @@ final class WindowState {
     }
 
     void setAsking(boolean asking) {
+        if (asking) {
+            failed = false;
+        }
         this.asking = asking;
     }
 
@@ -74,10 +94,43 @@ final class WindowState {
         return scroll;
     }
 
+    boolean isFull() {
+        return full;
+    }
+
     /** What the view does not tell anybody until it goes. */
-    void leave(String typed, int scroll) {
+    void leave(String typed, int scroll, boolean full) {
         this.typed = typed == null ? "" : typed;
         this.scroll = Math.max(0, scroll);
+        this.full = full;
+        mark = Mark.NONE;
+        awaited = isWorking();
+    }
+
+    /** A question or a part of the work has failed, the rest is still shown. */
+    void setFailed() {
+        failed = true;
+    }
+
+    Mark getMark() {
+        return mark;
+    }
+
+    /**
+     * While the window is folded: something may have come.
+     *
+     * @return whether there is another mark now
+     */
+    boolean updateMark() {
+        var old = mark;
+        if (isWorking()) {
+            awaited = true;
+            mark = Mark.NONE;
+        } else if (awaited) {
+            awaited = false;
+            mark = phase == Phase.ERROR || failed ? Mark.FAILED : Mark.READY;
+        }
+        return mark != old;
     }
 
     /** Somebody waits for it. */
@@ -100,10 +153,17 @@ final class WindowState {
         return isWorking() || phase == Phase.RESULT && !(empty && typed.trim().isEmpty());
     }
 
-    /** The bar is on every screen, so it tells no more about a protected chat than what the window is for. */
-    static String getTitle(String heading, String name, boolean hidden) {
+    /**
+     * The bar is on every screen, so it tells no more about a protected chat than what the window is for.
+     *
+     * @param mark what has happened to the window, instead of what it is for if it has a name; empty for nothing
+     */
+    static String getTitle(String mark, String heading, String name, boolean hidden) {
         String line = hidden || name == null ? "" : name.replaceAll("\\s+", " ").trim();
-        return line.isEmpty() ? heading : heading + " · " + line;
+        if (line.isEmpty()) {
+            return mark.isEmpty() ? heading : mark + " · " + heading;
+        }
+        return (mark.isEmpty() ? heading : mark) + " · " + line;
     }
 
     /**

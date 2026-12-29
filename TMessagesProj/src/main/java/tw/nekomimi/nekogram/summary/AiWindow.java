@@ -1,7 +1,11 @@
 package tw.nekomimi.nekogram.summary;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.BaseFragment;
 
@@ -48,11 +52,16 @@ final class AiWindow {
     // null while the window is folded
     private SummaryBottomSheet view;
     private Activity activity;
+    // the text for the card, null if there is none or it must not be seen there
+    private Bitmap picture;
+    // it says that the answer is on its way
+    private boolean pictureAsking;
     private boolean linkOpened;
     // the user has chosen what happens to the window
     private boolean folding;
     private boolean closing;
     private boolean closed;
+    private final Runnable updateMark = this::updateMark;
 
     /**
      * @param key     of the same thing, there are no two windows about it
@@ -125,6 +134,9 @@ final class AiWindow {
     }
 
     private void fill() {
+        if (state.isFull()) {
+            view.setFull();
+        }
         if (state.getSubtitle() != null) {
             view.setSubtitle(state.getSubtitle());
         }
@@ -153,13 +165,17 @@ final class AiWindow {
         if (view != hidden) {
             return;
         }
-        state.leave(hidden.getTyped(), hidden.getTextScroll());
+        state.leave(hidden.getTyped(), hidden.getTextScroll(), hidden.isFull());
+        // before anything changes in it
+        pictureAsking = state.isAsking();
+        picture = closing || noforwards || state.getPhase() != WindowState.Phase.RESULT && state.getPhase() != WindowState.Phase.MORE ? null : hidden.takePicture();
         linkOpened = hidden.isLinkOpened();
         var from = activity;
         view = null;
         activity = null;
         open.remove(this);
         if (!closing && (folding || state.isWorthKeeping(owner.isEmpty())) && AiTabs.add(this, from)) {
+            hidden.setFoldPlace(AiTabs.getPlace());
             owner.onFolded();
         } else {
             finish();
@@ -217,7 +233,33 @@ final class AiWindow {
     }
 
     String getTitle() {
-        return WindowState.getTitle(heading, name, noforwards);
+        var mark = switch (state.getMark()) {
+            case NONE -> "";
+            case READY -> LocaleController.getString(R.string.AiWindowReady);
+            case FAILED -> LocaleController.getString(R.string.AiWindowFailed);
+        };
+        return WindowState.getTitle(mark, heading, name, noforwards);
+    }
+
+    Bitmap getPicture() {
+        return picture;
+    }
+
+    /** What the bar says about a folded window has perhaps changed. Several changes at once are seen as one. */
+    private void onChanged() {
+        if (view == null && !closed) {
+            AndroidUtilities.cancelRunOnUIThread(updateMark);
+            AndroidUtilities.runOnUIThread(updateMark);
+        }
+    }
+
+    private void updateMark() {
+        if (view == null && !closed && state.updateMark()) {
+            if (pictureAsking && state.getMark() != WindowState.Mark.NONE) {
+                picture = null;
+            }
+            AiTabs.renew(this);
+        }
     }
 
     /** Null while the window is folded. */
@@ -241,8 +283,14 @@ final class AiWindow {
         }
     }
 
+    /** Of a question or of a part of the work, for the bar: the window itself tells why. */
+    void setFailed() {
+        state.setFailed();
+    }
+
     void setAsking(boolean asking) {
         state.setAsking(asking);
+        onChanged();
         if (view != null) {
             view.setAsking(asking);
         }
@@ -253,6 +301,7 @@ final class AiWindow {
             return;
         }
         noforwards = true;
+        picture = null;
         if (view != null) {
             view.setNoforwards(true);
         } else {
@@ -263,6 +312,7 @@ final class AiWindow {
 
     void showLoading(CharSequence status) {
         state.setPhase(WindowState.Phase.LOADING, status, null);
+        onChanged();
         if (view != null) {
             view.showLoading(status);
         }
@@ -270,6 +320,7 @@ final class AiWindow {
 
     void showMoreLoading(CharSequence status) {
         state.setPhase(WindowState.Phase.MORE, status, null);
+        onChanged();
         if (view != null) {
             view.showMoreLoading(status);
         }
@@ -277,6 +328,7 @@ final class AiWindow {
 
     void showMessage(CharSequence text) {
         state.setPhase(WindowState.Phase.MESSAGE, text, null);
+        onChanged();
         if (view != null) {
             view.showMessage(text);
         }
@@ -284,6 +336,7 @@ final class AiWindow {
 
     void showError(CharSequence text, Runnable retry) {
         state.setPhase(WindowState.Phase.ERROR, text, retry);
+        onChanged();
         if (view != null) {
             view.showError(text, retry);
         }
@@ -292,6 +345,7 @@ final class AiWindow {
     /** The text is ready, or a new one: {@link Owner#render} puts it into the view, now or when there is one. */
     void setResult() {
         state.setPhase(WindowState.Phase.RESULT, null, null);
+        onChanged();
     }
 
     /** @return false if the text has to be made again to show it */

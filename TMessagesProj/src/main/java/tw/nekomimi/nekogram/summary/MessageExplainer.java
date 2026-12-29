@@ -479,7 +479,8 @@ public final class MessageExplainer implements AiWindow.Owner {
         ExchangeRates.refresh();
         unseen = null;
         int scroll = shownScroll;
-        window = new AiWindow(this, account, key, LocaleController.getString(getHeading()), title, noforwards);
+        // a short word leaves room for the name in the bar
+        window = new AiWindow(this, account, key, LocaleController.getString(message.isArticle() ? getHeading() : R.string.AiWindowQuestion), title, noforwards);
         if (!window.show(fragment)) {
             window = null;
             return false;
@@ -503,6 +504,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         var created = new SummaryBottomSheet(fragment.getParentActivity(), fragment.getResourceProvider(), LocaleController.getString(getHeading()), title);
         created.setNoforwards(noforwards);
         created.setOnAgain(article ? this::again : null, () -> !questions.isEmpty());
+        created.setOnOpenChat(article || UnreadSummaryHelper.isOnScreen(fragment, dialogId, topicId) ? null : () -> UnreadSummaryHelper.openMessage(fragment, dialogId, topicId, 0));
         created.setOnStop(() -> {
             cancel();
             if (asking != null) {
@@ -658,6 +660,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         var question = asking;
         question.error = error;
         asking = null;
+        window.setFailed();
         window.setAsking(false);
         present(question);
     }
@@ -1133,6 +1136,9 @@ public final class MessageExplainer implements AiWindow.Owner {
                 return;
             }
             asking = null;
+            if (question.error != null) {
+                window.setFailed();
+            }
             window.setAsking(false);
             present(question);
         });

@@ -535,6 +535,14 @@
     <string name="AiExplain">Пояснити</string>
     <string name="AiAskMessage">Запитати про повідомлення</string>
     <string name="AiAskMessageInfo">Запитайте будь-що про це повідомлення або натисніть «Пояснити». Відповідь враховує й те, що про це писали в інших місцях чату.</string>
+    <string name="AiWebSearch">Пошук в інтернеті</string>
+    <string name="AiWebSearchAbout">У питаннях про повідомлення модель може шукати в інтернеті через пошук свого провайдера: він є в Claude, Gemini та підписці ChatGPT. Запити модель складає сама з вашого питання, самого повідомлення і прочитаного в чаті. Запити, про які повідомив провайдер, видно під відповіддю. Провайдер може брати за пошук окрему плату.</string>
+    <string name="AiWebSearchAsk">Дозволити моделі шукати в інтернеті, коли цього потребує повідомлення чи питання?\n\nМодель **%1$s** сама складає пошукові запити з вашого питання, самого повідомлення і прочитаного в чаті та надсилає їх у пошук свого провайдера. Запити, про які повідомив провайдер, видно під відповіддю. Провайдер може брати за пошук окрему плату.\n\nЦе можна змінити в налаштуваннях AI.</string>
+    <string name="AiWebSearchAllow">Дозволити</string>
+    <string name="AiWebSearchDeny">Ні</string>
+    <string name="AiWebSources">З інтернету:</string>
+    <string name="AiWebSearched">Шукали в інтернеті: %1$s</string>
+    <string name="AiWebRefused">%1$s: відповідь без пошуку в інтернеті.</string>
     <string name="FindOriginal">Знайти оригінал</string>
     <string name="FindOriginalChats">Шукаю у ваших чатах…</string>
     <string name="FindOriginalPublic">Шукаю в публічних каналах…</string>

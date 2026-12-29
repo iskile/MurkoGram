@@ -3,6 +3,7 @@ package tw.nekomimi.nekogram.summary
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.telegram.messenger.AndroidUtilities
 import org.telegram.messenger.FileLog
 import org.telegram.messenger.LocaleController
@@ -19,8 +20,11 @@ import java.util.concurrent.TimeUnit
  */
 object AiClient {
 
-    // an answer is a few kilobytes of text; a broken server must not fill the memory
-    private const val MAX_RESPONSE_BYTES = 4L * 1024 * 1024
+    // an answer is a few kilobytes of text, with a search of the web also the pages that it has found; a broken server must not fill the memory
+    private const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
+
+    // a long search of the web comes in several answers
+    private const val MAX_PAUSES = 3
 
     // Gemini takes requests up to 20 MB, and a recording grows by a third in one
     private const val MAX_AUDIO_BYTES = 14 * 1024 * 1024
@@ -168,6 +172,10 @@ object AiClient {
             else -> 1
         }
 
+        /** The provider has a search of the web that its model can use by itself, see [complete]. */
+        @JvmField
+        val canSearch = isChatGpt || config?.let { AiProtocol.canSearch(it.provider) } == true
+
         /** Pictures in one question, 0 if the model sees none. */
         @JvmField
         val maxPictures = when {
@@ -194,9 +202,9 @@ object AiClient {
                 else -> LocaleController.getString(R.string.AiDeviceUnsupported)
             }
 
-        internal fun execute(handle: Task, system: String, user: String, pictures: List<ByteArray> = emptyList()): AiProtocol.Answer {
-            return config?.let { execute(handle, it, system, user, pictures) } ?: when {
-                isChatGpt -> ChatGptClient.execute(handle, model, system, user, pictures)
+        internal fun execute(handle: Task, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false): AiProtocol.Answer {
+            return config?.let { execute(handle, it, system, user, pictures, search && canSearch) } ?: when {
+                isChatGpt -> ChatGptClient.execute(handle, model, system, user, pictures, search)
                 else -> try {
                     if (isAiCore) {
                         AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user, pictures)
@@ -241,12 +249,20 @@ object AiClient {
     @JvmStatic
     fun complete(target: Target, system: String, user: String, callback: Callback): Task = complete(target, system, user, emptyList(), callback)
 
-    /** [pictures]: JPEG files, no more than [Target.maxPictures]; the error is a [AiProtocol.PicturesException] if they can be the reason of it. */
     @JvmStatic
-    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, callback: Callback): Task {
+    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, callback: Callback): Task = complete(target, system, user, pictures, false, callback)
+
+    /**
+     * [pictures]: JPEG files, no more than [Target.maxPictures]; the error is a [AiProtocol.PicturesException] if they can be the reason of it.
+     * [search]: the model may search the web with the search of its provider, where [Target.canSearch]. The user has allowed
+     * it: the model writes the queries itself, from what it is given. If the provider refuses the search, the answer comes
+     * without it, see [AiProtocol.Answer.noSearch].
+     */
+    @JvmStatic
+    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, search: Boolean, callback: Callback): Task {
         val handle = Task()
         Thread({
-            val result = runCatching { target.execute(handle, system, user, pictures) }
+            val result = runCatching { target.execute(handle, system, user, pictures, search) }
             AndroidUtilities.runOnUIThread {
                 if (handle.isCanceled) {
                     return@runOnUIThread
@@ -283,12 +299,40 @@ object AiClient {
         return send(handle, AiProtocol.buildTranscription(config, audio)) { code, body -> AiProtocol.parseTranscription(config.provider, code, body) }
     }
 
-    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
+    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>, search: Boolean): AiProtocol.Answer {
         try {
-            return send(handle, AiProtocol.buildRequest(config, system, user, pictures)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
+            var answer = ask(handle, config, system, user, pictures, search, null)
+            var blocks = answer.paused
+            var turns = 0
+            while (turns++ < MAX_PAUSES && !handle.isCanceled) {
+                val sent = blocks ?: break
+                val next = ask(handle, config, system, user, pictures, search, sent)
+                // one message of the model: what it has got so far and what comes now
+                blocks = next.paused?.let { join(sent, it) }
+                answer = next.after(answer)
+            }
+            if (answer.text.isBlank()) {
+                throw IOException("The search of the web has not come to an end")
+            }
+            return answer
         } catch (e: AiProtocol.HttpException) {
+            if (search && AiProtocol.canBeAboutSearch(e.code) && !handle.isCanceled) {
+                return execute(handle, config, AiProtocol.withoutWeb(system), user, pictures, false).withoutSearch(e.message)
+            }
             throw if (pictures.isNotEmpty() && AiProtocol.canBeAboutPictures(e.code)) AiProtocol.PicturesException(e) else e
         }
+    }
+
+    private fun join(first: JSONArray, second: JSONArray) = JSONArray().also { all ->
+        for (part in listOf(first, second)) {
+            for (i in 0 until part.length()) {
+                all.put(part.get(i))
+            }
+        }
+    }
+
+    private fun ask(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>, search: Boolean, paused: JSONArray?): AiProtocol.Answer {
+        return send(handle, AiProtocol.buildRequest(config, system, user, pictures, search, paused)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
     }
 
     private fun <T> send(handle: Task, request: Request, parse: (Int, String) -> T): T {

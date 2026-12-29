@@ -698,6 +698,24 @@ public class SummaryBottomSheet extends BottomSheet {
         }, 250);
     }
 
+    private static boolean isInAction(Spanned text, int start, int end) {
+        for (var action : text.getSpans(start, end, ActionSpan.class)) {
+            if (action.link && text.getSpanStart(action) <= start && text.getSpanEnd(action) >= end) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A link that is not written in the text: its address is shown in full before it opens, as for the written ones.
+     * A link into Telegram opens at once, so its name has to be its address.
+     */
+    public void openLink(String url) {
+        linkOpened = true;
+        AlertsCreator.showOpenUrlAlert(getContext(), url, true, false, true, false, 0, null, resourcesProvider);
+    }
+
     /** The text stays as it is, only this part of it changes: the last one if there are several. False if it is not there. */
     public boolean replaceText(String old, String text) {
         var changed = new SpannableStringBuilder(textView.getText());
@@ -722,7 +740,8 @@ public class SummaryBottomSheet extends BottomSheet {
                 int end = spannable.getSpanEnd(span);
                 int flags = spannable.getSpanFlags(span);
                 spannable.removeSpan(span);
-                if (!knownLinks.test(spannable.subSequence(start, end).toString())) {
+                // the name of an action is no address, also when a part of it looks like one
+                if (isInAction(spannable, start, end) || !knownLinks.test(spannable.subSequence(start, end).toString())) {
                     continue;
                 }
                 spannable.setSpan(new URLSpan(span.getURL()) {

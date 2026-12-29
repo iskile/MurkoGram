@@ -454,19 +454,23 @@ object ChatGptClient {
     }
 
     @Throws(IOException::class)
-    internal fun execute(handle: AiClient.Task, model: String, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
+    internal fun execute(handle: AiClient.Task, model: String, system: String, user: String, pictures: List<ByteArray>, search: Boolean = false): AiProtocol.Answer {
         try {
             val access = getAccess(null)
             return try {
-                ask(handle, access, model, system, user, pictures)
+                ask(handle, access, model, system, user, pictures, search)
             } catch (e: ChatGptProtocol.ApiException) {
                 // the user can have disconnected the app in the settings of ChatGPT: the refresh tells
                 if (e.status != 401) throw e
-                ask(handle, getAccess(access), model, system, user, pictures)
+                ask(handle, getAccess(access), model, system, user, pictures, search)
             }
         } catch (e: AiProtocol.TooLongException) {
             throw e
         } catch (e: IOException) {
+            if (search && e is ChatGptProtocol.ApiException && isAboutSearch(e) && !handle.isCanceled) {
+                // the plan or the model can be without the search of the web; an error of this try is thrown as it is
+                return execute(handle, model, AiProtocol.withoutWeb(system), user, pictures, false).withoutSearch(describe(e))
+            }
             val code = (e as? ChatGptProtocol.ApiException)?.code
             if (code in noPlanCodes) {
                 account?.let { replace(it, it.with(it.tokens, true)) }
@@ -480,8 +484,15 @@ object ChatGptClient {
         }
     }
 
-    private fun ask(handle: AiClient.Task, access: String, model: String, system: String, user: String, pictures: List<ByteArray>): AiProtocol.Answer {
-        val call = AiClient.httpClient.newCall(ChatGptProtocol.buildRequest(access, model, system, user, pictures))
+    private fun isAboutSearch(e: ChatGptProtocol.ApiException): Boolean {
+        return e.status in setOf(400, 403, 404, 422) && e.code !in limitCodes && e.code !in knownCodes
+    }
+
+    // errors that say what is wrong: the same request in another form gets the same one
+    private val knownCodes = noPlanCodes + setOf("access_denied", "subscription_sharing_user_not_eligible", "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable", "model_not_found")
+
+    private fun ask(handle: AiClient.Task, access: String, model: String, system: String, user: String, pictures: List<ByteArray>, search: Boolean): AiProtocol.Answer {
+        val call = AiClient.httpClient.newCall(ChatGptProtocol.buildRequest(access, model, system, user, pictures, search))
         start(handle, call)
         call.execute().use { response ->
             if (response.code != 200) {
@@ -505,8 +516,7 @@ object ChatGptClient {
     /** What to tell the user: the codes are from the documentation of OpenAI, the rest is shown as the server says it. */
     /** Without the errors that say what is wrong. */
     private fun isAboutPictures(error: IOException): Boolean {
-        val known = noPlanCodes + setOf("access_denied", "subscription_sharing_user_not_eligible", "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable", "model_not_found")
-        return error is ChatGptProtocol.ApiException && error.code !in known && error.status != 500 && AiProtocol.canBeAboutPictures(error.status)
+        return error is ChatGptProtocol.ApiException && error.code !in knownCodes && error.status != 500 && AiProtocol.canBeAboutPictures(error.status)
     }
 
     private fun describe(error: IOException): String {

@@ -382,6 +382,65 @@ public class ChatGptProtocolTest {
     }
 
     @Test
+    public void searchOfTheWebIsOneMoreField() throws Exception {
+        var buffer = new Buffer();
+        PROTOCOL.buildRequest("at", "gpt-6.1-terra", "Rules", "Text", List.of(), true).body().writeTo(buffer);
+        var body = new JSONObject(buffer.readUtf8());
+        assertEquals(6, body.length());
+        assertEquals(1, body.getJSONArray("tools").length());
+        assertEquals("web_search", body.getJSONArray("tools").getJSONObject(0).getString("type"));
+        // no address is loaded because a message or a page asks the model for it
+        assertFalse(body.getJSONArray("tools").getJSONObject(0).getBoolean("external_web_access"));
+    }
+
+    @Test
+    public void citationsLeaveTheSentenceWhole() throws Exception {
+        var text = "According to [Reuters](https://r.com/a), prices rose (see [r.com](https://r.com/a)) today. "
+                + "Mercury ([wiki](https://en.wikipedia.org/wiki/Mercury_(planet))) is near. ([late.com](https://late.com/9))";
+        var events = new java.util.ArrayList<String>();
+        events.add(delta(text));
+        // more pages than there is room for below the answer: their marks go away all the same
+        for (var url : List.of("https://r.com/a", "https://en.wikipedia.org/wiki/Mercury_(planet)", "https://a.com/1", "https://a.com/2", "https://a.com/3",
+                "https://a.com/4", "https://a.com/5", "https://a.com/6", "https://late.com/9")) {
+            events.add("{\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"" + url + "\",\"title\":\"T\"}}");
+        }
+        events.add("{\"type\":\"response.completed\",\"response\":{}}");
+        var answer = answer(events.toArray(new String[0]));
+        assertEquals("According to Reuters, prices rose (see r.com) today. Mercury is near.", answer.getText());
+        assertEquals(8, answer.sources.size());
+        // a text made to be slow to read is read fast
+        var long_ = "[a](http://x".repeat(20000);
+        long start = System.nanoTime();
+        answer = answer(delta(long_), "{\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"http://x\",\"title\":\"T\"}}",
+                "{\"type\":\"response.completed\",\"response\":{}}");
+        assertEquals(long_, answer.getText());
+        assertTrue(System.nanoTime() - start < 5_000_000_000L);
+    }
+
+    @Test
+    public void sourcesOfTheWebComeWithTheAnswer() throws Exception {
+        var cited = "{\"type\":\"url_citation\",\"start_index\":17,\"end_index\":60,\"url\":\"https://invoke.ai/docs?utm_source=openai\",\"title\":\"Invoke\\nAI\"}";
+        var message = "{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"x\",\"annotations\":[" + cited + "]}]}";
+        var answer = answer(
+                "{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"search\",\"queries\":[\"invoke ai\",\"invoke ai\"]}}}",
+                "{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"open_page\",\"url\":\"https://invoke.ai\"}}}",
+                delta("Invoke is a tool. ([invoke.ai](https://invoke.ai/docs?utm_source=openai)) See also [this](https://other.example/a)."),
+                "{\"type\":\"response.output_text.annotation.added\",\"annotation\":" + cited + "}",
+                "{\"type\":\"response.output_item.done\",\"item\":" + message + "}",
+                "{\"type\":\"response.completed\",\"response\":{\"output\":[" + message + "]}}");
+        // the page is named below the answer, without the name of the service in its address; a link that the service has not named stays as text
+        assertEquals("Invoke is a tool. See also [this](https://other.example/a).", answer.getText());
+        assertEquals(1, answer.sources.size());
+        assertEquals("https://invoke.ai/docs", answer.sources.get(0).url);
+        assertEquals("Invoke AI", answer.sources.get(0).title);
+        assertEquals(List.of("invoke ai"), answer.queries);
+        // without a search nothing changes
+        answer = answer(delta("See [this](https://other.example/a)."), "{\"type\":\"response.completed\",\"response\":{}}");
+        assertEquals("See [this](https://other.example/a).", answer.getText());
+        assertTrue(answer.sources.isEmpty());
+    }
+
+    @Test
     public void answerIsReadFromEvents() throws Exception {
         var answer = answer("{\"type\":\"response.created\"}", delta("• Перша\n"), "not json", delta("• Друга "), "{\"type\":\"response.completed\",\"response\":{}}", delta("ignored"));
         assertEquals("• Перша\n• Друга", answer.getText());

@@ -1,8 +1,10 @@
 package tw.nekomimi.nekogram.summary;
 
+import android.net.Uri;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.AbsoluteSizeSpan;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
@@ -14,8 +16,10 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.TypefaceSpan;
@@ -30,6 +34,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.TimeZone;
 import java.util.Map;
+import java.util.Set;
 
 import tw.nekomimi.nekogram.NekoConfig;
 
@@ -59,6 +64,12 @@ public final class MessageExplainer {
     private static final int MIN_FOUND_TOKENS = 300;
     // of the found messages: a question about one message is asked often, and what stands next to it matters most
     private static final int MAX_FOUND_CHARS = 40000;
+    // models whose provider has refused the search since the app started: they are not asked for it again and again
+    private static final Set<String> webRefused = Collections.synchronizedSet(new HashSet<>());
+    private static final int MAX_REFUSAL_CHARS = 200;
+    // pages of the web below an answer, and the letters of the name of each
+    private static final int MAX_SOURCES = 6;
+    private static final int MAX_SOURCE_TITLE = 48;
     // what the button asks: for the model that says what to look for, and among the earlier questions
     private static final String EXPLAIN = "Explain this message: what is meant in it, and what do its words and names stand for here?";
 
@@ -88,6 +99,8 @@ public final class MessageExplainer {
         String searched = "";
         // the found messages that the model got, by their numbers in the prompt
         Map<Integer, SummaryPrompt.Entry> read = Collections.emptyMap();
+        // pages of the web that the provider names for the answer
+        List<AiProtocol.Source> sources = Collections.emptyList();
 
         Question(String text) {
             this(text, false);
@@ -149,6 +162,10 @@ public final class MessageExplainer {
     private SummaryBottomSheet sheet;
     // a tap in the window opens another screen
     private boolean leaves;
+    // the dialog about the search of the web was closed without an answer: this window goes without it
+    private boolean webSkipped;
+    // the dialog about it is open
+    private boolean webAsking;
     private int shownScroll;
     private Question asking;
     private int generation;
@@ -459,6 +476,14 @@ public final class MessageExplainer {
                 }
             }
         }
+        for (var question : questions) {
+            for (var source : question.sources) {
+                // the provider names the page: the model alone cannot make a link
+                if (AiLinks.isKnown(url, source.url)) {
+                    return true;
+                }
+            }
+        }
         return AiLinks.isKnown(url, message.text) || AiLinks.isKnown(url, message.article);
     }
 
@@ -659,6 +684,9 @@ public final class MessageExplainer {
         if (asking != null || sheet == null || explanation.answer == null && message.isArticle()) {
             return;
         }
+        if (chooseWeb(() -> ask(text))) {
+            return;
+        }
         var question = new Question(text);
         questions.add(question);
         ask(question);
@@ -669,9 +697,47 @@ public final class MessageExplainer {
         if (asking != null || sheet == null || isExplained()) {
             return;
         }
+        if (chooseWeb(this::explain)) {
+            return;
+        }
         var question = new Question(LocaleController.getString(R.string.AiExplain), true);
         questions.add(question);
         ask(question);
+    }
+
+    /** A message is asked about, and the model has a search of the web that the user has allowed. */
+    private boolean canUseWeb() {
+        return about != null && target.canSearch && NekoConfig.aiWebSearch && !webRefused.contains(target.key);
+    }
+
+    /**
+     * Before the first question to a model that can search the web the user says whether it may: it would write to the
+     * search of its provider what it reads here. Closing the dialog is "not now".
+     *
+     * @return true if the question waits for the answer, then {@code then} asks it again
+     */
+    private boolean chooseWeb(Runnable then) {
+        if (webAsking) {
+            return true;
+        }
+        if (about == null || !target.canSearch || NekoConfig.aiWebSearchAsked || webSkipped) {
+            return false;
+        }
+        webAsking = true;
+        var from = fragment;
+        var dialog = new AlertDialog.Builder(sheet.getContext(), from == null ? null : from.getResourceProvider())
+                .setTitle(LocaleController.getString(R.string.AiWebSearch))
+                .setMessage(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AiWebSearchAsk, target.getTitle())))
+                .setPositiveButton(LocaleController.getString(R.string.AiWebSearchAllow), (d, which) -> NekoConfig.setAiWebSearch(true))
+                .setNegativeButton(LocaleController.getString(R.string.AiWebSearchDeny), (d, which) -> NekoConfig.setAiWebSearch(false))
+                .create();
+        dialog.setOnDismissListener(d -> {
+            webAsking = false;
+            webSkipped = !NekoConfig.aiWebSearchAsked;
+            then.run();
+        });
+        dialog.show();
+        return true;
     }
 
     private boolean isExplained() {
@@ -823,7 +889,8 @@ public final class MessageExplainer {
         }
         int seen = attached.size();
         boolean searched = question.found != null && !question.found.isEmpty();
-        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched);
+        boolean web = canUseWeb();
+        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched, web);
         String more = question == explanation || question.explain ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         var timeZone = TimeZone.getDefault();
         message.time = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), timeZone) + (date == 0 ? "" : AiPrompts.written(date, timeZone));
@@ -858,7 +925,7 @@ public final class MessageExplainer {
             }
             if (read.isEmpty()) {
                 // also when the message itself is all that there was room for
-                system = AiPrompts.explain(language, selfName, false);
+                system = AiPrompts.explain(language, selfName, false, web);
             } else {
                 question.read = read;
                 // the lines before the message that are among the found ones are not told twice
@@ -880,7 +947,7 @@ public final class MessageExplainer {
         String asks = system;
         var asked = target;
         int current = generation;
-        aiTask = AiClient.complete(asked, asks, prompt, attached, (answer, error) -> {
+        aiTask = AiClient.complete(asked, asks, prompt, attached, web, (answer, error) -> {
             if (current != generation) {
                 return;
             }
@@ -936,6 +1003,14 @@ public final class MessageExplainer {
                 }
                 addNote(asked.isDevice ? LocaleController.formatString(R.string.AiExplainByDevice, asked.getDestination()) : null);
                 addNote(question.searched.isEmpty() ? null : LocaleController.formatString(R.string.AiAskSearched, question.searched));
+                question.sources = answer.sources.size() > MAX_SOURCES ? new ArrayList<>(answer.sources.subList(0, MAX_SOURCES)) : answer.sources;
+                // what the model has written to the search, as it is
+                addNote(answer.queries.isEmpty() ? null : LocaleController.formatString(R.string.AiWebSearched, "«" + TextUtils.join("», «", answer.queries) + "»"));
+                if (answer.noSearch != null) {
+                    webRefused.add(asked.key);
+                    String reason = answer.noSearch.length() > MAX_REFUSAL_CHARS ? answer.noSearch.substring(0, MAX_REFUSAL_CHARS).trim() + "…" : answer.noSearch;
+                    addNote((LocaleController.formatString(R.string.AiWebRefused, asked.getDestination()) + " " + reason).trim());
+                }
                 // the ones that the answer can name are kept
                 question.found = Collections.emptyList();
                 question.ranks = Collections.emptyMap();
@@ -1023,6 +1098,7 @@ public final class MessageExplainer {
         boolean marked = People.isMarked(question.answer);
         if (question.read.isEmpty()) {
             SummaryBottomSheet.appendNamed(text, question.answer, people, marked, fragment, this::openPerson);
+            appendSources(text, question);
             return;
         }
         int now = ConnectionsManager.getInstance(account).getCurrentTime();
@@ -1044,6 +1120,32 @@ public final class MessageExplainer {
                     }
                 }), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
+        }
+        appendSources(text, question);
+    }
+
+    /** The pages of the web that the provider names for the answer: each opens after its address is shown in full. */
+    private void appendSources(SpannableStringBuilder text, Question question) {
+        if (question.sources.isEmpty() || fragment == null) {
+            return;
+        }
+        text.append("\n");
+        SummaryBottomSheet.appendGray(text, LocaleController.getString(R.string.AiWebSources), 13, fragment.getResourceProvider());
+        boolean first = true;
+        for (var source : question.sources) {
+            String host = Uri.parse(source.url).getHost();
+            // a link into Telegram opens without a question: the page does not choose how it is called
+            boolean named = !source.title.isEmpty() && !Browser.isInternalUrl(source.url, null);
+            String title = named ? source.title : host == null || Browser.isInternalUrl(source.url, null) ? source.url.replaceFirst("^https?://", "") : host;
+            SummaryBottomSheet.appendGray(text, first ? " " : " · ", 13, fragment.getResourceProvider());
+            first = false;
+            int start = text.length();
+            SummaryBottomSheet.appendAction(text, title.length() > MAX_SOURCE_TITLE ? title.substring(0, MAX_SOURCE_TITLE).trim() + "…" : title, () -> {
+                if (sheet != null) {
+                    sheet.openLink(source.url);
+                }
+            });
+            text.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(SummaryBottomSheet.getTextSize(13))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
 

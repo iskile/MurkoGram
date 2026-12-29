@@ -204,8 +204,12 @@ public class NekoConfig {
     /** Tokens, 0 if the server tells itself that a question is too long. */
     public static int aiOpenAiContext = 0;
     public static boolean aiSummaryButton = true;
-    /** "Explain" in the menu of a message. */
+    /** "Ask about message" in the menu of a message. */
     public static boolean aiExplain = true;
+    /** In questions about a message the model may use the search of the web that its provider has. */
+    public static boolean aiWebSearch = false;
+    /** The user has answered whether it may: the question is asked once. */
+    public static boolean aiWebSearchAsked = false;
     public static boolean showFindOriginal = true;
     /** The daily digests, see Digest. */
     public static String aiDigests = "";
@@ -350,6 +354,8 @@ public class NekoConfig {
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
             aiSummaryButton = preferences.getBoolean("aiSummaryButton", true);
             aiExplain = preferences.getBoolean("aiExplain", true);
+            aiWebSearch = preferences.getBoolean("aiWebSearch", false);
+            aiWebSearchAsked = preferences.getBoolean("aiWebSearchAsked", false);
             showFindOriginal = preferences.getBoolean("showFindOriginal", true);
             aiDigests = preferences.getString("aiDigests", "");
             aiWatches = preferences.getString("aiWatches", "");
@@ -1480,6 +1486,13 @@ public class NekoConfig {
     public static void toggleAiExplain() {
         aiExplain = !aiExplain;
         preferences.edit().putBoolean("aiExplain", aiExplain).apply();
+    }
+
+    /** The answer of the user, in the dialog before the first question or in the settings. */
+    public static void setAiWebSearch(boolean allowed) {
+        aiWebSearch = allowed;
+        aiWebSearchAsked = true;
+        preferences.edit().putBoolean("aiWebSearch", allowed).putBoolean("aiWebSearchAsked", true).apply();
     }
 
     public static void toggleShowFindOriginal() {

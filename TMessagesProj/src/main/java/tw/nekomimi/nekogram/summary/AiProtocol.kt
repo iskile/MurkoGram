@@ -27,14 +27,37 @@ object AiProtocol {
         @JvmField val model: String,
     )
 
-    /** [cut]: the model reached its output limit before the end of the answer. */
-    class Answer(val text: String, val cut: Boolean)
+    /** A page that the search of the provider has found and the answer rests on. */
+    class Source(@JvmField val url: String, @JvmField val title: String)
+
+    /**
+     * [cut]: the model reached its output limit before the end of the answer. With a search of the web: [sources] are the
+     * pages that the answer names, [queries] what the model has looked for, as far as the provider tells.
+     * [noSearch]: why the provider has answered without the search that was asked for, null if it has not refused it.
+     */
+    class Answer @JvmOverloads constructor(
+        val text: String,
+        val cut: Boolean,
+        @JvmField val sources: List<Source> = emptyList(),
+        @JvmField val queries: List<String> = emptyList(),
+        @JvmField val noSearch: String? = null,
+        // Anthropic: the turn is not over, the next request goes on with these blocks
+        @JvmField val paused: JSONArray? = null,
+    ) {
+        internal fun withoutSearch(reason: String?) = Answer(text, cut, noSearch = reason?.take(MAX_ERROR_CHARS) ?: "")
+
+        /** The end of a turn that [earlier] has begun. */
+        internal fun after(earlier: Answer) = Answer(text, cut, sources, (earlier.queries + queries).distinct(), noSearch, paused)
+    }
 
     /**
      * The question is longer than the model accepts. [limit]: how many tokens it accepts, [actual]: how many there
      * were, by its own count; 0 if the server does not tell.
      */
     class TooLongException(message: String, @JvmField val limit: Int, @JvmField val actual: Int) : IOException(message)
+
+    /** [system] has promised the search of the web to the model, and the provider has refused it: the question goes once more. */
+    internal fun withoutWeb(system: String) = "$system\nThe search of the web does not work now: answer without it and name nothing as found in the web."
 
     /** The server answers with an error. */
     class HttpException(message: String, @JvmField val code: Int) : IOException(message)
@@ -46,11 +69,28 @@ object AiProtocol {
     @JvmStatic
     fun canBeAboutPictures(code: Int): Boolean = code in setOf(400, 404, 415, 422, 500, 501)
 
+    /**
+     * The model or the account can be without the search of the web, or out of the searches of the day: the question is
+     * asked again without it. A wrong key (401) and a server that fails are not about the search.
+     */
+    @JvmStatic
+    fun canBeAboutSearch(code: Int): Boolean = code in setOf(400, 403, 404, 422, 429, 501)
+
     private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
     private const val ANTHROPIC_VERSION = "2026-10-21"
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
     private const val ANTHROPIC_MAX_TOKENS = 16000
     private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    // the basic search: every model has it, and the model calls it itself, without code that it runs
+    private const val ANTHROPIC_SEARCH = "web_search_20250305"
+
+    /** In one answer: a search is paid for apart from the tokens. */
+    const val MAX_SEARCHES = 3
+    private const val MAX_SOURCES = 8
+    private const val MAX_SOURCE_CHARS = 2000
+    private const val MAX_TITLE_CHARS = 120
+    private const val MAX_QUERY_CHARS = 200
 
     private const val MAX_ERROR_CHARS = 400
     private const val MAX_RESPONSE_SCAN_CHARS = 4000
@@ -64,11 +104,20 @@ object AiProtocol {
     // reasoning models served by local OpenAI-compatible servers put their thoughts into the answer
     private val thinkBlock = Regex("^\\s*<think>.*?</think>\\s*", RegexOption.DOT_MATCHES_ALL)
 
-    /** [pictures]: JPEG files that belong to the question. */
+    /** A model of this provider can search the web by itself. A compatible server has no common way to ask for it. */
+    @JvmStatic
+    fun canSearch(provider: Provider): Boolean = provider != Provider.OPENAI
+
+    /**
+     * [pictures]: JPEG files that belong to the question. [search]: the model may search the web with the search of its
+     * provider, see [canSearch]. [paused]: see [Answer.paused].
+     */
     @JvmStatic
     @JvmOverloads
     @Throws(IOException::class)
-    fun buildRequest(config: Config, system: String, user: String, pictures: List<ByteArray> = emptyList()): Request {
+    fun buildRequest(
+        config: Config, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false, paused: JSONArray? = null,
+    ): Request {
         val model = config.model.trim()
         if (model.isEmpty()) {
             throw IOException("The model is not set")
@@ -101,7 +150,13 @@ object AiProtocol {
                         JSONObject().put("type", "image").put(
                             "source", JSONObject().put("type", "base64").put("media_type", PICTURE_TYPE).put("data", it.toByteString().base64())
                         )
-                    })))
+                    })).also { messages ->
+                        // the blocks go back as they came: the results of the searches are in them
+                        paused?.let { messages.put(JSONObject().put("role", "assistant").put("content", it)) }
+                    })
+                if (search) {
+                    body.put("tools", JSONArray().put(JSONObject().put("type", ANTHROPIC_SEARCH).put("name", "web_search").put("max_uses", MAX_SEARCHES)))
+                }
                 val builder = Request.Builder()
                     .url(ANTHROPIC_URL)
                     .header("x-api-key", key)
@@ -131,6 +186,9 @@ object AiProtocol {
                                 .put("parts", parts.put(JSONObject().put("text", user)))
                         )
                     )
+                if (search) {
+                    body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
                 Request.Builder()
                     .url(geminiUrl(model))
                     .header("x-goog-api-key", key)
@@ -313,12 +371,42 @@ object AiProtocol {
         if (json == null) {
             throw IOException("Unexpected response: ${body.trim().take(MAX_ERROR_CHARS)}")
         }
-        val text = when (provider) {
-            Provider.OPENAI -> parseOpenAi(json)
-            Provider.ANTHROPIC -> parseAnthropic(json)
-            Provider.GEMINI -> parseGemini(json)
+        return when (provider) {
+            Provider.OPENAI -> Answer(parseOpenAi(json).trim(), isCut(provider, json))
+            Provider.ANTHROPIC -> parseAnthropic(json, isCut(provider, json))
+            Provider.GEMINI -> {
+                val found = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("groundingMetadata")
+                val sources = Sources()
+                found?.optJSONArray("groundingChunks").objects().forEach { chunk ->
+                    chunk.optJSONObject("web")?.let { sources.add(it.raw("uri"), it.raw("title")) }
+                }
+                Answer(parseGemini(json).trim(), isCut(provider, json), sources.list, queries(found?.optJSONArray("webSearchQueries").strings()))
+            }
         }
-        return Answer(text.trim(), isCut(provider, json))
+    }
+
+    private fun JSONArray?.objects(): List<JSONObject> = (0 until (this?.length() ?: 0)).mapNotNull { this?.optJSONObject(it) }
+
+    private fun JSONArray?.strings(): List<String> = (0 until (this?.length() ?: 0)).mapNotNull { index -> this?.opt(index) as? String }
+
+    internal fun queries(found: List<String>): List<String> {
+        return found.map { it.trim().replace(Regex("\\s+"), " ").take(MAX_QUERY_CHARS) }.filter { it.isNotEmpty() }.distinct().take(MAX_SEARCHES * 3)
+    }
+
+    /** The pages of an answer, each once: only a web address is a source, and the title is one line. */
+    internal class Sources {
+        val list = ArrayList<Source>()
+
+        fun add(url: String, title: String) {
+            val address = url.trim()
+            if (list.size >= MAX_SOURCES || address.length > MAX_SOURCE_CHARS || address.any { it.isWhitespace() || it.isISOControl() }) {
+                return
+            }
+            if (!address.startsWith("https://", true) && !address.startsWith("http://", true) || list.any { it.url == address }) {
+                return
+            }
+            list.add(Source(address, SummaryPrompt.singleLine(title, MAX_TITLE_CHARS)))
+        }
     }
 
     /** The model reached its output limit, so the end of the answer is missing. */
@@ -421,26 +509,33 @@ object AiProtocol {
         return text
     }
 
-    private fun parseAnthropic(json: JSONObject): String {
+    private fun parseAnthropic(json: JSONObject, cut: Boolean): Answer {
         val stopReason = json.text("stop_reason")
         if (stopReason == "refusal") {
             throw IOException(json.optJSONObject("stop_details")?.text("explanation") ?: "The model declined this request")
         }
         val content = json.optJSONArray("content")
+        val blocks = content.objects()
+        // with a search, what the model writes before the last results is about the search and not the answer
+        val from = blocks.indexOfLast { it.text("type") == "web_search_tool_result" } + 1
+        val sources = Sources()
         val text = buildString {
-            if (content != null) {
-                for (i in 0 until content.length()) {
-                    val block = content.optJSONObject(i) ?: continue
-                    if (block.text("type") == "text") {
-                        append(block.raw("text"))
-                    }
+            for (block in blocks.drop(from)) {
+                if (block.text("type") == "text") {
+                    append(block.raw("text"))
+                    block.optJSONArray("citations").objects().forEach { sources.add(it.raw("url"), it.raw("title")) }
                 }
             }
+        }
+        val asked = queries(blocks.filter { it.text("type") == "server_tool_use" && it.text("name") == "web_search" }.map { it.optJSONObject("input")?.raw("query").orEmpty() })
+        if (stopReason == "pause_turn" && content != null && content.length() > 0) {
+            // the search goes on in the next request
+            return Answer(text.trim(), false, sources.list, asked, paused = content)
         }
         if (text.isBlank()) {
             throw IOException(if (stopReason == null) "Empty response" else "Empty response (stop reason: $stopReason)")
         }
-        return text
+        return Answer(text.trim(), cut, sources.list, asked)
     }
 
     private fun parseGemini(json: JSONObject): String {

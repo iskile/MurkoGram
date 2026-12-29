@@ -74,6 +74,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int voicesRow = rowId++;
     private final int voiceModelRow = rowId++;
     private final int showButtonRow = rowId++;
+    private final int webSearchRow = rowId++;
 
     private final int addDigestRow = rowId++;
     private final int addWatchRow = rowId++;
@@ -346,6 +347,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asCheck(voicesRow, LocaleController.getString(R.string.AiSummaryVoices)).slug("aiSummaryVoices").setChecked(NekoConfig.aiSummaryVoices));
         items.add(UItem.asCheck(showButtonRow, LocaleController.getString(R.string.AiSummaryButton)).slug("aiSummaryButton").setChecked(NekoConfig.aiSummaryButton));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiSummaryAbout)));
+
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiAskMessage)));
+        items.add(UItem.asCheck(webSearchRow, LocaleController.getString(R.string.AiWebSearch)).slug("aiWebSearch").setChecked(NekoConfig.aiWebSearch));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiWebSearchAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiDigests)));
         for (var digest : DailyDigest.getDigests(currentAccount)) {
@@ -743,6 +748,12 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             item.checked = NekoConfig.aiSummaryButton;
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummaryButton);
+            }
+        } else if (id == webSearchRow) {
+            NekoConfig.setAiWebSearch(!NekoConfig.aiWebSearch);
+            item.checked = NekoConfig.aiWebSearch;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiWebSearch);
             }
         }
     }

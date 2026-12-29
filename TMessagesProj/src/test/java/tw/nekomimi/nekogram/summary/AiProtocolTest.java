@@ -445,4 +445,96 @@ public class AiProtocolTest {
         assertFalse(AiProtocol.canBeAboutPictures(401));
         assertFalse(AiProtocol.canBeAboutPictures(429));
     }
+
+    // --- the search of the web ---
+
+    private static final Config CLAUDE = new Config(Provider.ANTHROPIC, "", "key", "claude-opus-5-6");
+    private static final Config GEMINI = new Config(Provider.GEMINI, "", "key", "gemini-flash-latest");
+
+    @Test
+    public void searchIsAskedForAsEachProviderWantsIt() throws Exception {
+        var tool = body(AiProtocol.buildRequest(CLAUDE, "s", "u", java.util.List.of(), true)).getJSONArray("tools").getJSONObject(0);
+        assertEquals("web_search_20250305", tool.getString("type"));
+        assertEquals("web_search", tool.getString("name"));
+        assertEquals(AiProtocol.MAX_SEARCHES, tool.getInt("max_uses"));
+        assertTrue(body(AiProtocol.buildRequest(GEMINI, "s", "u", java.util.List.of(), true)).getJSONArray("tools").getJSONObject(0).has("google_search"));
+        // a compatible server has no common way, and nobody gets a tool that was not asked for
+        assertFalse(AiProtocol.canSearch(Provider.OPENAI));
+        assertFalse(body(AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", "k", "m"), "s", "u", java.util.List.of(), true)).has("tools"));
+        assertFalse(body(AiProtocol.buildRequest(CLAUDE, "s", "u")).has("tools"));
+        assertFalse(body(AiProtocol.buildRequest(GEMINI, "s", "u")).has("tools"));
+    }
+
+    private static final String SEARCHED = "{\"role\":\"assistant\",\"content\":["
+            + "{\"type\":\"text\",\"text\":\"I'll search for when Claude Shannon was born.\"},"
+            + "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\",\"input\":{\"query\":\"claude shannon  birth date\"}},"
+            + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\",\"content\":[{\"type\":\"web_search_result\","
+            + "\"url\":\"https://en.wikipedia.org/wiki/Claude_Shannon\",\"title\":\"Claude Shannon - Wikipedia\",\"encrypted_content\":\"Eqgf\"}]},"
+            + "{\"type\":\"text\",\"text\":\"Based on the search results, \"},"
+            + "{\"type\":\"text\",\"text\":\"Claude Shannon was born on April 30, 1916\",\"citations\":[{\"type\":\"web_search_result_location\","
+            + "\"url\":\"https://en.wikipedia.org/wiki/Claude_Shannon\",\"title\":\"Claude Shannon\\n- Wikipedia\",\"cited_text\":\"Claude Elwood Shannon\"},"
+            + "{\"type\":\"web_search_result_location\",\"url\":\"https://en.wikipedia.org/wiki/Claude_Shannon\",\"title\":\"again\"},"
+            + "{\"type\":\"web_search_result_location\",\"url\":\"javascript:alert(1)\",\"title\":\"no\"},"
+            + "{\"type\":\"web_search_result_location\",\"url\":\"https://a.example/x y\",\"title\":\"no\"}]}"
+            + "],\"usage\":{\"server_tool_use\":{\"web_search_requests\":1}},\"stop_reason\":\"end_turn\"}";
+
+    @Test
+    public void answerOfClaudeComesWithItsSources() throws Exception {
+        var answer = AiProtocol.parseResponse(Provider.ANTHROPIC, 200, SEARCHED);
+        // what the model says before it searches is not the answer
+        assertEquals("Based on the search results, Claude Shannon was born on April 30, 1916", answer.getText());
+        // each page once, only web addresses, the title in one line
+        assertEquals(1, answer.sources.size());
+        assertEquals("https://en.wikipedia.org/wiki/Claude_Shannon", answer.sources.get(0).url);
+        assertEquals("Claude Shannon - Wikipedia", answer.sources.get(0).title);
+        assertEquals(java.util.List.of("claude shannon birth date"), answer.queries);
+        assertNull(answer.paused);
+        assertNull(answer.noSearch);
+        // without a search nothing changes
+        answer = AiProtocol.parseResponse(Provider.ANTHROPIC, 200, "{\"content\":[{\"type\":\"text\",\"text\":\"one \"},{\"type\":\"text\",\"text\":\"two\"}],\"stop_reason\":\"end_turn\"}");
+        assertEquals("one two", answer.getText());
+        assertTrue(answer.sources.isEmpty());
+        assertTrue(answer.queries.isEmpty());
+    }
+
+    @Test
+    public void pausedSearchOfClaudeGoesOnWithItsBlocks() throws Exception {
+        var paused = AiProtocol.parseResponse(Provider.ANTHROPIC, 200, "{\"content\":["
+                + "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\",\"input\":{\"query\":\"invoke ai\"}}],\"stop_reason\":\"pause_turn\"}");
+        assertEquals("", paused.getText());
+        assertEquals(1, paused.paused.length());
+        assertEquals(java.util.List.of("invoke ai"), paused.queries);
+        var messages = body(AiProtocol.buildRequest(CLAUDE, "s", "u", java.util.List.of(), true, paused.paused)).getJSONArray("messages");
+        assertEquals(2, messages.length());
+        assertEquals("assistant", messages.getJSONObject(1).getString("role"));
+        assertEquals("srvtoolu_1", messages.getJSONObject(1).getJSONArray("content").getJSONObject(0).getString("id"));
+        // an answer without a text is still an error when the turn is over
+        assertEquals("Empty response (stop reason: end_turn)", error(Provider.ANTHROPIC, 200, "{\"content\":[],\"stop_reason\":\"end_turn\"}"));
+    }
+
+    @Test
+    public void answerOfGeminiComesWithItsSources() throws Exception {
+        var answer = AiProtocol.parseResponse(Provider.GEMINI, 200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Spain won.\"}]},\"finishReason\":\"STOP\","
+                + "\"groundingMetadata\":{\"webSearchQueries\":[\"euro 2024 winner\",\"euro 2024 winner\",\" \"],\"groundingChunks\":["
+                + "{\"web\":{\"uri\":\"https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc\",\"title\":\"uefa.com\"}},"
+                + "{\"web\":{\"uri\":\"ftp://files.example/a\",\"title\":\"no\"}},{\"other\":{}}]}}]}");
+        assertEquals("Spain won.", answer.getText());
+        assertEquals(1, answer.sources.size());
+        assertEquals("uefa.com", answer.sources.get(0).title);
+        assertEquals(java.util.List.of("euro 2024 winner"), answer.queries);
+        answer = AiProtocol.parseResponse(Provider.GEMINI, 200, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"No search.\"}]}}]}");
+        assertTrue(answer.sources.isEmpty());
+        assertTrue(answer.queries.isEmpty());
+    }
+
+    @Test
+    public void refusedSearchIsToldFromOtherErrors() {
+        for (int code : new int[]{400, 403, 404, 422, 429, 501}) {
+            assertTrue(String.valueOf(code), AiProtocol.canBeAboutSearch(code));
+        }
+        // a wrong key and a server that fails
+        for (int code : new int[]{401, 500, 503, 529}) {
+            assertFalse(String.valueOf(code), AiProtocol.canBeAboutSearch(code));
+        }
+    }
 }

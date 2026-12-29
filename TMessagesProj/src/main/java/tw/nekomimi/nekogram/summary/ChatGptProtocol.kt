@@ -307,10 +307,10 @@ object ChatGptProtocol {
         return models.firstOrNull { it.id == preferred } ?: models.firstOrNull { it.id.endsWith(preferred.substringAfterLast('-')) } ?: models.firstOrNull()
     }
 
-    /** [pictures]: JPEG files that belong to the question. */
+    /** [pictures]: JPEG files that belong to the question. [search]: the model may search the web by itself. */
     @JvmStatic
     @JvmOverloads
-    fun buildRequest(access: String, model: String, system: String, user: String, pictures: List<ByteArray> = emptyList()): Request {
+    fun buildRequest(access: String, model: String, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false): Request {
         val content: Any = if (pictures.isEmpty()) user else JSONArray().apply {
             pictures.forEach { put(JSONObject().put("type", "input_image").put("image_url", AiProtocol.dataUrl(it))) }
             put(JSONObject().put("type", "input_text").put("text", user))
@@ -322,6 +322,10 @@ object ChatGptProtocol {
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false)
             .put("stream", true)
+        if (search) {
+            // only what the search has stored: a message or a page cannot make the service load an address of its choice
+            body.put("tools", JSONArray().put(JSONObject().put("type", "web_search").put("external_web_access", false)))
+        }
         return Request.Builder()
             .url("$RESOURCE/responses")
             .header("Authorization", "Bearer $access")
@@ -335,6 +339,33 @@ object ChatGptProtocol {
     fun readAnswer(source: BufferedSource): AiProtocol.Answer {
         val text = StringBuilder()
         val refusal = StringBuilder()
+        val sources = AiProtocol.Sources()
+        // all the named pages, also the ones that there is no room for below the answer
+        val cited = HashSet<String>()
+        val queries = ArrayList<String>()
+        fun readSource(annotation: JSONObject?) {
+            if (annotation?.optString("type") == "url_citation") {
+                val url = withoutMark(annotation.text("url") ?: return)
+                if (cited.size < MAX_CITED) cited.add(url)
+                sources.add(url, annotation.text("title").orEmpty())
+            }
+        }
+        // the pages and the searches come one by one and once more with the end of the answer
+        fun readItem(item: JSONObject?) {
+            if (item?.optString("type") == "web_search_call") {
+                val action = item.optJSONObject("action")?.takeIf { it.optString("type") == "search" } ?: return
+                action.text("query")?.let { queries.add(it) }
+                val all = action.optJSONArray("queries")
+                (0 until (all?.length() ?: 0)).forEach { index -> (all?.opt(index) as? String)?.let { queries.add(it) } }
+            }
+            val content = item?.optJSONArray("content")
+            for (i in 0 until (content?.length() ?: 0)) {
+                val annotations = content?.optJSONObject(i)?.optJSONArray("annotations")
+                (0 until (annotations?.length() ?: 0)).forEach { readSource(annotations?.optJSONObject(it)) }
+            }
+        }
+
+        fun finish(cut: Boolean) = AiProtocol.Answer(withoutCitations(text.toString(), cited).trim(), cut, sources.list, AiProtocol.queries(queries))
         while (true) {
             val line = try {
                 source.readUtf8LineStrict(MAX_EVENT_BYTES)
@@ -348,11 +379,15 @@ object ChatGptProtocol {
             when (event.optString("type")) {
                 "response.output_text.delta" -> text.append(event.optString("delta"))
                 "response.refusal.delta" -> refusal.append(event.optString("delta"))
+                "response.output_text.annotation.added" -> readSource(event.optJSONObject("annotation"))
+                "response.output_item.done" -> readItem(event.optJSONObject("item"))
                 "response.completed" -> {
                     if (text.isBlank()) {
                         throw IOException(refusal.toString().ifBlank { "Empty response" })
                     }
-                    return AiProtocol.Answer(text.toString().trim(), false)
+                    val output = event.optJSONObject("response")?.optJSONArray("output")
+                    (0 until (output?.length() ?: 0)).forEach { readItem(output?.optJSONObject(it)) }
+                    return finish(false)
                 }
 
                 "response.incomplete" -> {
@@ -360,7 +395,7 @@ object ChatGptProtocol {
                     if (reason != "max_output_tokens" || text.isBlank()) {
                         throw IOException("The answer is incomplete (${reason ?: "unknown reason"})")
                     }
-                    return AiProtocol.Answer(text.toString().trim(), true)
+                    return finish(true)
                 }
 
                 "response.failed" -> throw apiError(200, event.optJSONObject("response"), line)
@@ -371,6 +406,35 @@ object ChatGptProtocol {
             }
         }
     }
+
+    /** The service signs the addresses that it gives with its name: the site need not know where the reader comes from. */
+    internal fun withoutMark(url: String): String {
+        return url.replace(Regex("([?&])utm_source=(?:openai|chatgpt\\.com)(&|$)")) { if (it.groupValues[2].isEmpty()) "" else it.groupValues[1] }
+    }
+
+    /**
+     * The model writes its sources into the text as Markdown links. They are shown below the answer, and only the ones
+     * that the service names are links there: a mark like "([site.com](https://site.com/page))" goes away, and of a link
+     * inside of a sentence, like "as [Reuters](https://…) writes", the words stay. [cited]: the addresses that the
+     * service names.
+     */
+    internal fun withoutCitations(text: String, cited: Collection<String>): String {
+        if (cited.isEmpty() || text.indexOf("](") < 0) {
+            return text
+        }
+        return citation.replace(text) {
+            val (space, open, words, url, close) = it.destructured
+            when {
+                withoutMark(url) !in cited -> it.value
+                open.isNotEmpty() && close.isNotEmpty() -> ""
+                else -> space + open + words + close
+            }
+        }
+    }
+
+    // an address can have one pair of brackets in it, like ".../wiki/Mercury_(planet)"; all parts have a limit
+    private val citation = Regex("( ?)(\\(?)\\[([^\\]\\n]{0,200})]\\((https?://[^\\s()]{1,2000}(?:\\([^\\s()]{0,200}\\)[^\\s()]{0,2000})?)\\)(\\)?)")
+    private const val MAX_CITED = 200
 
     /** The errors of the sign-in are {"error": "code"}, those of the API {"error": {"code", "message"}} or {"detail": "text"}. */
     fun apiError(status: Int, body: String): IOException = apiError(status, parse(body), body)

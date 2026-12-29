@@ -542,6 +542,14 @@
     <string name="AiExplain">Explain</string>
     <string name="AiAskMessage">Ask about message</string>
     <string name="AiAskMessageInfo">Ask anything about this message, or tap Explain. The answer also uses what the chat says about it in other places.</string>
+    <string name="AiWebSearch">Search the web</string>
+    <string name="AiWebSearchAbout">In questions about a message the model may search the web with the search of its provider: Claude, Gemini and the ChatGPT plan have one. The model writes the queries itself, from your question, the message and what it has read in the chat. The queries that the provider reports are shown below the answer. A provider may charge for searches apart from the model.</string>
+    <string name="AiWebSearchAsk">Let the model search the web when a message or a question needs it?\n\nThe model **%1$s** writes the search queries itself, from your question, the message and what it has read in the chat, and sends them to the search of its provider. The queries that the provider reports are shown below the answer. The provider may charge for searches apart from the model.\n\nYou can change this in the AI settings.</string>
+    <string name="AiWebSearchAllow">Allow</string>
+    <string name="AiWebSearchDeny">No</string>
+    <string name="AiWebSources">From the web:</string>
+    <string name="AiWebSearched">Searched the web for: %1$s</string>
+    <string name="AiWebRefused">%1$s has answered without the web search.</string>
     <string name="FindOriginal">Find the original</string>
     <string name="FindOriginalChats">Searching in your chats…</string>
     <string name="FindOriginalPublic">Searching in public channels…</string>

@@ -91,7 +91,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiSearchChannels)));
         items.add(TextSettingsCellFactory.of(searchLanguagesRow, LocaleController.getString(R.string.AiSearchLanguages), NekoLanguagesSelectActivity.getSearchNames(NekoConfig.aiSearchLanguages)).slug("aiSearchLanguages"));
         items.add(UItem.asCheck(askChannelsRow, LocaleController.getString(R.string.AiAskChannels)).slug("aiAskChannels").setChecked(NekoConfig.aiAskChannels));
-        items.add(UItem.asShadow(LocaleController.getString(R.string.AiAskChannelsAbout)));
+        int volume = NekoConfig.aiSummaryVolume;
+        items.add(UItem.asShadow(LocaleController.formatString(R.string.AiAskChannelsAbout, SummaryPrompt.VOLUME_POSTS[volume], SummaryPrompt.VOLUME_DIGEST_POSTS[volume], SummaryPrompt.VOLUME_POSTS_ABOUT[volume])));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiAskMessage)));
         items.add(UItem.asCheck(webSearchRow, LocaleController.getString(R.string.AiWebSearch)).slug("aiWebSearch").setChecked(NekoConfig.aiWebSearch));
@@ -118,6 +119,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 NekoConfig.setAiSummaryVolume(i);
                 item.textValue = LocaleController.getString(VOLUMES[i]);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
+                // the numbers of posts are told below
+                listView.adapter.update(true);
             });
         } else if (id == languageRow) {
             presentFragment(new NekoLanguagesSelectActivity(NekoLanguagesSelectActivity.TYPE_SUMMARY));

@@ -149,6 +149,7 @@ public class AiPrompts {
         if (searched == Searched.POSTS) {
             prompt.append("The posts are found by words in all the channels that the user reads: many have nothing to do with the question, leave them out. ");
             prompt.append("Tell when it was, with the day, and which channel wrote it. What several channels tell is said once, with the numbers of all of them. ");
+            prompt.append("When the user asks what has happened or how something went, and it goes on for hours or days, tell it in the order of time, with the days and the hours: how it has begun, what came next and how it stands at the end, from the posts of all the channels together. A question about one fact or about this moment gets its answer and not this story. ");
             prompt.append("If they answer only a part of the question, answer this part and say what is not there. ");
         } else if (searched == Searched.CHAT) {
             prompt.append("The messages are found in the whole chat by a search, with some of the ones around them: much between them is left out, and many have nothing to do with the question. ");

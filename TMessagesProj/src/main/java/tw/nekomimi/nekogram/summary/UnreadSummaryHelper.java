@@ -1786,6 +1786,10 @@ public class UnreadSummaryHelper {
         final Set<String> askedOf = new HashSet<>();
         // of the found messages by their ids, see SummaryPrompt.keepBest
         Map<Integer, Integer> ranks = Collections.emptyMap();
+        // what the models have got in all the rounds of the search
+        private int read;
+        private int readFrom;
+        private int readTo;
 
         Question(String text) {
             this.text = text;
@@ -1814,6 +1818,16 @@ public class UnreadSummaryHelper {
             parts.clear();
             error = null;
             note = "";
+        }
+
+        /** At the end of a round. */
+        void addRead() {
+            if (count > 0) {
+                readFrom = read == 0 ? super.from : Math.min(readFrom, super.from);
+                readTo = Math.max(readTo, to);
+                read += count;
+                count = 0;
+            }
         }
 
         /** The messages are there, only the model has not answered. */
@@ -1927,6 +1941,9 @@ public class UnreadSummaryHelper {
         private boolean once;
         // the posts of the digest are found by words
         private boolean found;
+        // see MessageSearch, the search itself is gone when they are told
+        private MessageSearch.Count foundCount;
+        private boolean foundCut;
         // see summarizeInBackground
         private int delay;
         // in a row from the beginning
@@ -2521,6 +2538,8 @@ public class UnreadSummaryHelper {
             emptyPortions = 0;
             failedSources = 0;
             recent = false;
+            foundCount = null;
+            foundCut = false;
             if (found) {
                 findPosts();
                 return;
@@ -2550,6 +2569,8 @@ public class UnreadSummaryHelper {
 
                 @Override
                 public void onFound(TLRPC.messages_Messages result, Map<Integer, Integer> ranks) {
+                    foundCount = search == null ? null : search.getCount();
+                    foundCut = search != null && search.isCut();
                     readPosts(target, result, read -> {
                         if (!read.isEmpty()) {
                             sources.clear();
@@ -2959,7 +2980,7 @@ public class UnreadSummaryHelper {
             int room = getRoom(target, systemMarked, before);
             int partTokens = target.partTokens > 0 ? Math.min(target.partTokens, room) : room;
             var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume], room, partTokens,
-                    target.isDevice ? DEVICE_CHATS_PER_PROMPT : options.byTopics ? Integer.MAX_VALUE : DIGEST_MAX_CHATS, kind == KIND_CHAT ? target.maxParts : 1, target.isDevice);
+                    target.isDevice ? DEVICE_CHATS_PER_PROMPT : options.byTopics || found ? Integer.MAX_VALUE : DIGEST_MAX_CHATS, kind == KIND_CHAT ? target.maxParts : 1, target.isDevice);
             var prompts = SummaryPrompt.buildAll(chats, TimeZone.getDefault(), limits);
             if (kind == KIND_CHAT) {
                 var included = new ArrayList<SummaryPrompt.Entry>();
@@ -3102,12 +3123,24 @@ public class UnreadSummaryHelper {
             if (notReady != null) {
                 addWarning(LocaleController.formatString(R.string.AiSummaryPartFailed, notReady));
             }
-            if (found && search != null && search.isCut()) {
+            if (foundCut) {
                 addWarning(LocaleController.getString(R.string.AiAskChannelsWait));
+            }
+            if (foundCount != null && !included.isEmpty()) {
+                addNote(describeRead(included.size(), foundCount, portion.from, portion.to));
             }
             if (lostVoices > 0) {
                 addNote(LocaleController.formatString(R.string.AiVoicesLost, lostVoices));
             }
+        }
+
+        /** Of all that is found the model gets some: the user has to know how much, and which time it is about. */
+        private static String describeRead(int read, MessageSearch.Count count, int from, int to) {
+            String time = PeriodPicker.describe(from, to);
+            if (!count.more() && read >= count.found()) {
+                return LocaleController.formatString(R.string.AiAskReadAll, read, time);
+            }
+            return LocaleController.formatString(count.more() ? R.string.AiAskReadMore : R.string.AiAskRead, read, Math.max(read, count.found()), time);
         }
 
         /** @return whether older messages of this source have not got into the prompts */
@@ -3754,6 +3787,7 @@ public class UnreadSummaryHelper {
         private void search(Question question) {
             var source = getSearched(question);
             question.askedOf.add(source.target.key);
+            question.read = 0;
             String earlier = AiPrompts.earlier(getAsked(source.target), AiPrompts.MAX_EARLIER_CHARS / 5);
             var listener = new MessageSearch.Listener() {
                 @Override
@@ -3982,7 +4016,7 @@ public class UnreadSummaryHelper {
             // as much as the summary was made of
             int portions = asking.search != null ? 1 : shown.size();
             var limits = new SummaryPrompt.Limits(SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * portions, getRoom(target, system, before + after),
-                    target.isDevice ? DEVICE_CHATS_PER_PROMPT : DIGEST_MAX_CHATS, Math.max(1, target.maxParts) * portions, target.isDevice);
+                    target.isDevice ? DEVICE_CHATS_PER_PROMPT : asking.search != null && isAboutChannels() ? Integer.MAX_VALUE : DIGEST_MAX_CHATS, Math.max(1, target.maxParts) * portions, target.isDevice);
             for (var source : group) {
                 chats.add(new SummaryPrompt.Chat(source.title, source.type, asking.search != null ? SummaryPrompt.keepBest(source.entries, asking.ranks, limits) : source.entries, selfName));
             }
@@ -4024,6 +4058,7 @@ public class UnreadSummaryHelper {
         private void showAnswer() {
             var question = asking;
             if (question.search != null) {
+                question.addRead();
                 if (question.getFound().isEmpty() && question.search.canGoOn()) {
                     var read = new ArrayList<SummaryPrompt.Entry>();
                     for (var part : question.parts) {
@@ -4034,6 +4069,9 @@ public class UnreadSummaryHelper {
                     question.clear();
                     question.search.find();
                     return;
+                }
+                if (question.read > 0 && question.search.getCount() != null) {
+                    addNote(describeRead(question.read, question.search.getCount(), question.readFrom, question.readTo));
                 }
                 String searched = question.search.describe();
                 if (!searched.isEmpty()) {

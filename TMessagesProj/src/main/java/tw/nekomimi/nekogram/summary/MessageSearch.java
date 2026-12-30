@@ -44,6 +44,19 @@ interface MessageSearch {
 
     void cancel();
 
+    /**
+     * How many there are.
+     *
+     * @param more Telegram has still others
+     */
+    record Count(int found, boolean more) {
+    }
+
+    /** What has been found in all the rounds, null if this is not known. */
+    default Count getCount() {
+        return null;
+    }
+
     /** Telegram has stopped it before the end, see {@link PostSearch#isRefused}. */
     default boolean isCut() {
         return false;

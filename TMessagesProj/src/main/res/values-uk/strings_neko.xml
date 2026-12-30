@@ -565,7 +565,7 @@
     <string name="AiAskInChannels">Шукати в каналах</string>
     <string name="AiAskPostInfo">Запитайте будь-що про цей допис або натисніть «Пояснити». Відповідь враховує й те, що про це писали в інших місцях чату та в інших ваших каналах.</string>
     <string name="AiAskChannels">Шукати і в інших каналах</string>
-    <string name="AiAskChannelsAbout">Питання про допис каналу враховує й те, що про це пишуть інші ваші канали: за три дні до нього і після, а про довгу історію – за весь час. Для інших повідомлень те саме робить «Шукати в каналах» під відповіддю. Слова добирає модель, шукає Telegram.</string>
+    <string name="AiAskChannelsAbout">Питання про допис каналу враховує й те, що про це пишуть інші ваші канали: за три дні до нього і після, а про довгу історію – за весь час. Для інших повідомлень те саме робить «Шукати в каналах» під відповіддю. Слова добирає модель, шукає Telegram.\n\nВід обсягу тексту, вибраного вище, залежить і кількість прочитаних дописів: до %1$d для питання, до %2$d для дайджесту за однією темою і до %3$d для питання про допис.</string>
     <string name="AiAskChannelsFound">Інші канали: %1$s; прочитано дописів: %2$d</string>
     <string name="AiAskChannelsNothing">Інші канали: %1$s; нічого не знайдено</string>
     <string name="AiAskChannelsNoRoom">Інші канали: %1$s; знайдено дописів: %2$d, але вони не вмістилися в цю модель</string>
@@ -576,6 +576,9 @@
     <string name="AiAskChannelsFailed">Не вдалося пошукати в інших каналах.</string>
     <string name="AiAskChannelsWait">Telegram попросив зачекати, тому шукали не все.</string>
     <string name="AiAskChannelsSearched">Що шукали в каналах: %1$s</string>
+    <string name="AiAskRead">Прочитано дописів: %1$d із %2$d (%3$s)</string>
+    <string name="AiAskReadMore">Прочитано дописів: %1$d із понад %2$d (%3$s)</string>
+    <string name="AiAskReadAll">Прочитано дописів: %1$d (%2$s)</string>
     <string name="AiFindPostsWait">Telegram просить трохи зачекати з пошуком: запитів було забагато.</string>
     <string name="AiSearchChannels">Пошук у каналах</string>
     <string name="AiSearchLanguages">Мови пошуку</string>

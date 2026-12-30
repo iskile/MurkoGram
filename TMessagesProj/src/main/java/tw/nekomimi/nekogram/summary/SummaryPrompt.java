@@ -29,6 +29,10 @@ public class SummaryPrompt {
     public static final int[] VOLUME_CHARS = {50000, 150000, 400000};
     /** Only keeps the loading short: a chat of one-word messages reaches it before the volume. */
     public static final int[] VOLUME_MESSAGES = {500, 1500, 3000};
+    /** Posts that are found in the channels: for a question, for a digest about one thing and for a question about a message. */
+    public static final int[] VOLUME_POSTS = {40, 100, 250};
+    public static final int[] VOLUME_DIGEST_POSTS = {100, 150, 400};
+    public static final int[] VOLUME_POSTS_ABOUT = {15, 30, 60};
     public static final int MIN_CHAT_CHARS = 2000;
 
     /** Of a post that is there only to understand the comments. */
@@ -925,6 +929,7 @@ public class SummaryPrompt {
             prompt.append("The user wants to know only about this: \"").append(query).append("\". ");
             if (options.found) {
                 prompt.append("The posts are found by words in all the channels that the user reads, so many have nothing to do with it. ");
+                prompt.append("When they tell of something that goes on for hours or days, its points go in the order of time, with the days and the hours: how it has begun, what came next and how it stands at the end. ");
             }
             prompt.append("Leave out everything that is not about it, and do not say that you have left something out. ");
             prompt.append("If nothing is about it, reply with the single word ").append(AiPrompts.NO_ANSWER).append(" and nothing else.\n");

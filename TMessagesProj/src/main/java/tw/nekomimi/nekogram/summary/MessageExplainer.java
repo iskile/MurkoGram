@@ -67,8 +67,8 @@ public final class MessageExplainer implements AiWindow.Owner {
     private static final int MIN_FOUND_TOKENS = 300;
     // of the found messages: a question about one message is asked often, and what stands next to it matters most
     private static final int MAX_FOUND_CHARS = 40000;
-    // the same for the posts of the other channels, and of each of them
-    private static final int MAX_POSTS_CHARS = 20000;
+    // the same for each of the posts of the other channels, and the most that is taken of one
+    private static final int POST_CHARS = 650;
     private static final int MAX_POST_CHARS = 1200;
     // the title and the day that a post of another channel stands under
     private static final int POST_HEADING_CHARS = 90;
@@ -1486,7 +1486,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         var found = question.found == null ? Collections.<SummaryPrompt.Entry>emptyList() : question.found;
         // what one of them does not need is for the other, a third is for the posts in any case, and half of the little room on the phone
         double most = target.isDevice ? 0.5 : 2.0 / 3;
-        int maxChars = Math.min(MAX_FOUND_CHARS + MAX_POSTS_CHARS, volume);
+        int maxChars = Math.min(MAX_FOUND_CHARS + POST_CHARS * SummaryPrompt.VOLUME_POSTS_ABOUT[NekoConfig.aiSummaryVolume], volume);
         var posts = SummaryPrompt.fit(question.posts, maxChars - (int) Math.min(SummaryPrompt.getSize(found, false), maxChars * most),
                 room == 0 ? 0 : room - (int) Math.min(SummaryPrompt.getSize(found, true), room * most), POST_HEADING_CHARS, POST_HEADING_TOKENS);
         var chatLimits = new SummaryPrompt.Limits(maxChars - SummaryPrompt.getSize(posts, false) - posts.size() * POST_HEADING_CHARS,

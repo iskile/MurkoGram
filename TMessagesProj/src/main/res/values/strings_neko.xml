@@ -572,7 +572,7 @@
     <string name="AiAskInChannels">Search channels</string>
     <string name="AiAskPostInfo">Ask anything about this post or tap “Explain”. The answer also takes in what was written about it in other places of the chat and in your other channels.</string>
     <string name="AiAskChannels">Search my other channels too</string>
-    <string name="AiAskChannelsAbout">A question about a post of a channel also takes in what your other channels write about it: three days before and after it, and about a long story in all the time. For other messages “Search channels” below an answer does the same. The model chooses the words, Telegram searches for them.</string>
+    <string name="AiAskChannelsAbout">A question about a post of a channel also takes in what your other channels write about it: three days before and after it, and about a long story in all the time. For other messages “Search channels” below an answer does the same. The model chooses the words, Telegram searches for them.\n\nThe text volume above also sets how many of the found posts are read: up to %1$d for a question, %2$d for a digest about one topic and %3$d for a question about a post.</string>
     <string name="AiAskChannelsFound">Other channels: %1$s; posts read: %2$d</string>
     <string name="AiAskChannelsNothing">Other channels: %1$s; nothing was found</string>
     <string name="AiAskChannelsNoRoom">Other channels: %1$s; posts found: %2$d, but this model had no room for them</string>
@@ -583,6 +583,9 @@
     <string name="AiAskChannelsFailed">Could not search your other channels.</string>
     <string name="AiAskChannelsWait">Telegram asked to wait, so not everything was searched for.</string>
     <string name="AiAskChannelsSearched">Searched for in channels: %1$s</string>
+    <string name="AiAskRead">Posts read: %1$d of %2$d (%3$s)</string>
+    <string name="AiAskReadMore">Posts read: %1$d of more than %2$d (%3$s)</string>
+    <string name="AiAskReadAll">Posts read: %1$d (%2$s)</string>
     <string name="AiFindPostsWait">Telegram asks to wait with the search for a while: there have been too many requests.</string>
     <string name="AiSearchChannels">Search in channels</string>
     <string name="AiSearchLanguages">Languages of the search</string>

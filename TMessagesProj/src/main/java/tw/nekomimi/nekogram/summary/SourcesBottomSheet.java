@@ -27,6 +27,8 @@ import java.util.List;
 class SourcesBottomSheet extends BottomSheet {
 
     private static final int MAX_LINES = 4;
+    // all the found posts can be a thousand, the others are added when the end is near
+    private static final int ROWS = 50;
 
     /**
      * @param color of the sender, 0 if it is unknown
@@ -34,6 +36,8 @@ class SourcesBottomSheet extends BottomSheet {
      */
     record Source(String sender, int color, String time, String text, Runnable open) {
     }
+
+    private int rows;
 
     /**
      * @param point      the text of the point
@@ -62,23 +66,34 @@ class SourcesBottomSheet extends BottomSheet {
 
         var list = new LinearLayout(context);
         list.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < sources.size(); i++) {
-            if (i > 0) {
-                var divider = new View(context);
-                divider.setBackgroundColor(Theme.getColor(Theme.key_divider, resourcesProvider));
-                list.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
-            }
-            list.addView(createRow(context, sources.get(i)), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        }
+        addRows(list, sources);
         var scrollView = new NestedScrollView(context) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 super.onMeasure(widthMeasureSpec, SummaryBottomSheet.limitHeight(heightMeasureSpec, 0.6f));
             }
         };
+        scrollView.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (v, x, y, oldX, oldY) -> {
+            if (y + 2 * v.getHeight() > list.getHeight() && !list.isLayoutRequested()) {
+                addRows(list, sources);
+            }
+        });
         scrollView.addView(list, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         layout.addView(scrollView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 0, 8));
         setCustomView(layout);
+    }
+
+    private void addRows(LinearLayout list, List<Source> sources) {
+        var context = list.getContext();
+        int end = Math.min(sources.size(), rows + ROWS);
+        for (; rows < end; rows++) {
+            if (rows > 0) {
+                var divider = new View(context);
+                divider.setBackgroundColor(Theme.getColor(Theme.key_divider, resourcesProvider));
+                list.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            }
+            list.addView(createRow(context, sources.get(rows)), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
     }
 
     private View createRow(Context context, Source source) {

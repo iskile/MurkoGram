@@ -22,6 +22,8 @@ import java.util.TimeZone;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
+import tw.nekomimi.nekogram.NekoConfig;
+
 /**
  * Finds what the other channels of the user write about the subject of one message: in the days around it, and for a story
  * that goes on for years also what a precise search finds in all the time. Without it the question is answered from the
@@ -75,8 +77,7 @@ final class PostsAbout {
         }
     }
 
-    // that many posts are read, a third of them can be old ones
-    private static final int MAX_POSTS = 30;
+    // that many posts are read, a third of them can be old ones; more of them by a model in the cloud
     private static final int MAX_POSTS_DEVICE = 9;
     private static final int FOUND_BY_WORDS = 100;
     // of the ones that are compared with each other
@@ -429,7 +430,7 @@ final class PostsAbout {
     }
 
     private void deliver(List<Post> news, List<Post> past) {
-        int max = target.isDevice ? MAX_POSTS_DEVICE : MAX_POSTS;
+        int max = target.isDevice ? MAX_POSTS_DEVICE : SummaryPrompt.VOLUME_POSTS_ABOUT[NekoConfig.aiSummaryVolume];
         var chosenPast = SearchPlan.acrossTime(past, Post::getDate, max / 3);
         var chosen = new ArrayDeque<>(news.subList(0, Math.min(news.size(), max - chosenPast.size())));
         // the last ones are left out if there is no room for all of them

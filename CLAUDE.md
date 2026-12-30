@@ -11,7 +11,7 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
   - `AiClient` and `AiProtocol` (cloud providers), `ChatGptClient` (subscription), `AiDeviceClient` → `AiEngineService` (Gemma and Qwen in the process `:ai`), `AiCoreClient` (Gemini Nano);
   - `Decisions` (a question about a text is answered with a probability) with `DecisionProtocol` (Jev, Gemini, OpenAI) and `AiDevicePrompt` (Gemma and Qwen: how probable the word "Yes" is); the questions of the features are in `DecisionPrompts`;
   - `SummaryBottomSheet` is the window of every answer. It is only a view: `AiWindow` belongs to the one who made the answer (`AiWindow.Owner`) and outlives it, `WindowState` is what must not be lost with the view (with tests), `AiTabs` puts folded windows into Telegram's bar of the mini apps (`BottomSheetTabs`), `AiWindowLayout` is its two heights and the drags between them. An owner writes to its `AiWindow` and never keeps the view;
-  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning; the time of a question is in `SearchPlan` too, with tests); `QuestionActions` (the menu of a question: again, another time, edit, remove);
+  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning; the time of a question is in `SearchPlan` too, with tests) and `TimeParts` (a time with more posts than Telegram gives at once, with tests); `QuestionActions` (the menu of a question: again, another time, edit, remove);
   - `PostsAbout` (what the other channels write about one message, for `MessageExplainer`); `SearchLanguages` with tests and `ChannelLanguages` (in which languages the channels are searched: the setting, or what ML Kit tells about the last posts in the database);
   - `TimeZones` and `Currencies` with `ExchangeRates` (what a prompt says about the time zones and the currencies that the messages name).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
@@ -84,6 +84,11 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | Decision | Why |
 |---|---|
 | Amount of text is set in characters, not messages | messages differ in length a hundredfold; the count is only a safeguard. In a summary of many chats it is a limit too: 40 chats, 100 messages of each |
+| How many posts are found in the channels for an answer depends on the same setting as the amount of text: the `VOLUME_...` arrays of `SummaryPrompt` | one setting for the price of a request |
+| A search that has not given all (a slice of a larger `count`) makes `PostSearch` search the time in up to 12 parts, and then go up to 3 times further back before the first part that is still cut (`TimeParts`). A question about "now", or about what is new in more than a week, is not split | Telegram gives the 100 newest posts of a search: of a shelling of three days that would be its last hours |
+| The parts share the places in the prompt. In a part the oldest post goes first (in the last part the newest), then what the most channels have written about, and the others are from all its time. Copies are looked for in every part on its own | with the newest ones first the beginning was found but not read, and the same alert of three days was one post |
+| A third of the places is for the posts that the most searches have found, whatever their time is, and several days of one question ("the last Fridays") get the same | the answer to a question about one fact was lost among the other posts of its part, and one loud day took the places of the others |
+| Under an answer about channels and a digest about one thing stands how many of the found posts have been read and from which time. It says "more than" when Telegram still has others | the user has to know that the answer is not about everything |
 | A summary is kept in memory for a day and made again only on request; a daily digest also survives a restart | it costs money or minutes, and people come back to it from a message |
 | What went wrong stays in sight under a summary (`warning`), anything else about it scrolls at the end of the text (`note`) | the notes took the room of the text on a phone |
 | Back, a swipe down and a tap outside fold a window of the AI, only the cross closes it | an answer costs money or minutes. An empty window, or one with only a message, just closes |
@@ -129,6 +134,7 @@ Losing the signing keystore means that no new build installs over the present on
 - the time of a question as real models understand it, above all those on the phone
 - the search in the other channels for a question about a message: whether real models name good words for it, above all the phrases for a long story, and how many searches in a row Telegram allows
 - the languages of real channels
+- a long event in real channels: whether the `count` of Telegram is right, and how 20 searches in a row go
 - folding of the windows of the AI: with the keyboard, with the gestures of Android, together with real mini apps, with Gemini Nano (it stops when the app leaves the screen)
 - the folders in the share window: search, topics of a forum, the keyboard, the dark windows of a call, of a photo and of a story
 - times of other zones and sums in other currencies in the answers of real models

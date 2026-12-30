@@ -49,9 +49,6 @@ final class PostSearch implements MessageSearch {
     private record Key(long dialogId, int id) {
     }
 
-    private record Step(String words, SearchPlan.Range time) {
-    }
-
     private static final class Found {
         final TLRPC.Message message;
         final long dialogId;
@@ -63,19 +60,29 @@ final class PostSearch implements MessageSearch {
             this.dialogId = dialogId;
             this.text = text;
         }
+
+        Key getKey() {
+            return new Key(dialogId, message.id);
+        }
+
+        Post toPost() {
+            return new Post(dialogId, message.id, message.date, text.length() > MAX_SHOWN_CHARS ? text.substring(0, MAX_SHOWN_CHARS) : text);
+        }
     }
 
     private static final int MAX_ROUNDS = 2;
-    private static final int FOUND_BY_WORDS = 40;
-    // of the ones that are compared with each other
-    private static final int MAX_FOUND = 200;
+    // Telegram gives no more at once
+    private static final int FOUND_BY_WORDS = 100;
+    private static final int DEVICE_POSTS = 10;
+    // of the ones that are compared with each other: some are copies, but it takes longer the more there are
+    private static final int MIN_COMPARED = 200;
+    private static final int MAX_COMPARED = 600;
+    private static final int MAX_COMPARED_IN_PART = 150;
     private static final int LINE_TOKENS = 25;
     // what is new is not older, if there is something
-    private static final int NEW_SECONDS = 7 * 24 * 60 * 60;
+    private static final int DAY = 24 * 60 * 60;
+    private static final int NEW_SECONDS = 7 * DAY;
     private static final int MAX_SHOWN_CHARS = 400;
-    // a digest tells about all of them, an answer needs only the best ones
-    private static final int DIGEST_FOUND_BY_WORDS = 100;
-    private static final int DIGEST_POSTS = 150;
 
     private final int account;
     private final AiClient.Target target;
@@ -83,7 +90,6 @@ final class PostSearch implements MessageSearch {
     private final String earlier;
     private final Listener listener;
     private int maxPosts;
-    private int foundByWords = FOUND_BY_WORDS;
     private boolean digest;
     private boolean anyTime;
     // the time that the user has chosen, 0 without a limit
@@ -99,7 +105,21 @@ final class PostSearch implements MessageSearch {
     private final LinkedHashMap<Long, TLRPC.User> users = new LinkedHashMap<>();
     private final HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
     private final LinkedHashSet<String> words = new LinkedHashSet<>();
-    private final ArrayDeque<Step> queue = new ArrayDeque<>();
+    private final ArrayDeque<TimeParts.Step> queue = new ArrayDeque<>();
+    // the searches of this round that have not given all
+    private final ArrayList<TimeParts.Cut> cuts = new ArrayList<>();
+    // of the time, they share the places; the oldest first, null while it is one
+    private List<SearchPlan.Range> parts;
+    // when the parts were searched too, 0 if they were not
+    private int splitRound;
+    private TimeParts.Beginning beginning;
+    private TimeParts.Step earlierStep;
+    // of all the rounds, for the count
+    private final HashSet<Key> known = new HashSet<>();
+    // with the post that is read instead
+    private final HashMap<Key, Key> copies = new HashMap<>();
+    private boolean more;
+    private boolean counted;
     // of all the rounds, for the list
     private final ArrayList<Post> posts = new ArrayList<>();
     private final HashSet<Key> listed = new HashSet<>();
@@ -124,7 +144,7 @@ final class PostSearch implements MessageSearch {
         this.from = from;
         this.to = to;
         this.listener = listener;
-        maxPosts = target.isDevice ? 10 : 40;
+        maxPosts = target.isDevice ? DEVICE_POSTS : SummaryPrompt.VOLUME_POSTS[NekoConfig.aiSummaryVolume];
     }
 
     /** @param wanted leaves out the posts that the digest is not about */
@@ -132,15 +152,21 @@ final class PostSearch implements MessageSearch {
         this.wanted = wanted;
         digest = true;
         if (!target.isDevice) {
-            maxPosts = DIGEST_POSTS;
+            // a digest tells about all of them, an answer needs only the best ones
+            maxPosts = SummaryPrompt.VOLUME_DIGEST_POSTS[NekoConfig.aiSummaryVolume];
         }
-        foundByWords = DIGEST_FOUND_BY_WORDS;
         return this;
     }
 
-    /** The best ones first. */
+    /** The best ones first, or the newest ones if the time has parts. */
     List<Post> getPosts() {
-        return posts;
+        if (parts == null) {
+            return posts;
+        }
+        // the order of the places in the prompt goes from one part of the time to another
+        var sorted = new ArrayList<>(posts);
+        Collections.sort(sorted, (a, b) -> Integer.compare(b.date, a.date));
+        return sorted;
     }
 
     @Override
@@ -156,6 +182,11 @@ final class PostSearch implements MessageSearch {
     @Override
     public boolean isCut() {
         return refused;
+    }
+
+    @Override
+    public Count getCount() {
+        return counted ? new Count(known.size() - copies.size(), more) : null;
     }
 
     @Override
@@ -214,6 +245,7 @@ final class PostSearch implements MessageSearch {
         round++;
         found.clear();
         queue.clear();
+        cuts.clear();
         answered = 0;
         lastError = null;
         listener.onProgress(LocaleController.getString(R.string.AiAskPlanning));
@@ -255,7 +287,7 @@ final class PostSearch implements MessageSearch {
             for (var set : plan.words.subList(0, Math.min(plan.words.size(), plan.getMaxWords(maxWords)))) {
                 words.add(set);
                 for (var time : plan.getTimes()) {
-                    queue.add(new Step(set, time));
+                    queue.add(new TimeParts.Step(set, time));
                 }
             }
             searchNext();
@@ -269,12 +301,16 @@ final class PostSearch implements MessageSearch {
     private void searchNext() {
         var step = queue.poll();
         if (step == null) {
+            if (goFurther()) {
+                searchNext();
+                return;
+            }
             narrow();
             merge();
             return;
         }
-        listener.onProgress(LocaleController.formatString(R.string.AiFindPostsFinding, step.words));
-        requestToken = request(account, step.words, step.time, foundByWords, (response, error) -> {
+        listener.onProgress(LocaleController.formatString(R.string.AiFindPostsFinding, splitRound != round ? step.words() : step.words() + ", " + PeriodPicker.describe(Collections.singletonList(step.time()))));
+        requestToken = request(account, step.words(), step.time(), FOUND_BY_WORDS, (response, error) -> {
             if (cancelled) {
                 return;
             }
@@ -282,8 +318,10 @@ final class PostSearch implements MessageSearch {
             if (response instanceof TLRPC.messages_Messages result) {
                 answered++;
                 add(result);
+                addCut(step, result);
             } else if (error != null) {
                 FileLog.e("cannot search in the channels: " + error.text);
+                more = true;
                 lastError = LocaleController.getString(isRefused(error) ? R.string.AiFindPostsWait : R.string.FindOriginalFailed);
                 if (isRefused(error)) {
                     // what is found already is better than minutes of waiting
@@ -295,13 +333,76 @@ final class PostSearch implements MessageSearch {
         });
     }
 
+    /** Whether Telegram has more of it: it gives the newest ones. */
+    private void addCut(TimeParts.Step step, TLRPC.messages_Messages result) {
+        int oldest = 0;
+        for (var message : result.messages) {
+            oldest = oldest == 0 || message.date > 0 && message.date < oldest ? message.date : oldest;
+        }
+        boolean cut = oldest > 0 && result instanceof TLRPC.TL_messages_messagesSlice && result.count > result.messages.size();
+        if (cut) {
+            cuts.add(new TimeParts.Cut(step.words(), step.time(), oldest));
+        }
+        if (splitRound == round) {
+            beginning.add(step, cut, result.messages.size(), oldest);
+            if (step == earlierStep && oldest > 0) {
+                TimeParts.divide(parts, step.time().before());
+            }
+        }
+    }
+
+    /** What is new or goes on now is told by the newest posts, and a digest without a time is about what is new too. */
+    private boolean canSplit() {
+        var times = plan.getTimes();
+        int start = times.size() == 1 ? times.get(0).after() : 0;
+        if (plan.now || times.size() == 1 && start == 0 && (digest || plan.latest)) {
+            return false;
+        }
+        // a day more, the last week can have been chosen some time ago
+        return digest || getNewest() == 0 || start > getNewest() - DAY;
+    }
+
+    /**
+     * What goes on for long has more posts than Telegram gives at once: its parts are searched then, and after that how
+     * it has begun. Once for a question.
+     *
+     * @return whether there is something to search for
+     */
+    private boolean goFurther() {
+        if (refused || !canSplit()) {
+            return false;
+        }
+        if (splitRound == 0) {
+            var steps = TimeParts.getSteps(cuts, getPresent());
+            if (steps.isEmpty()) {
+                return false;
+            }
+            queue.addAll(steps);
+            splitRound = round;
+            parts = TimeParts.splitCut(plan.getTimes(), cuts, getPresent());
+            beginning = new TimeParts.Beginning(plan.getTimes());
+            TimeParts.removeSearched(cuts);
+            return true;
+        }
+        if (splitRound != round) {
+            return false;
+        }
+        earlierStep = beginning.next();
+        if (earlierStep == null) {
+            return false;
+        }
+        queue.add(earlierStep);
+        return true;
+    }
+
     /** One search in all the channels, the newest posts first. Telegram never makes it wait: too many of them fail at once. */
     static int request(int account, String words, SearchPlan.Range time, int limit, RequestDelegate callback) {
         var request = new TLRPC.TL_messages_searchGlobal();
         request.broadcasts_only = true;
         request.q = words;
         request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
-        request.min_date = time.after();
+        // only what is later than this comes, and posts are often planned for a full hour
+        request.min_date = Math.max(0, time.after() - 1);
         request.max_date = time.before();
         request.offset_peer = new TLRPC.TL_inputPeerEmpty();
         request.limit = limit;
@@ -327,7 +428,7 @@ final class PostSearch implements MessageSearch {
             long dialogId = MessageObject.getDialogId(message);
             String text = UnreadSummaryHelper.getText(message);
             var key = new Key(dialogId, message.id);
-            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && plan.contains(message.date) && wanted.test(message)) {
+            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && !given.contains(copies.get(key)) && plan.contains(message.date) && wanted.test(message)) {
                 found.computeIfAbsent(key, k -> new Found(message, dialogId, text)).score++;
             }
         }
@@ -359,6 +460,9 @@ final class PostSearch implements MessageSearch {
 
     /** The posts that the most searches have found, one of those that are the same. */
     private void merge() {
+        counted = true;
+        known.addAll(found.keySet());
+        more |= TimeParts.hasMore(cuts, plan.getTimes());
         if (found.isEmpty()) {
             if (lastError != null && (answered == 0 || refused)) {
                 listener.onFailed(null, lastError);
@@ -368,6 +472,10 @@ final class PostSearch implements MessageSearch {
                 listener.onFound(new TLRPC.TL_messages_messages(), Collections.emptyMap());
             }
             return;
+        }
+        if (parts == null && found.size() > maxPosts && canSplit() && plan.getTimes().get(0).after() > 0) {
+            // all of it is found, but there is no room for all
+            parts = TimeParts.split(plan.getTimes(), plan.getTimes(), getPresent());
         }
         var sorted = new ArrayList<>(found.values());
         int newest = getNewest();
@@ -381,21 +489,114 @@ final class PostSearch implements MessageSearch {
             }
             return a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.message.date, a.message.date);
         });
-        var compared = new ArrayList<>(SearchPlan.share(sorted, post -> post.message.date, plan.getTimes()).subList(0, Math.min(MAX_FOUND, sorted.size())));
-        var texts = new ArrayList<String>();
-        for (var post : compared) {
-            texts.add(post.text);
+        var compared = new ArrayList<Found>();
+        // how many of them are compared with each other, the rest is only for the list
+        var sizes = new ArrayList<Integer>();
+        var rest = new ArrayList<Found>();
+        if (parts == null) {
+            int max = Math.max(MIN_COMPARED, Math.min(MAX_COMPARED, 4 * maxPosts));
+            var shared = SearchPlan.share(sorted, post -> post.message.date, plan.getTimes());
+            compared.addAll(shared.subList(0, Math.min(max, shared.size())));
+            sizes.add(compared.size());
+            rest.addAll(shared.subList(compared.size(), shared.size()));
+        } else {
+            // in every part on its own: what many channels have written about is found, and the same alert of another day is no copy
+            for (var part : TimeParts.sort(sorted, post -> post.message.date, post -> post.score, parts)) {
+                var first = part.subList(0, Math.min(MAX_COMPARED_IN_PART, part.size()));
+                compared.addAll(first);
+                sizes.add(first.size());
+                rest.addAll(part.subList(first.size(), part.size()));
+            }
         }
+        compared.addAll(rest);
         comparing = true;
         Utilities.globalQueue.postRunnable(() -> {
-            var groups = TextCopies.group(texts);
+            var copied = new ArrayList<List<Integer>>();
+            int start = 0;
+            for (int size : sizes) {
+                var texts = new ArrayList<String>();
+                for (var post : compared.subList(start, start + size)) {
+                    texts.add(post.text);
+                }
+                for (var group : TextCopies.group(texts)) {
+                    var indexes = new ArrayList<Integer>();
+                    for (int index : group) {
+                        indexes.add(start + index);
+                    }
+                    copied.add(indexes);
+                }
+                start += size;
+            }
+            var groups = parts == null ? copied : TimeParts.share(copied, group -> getDate(compared, group), group -> countChannels(compared, group) + getScore(compared, group), group -> getScore(compared, group), maxPosts / 3, plan.getTimes(), parts);
+            for (int i = start; i < compared.size(); i++) {
+                groups.add(Collections.singletonList(i));
+            }
             AndroidUtilities.runOnUIThread(() -> {
                 if (!cancelled) {
                     comparing = false;
+                    for (var group : groups) {
+                        var first = getFirst(compared, group);
+                        var last = getLast(compared, group);
+                        // see deliver
+                        boolean isOther = first != last && TextCopies.hasOtherNumbers(first.text, last.text);
+                        for (int index : group) {
+                            var post = compared.get(index);
+                            if (post != first && !(isOther && post == last)) {
+                                copies.put(post.getKey(), first.getKey());
+                            } else {
+                                // found again with other words, and now it is the one that is read
+                                copies.remove(post.getKey());
+                            }
+                        }
+                    }
                     judge(compared, groups);
                 }
             });
         });
+    }
+
+    /** The first of them all is most likely the source. */
+    private static Found getFirst(List<Found> compared, List<Integer> group) {
+        Found first = null;
+        for (int index : group) {
+            var post = compared.get(index);
+            if (first == null || post.message.date < first.message.date) {
+                first = post;
+            }
+        }
+        return first;
+    }
+
+    private static Found getLast(List<Found> compared, List<Integer> group) {
+        Found last = null;
+        for (int index : group) {
+            var post = compared.get(index);
+            if (last == null || post.message.date > last.message.date) {
+                last = post;
+            }
+        }
+        return last;
+    }
+
+    /** How many searches have found it. */
+    private static int getScore(List<Found> compared, List<Integer> group) {
+        int score = 0;
+        for (int index : group) {
+            score = Math.max(score, compared.get(index).score);
+        }
+        return score;
+    }
+
+    private static int getDate(List<Found> compared, List<Integer> group) {
+        return getFirst(compared, group).message.date;
+    }
+
+    private static int countChannels(List<Found> compared, List<Integer> group) {
+        var channels = new HashSet<Long>();
+        for (int index : group) {
+            channels.add(compared.get(index).dialogId);
+        }
+        return channels.size();
     }
 
     /** Fast decisions leave out what the words have found by chance. Without them the number of the searches decides. */
@@ -421,8 +622,10 @@ final class PostSearch implements MessageSearch {
             }
             // all that nobody has said anything against is in the list
             var sorted = new ArrayList<List<Integer>>();
+            var weights = new HashMap<List<Integer>, Integer>();
             for (int i : DecisionPrompts.pick(probabilities, items.size(), items.size())) {
                 sorted.add(groups.get(i));
+                weights.put(groups.get(i), (int) Math.round(DecisionPrompts.get(probabilities, i) * 10));
             }
             int newest = getNewest();
             Collections.sort(sorted, (a, b) -> {
@@ -432,7 +635,8 @@ final class PostSearch implements MessageSearch {
             });
             // of those that have not been judged the model reads as many as without the decisions
             int readable = sorted.size() + Math.max(0, Math.min(groups.size(), maxPosts) - items.size());
-            var shared = new ArrayList<>(SearchPlan.share(sorted, group -> compared.get(group.get(0)).message.date, plan.getTimes()));
+            var shared = new ArrayList<>(parts == null ? SearchPlan.share(sorted, group -> getDate(compared, group), plan.getTimes())
+                    : TimeParts.share(sorted, group -> getDate(compared, group), weights::get, weights::get, maxPosts / 3, plan.getTimes(), parts));
             shared.addAll(groups.subList(items.size(), groups.size()));
             deliver(compared, shared, readable);
         });
@@ -458,35 +662,29 @@ final class PostSearch implements MessageSearch {
         int number = 0;
         for (var group : groups) {
             boolean canRead = number++ < readable;
-            // the first of them all is most likely the source
-            Found first = null;
-            Found last = null;
+            var first = getFirst(compared, group);
+            var last = getLast(compared, group);
+            // the same news with other numbers is newer, so it is read and listed too
+            boolean isOther = first != last && TextCopies.hasOtherNumbers(first.text, last.text);
+            var post = first.toPost();
             for (int index : group) {
-                var post = compared.get(index);
-                if (first == null || post.message.date < first.message.date) {
-                    first = post;
-                }
-                if (last == null || post.message.date > last.message.date) {
-                    last = post;
+                var copy = compared.get(index);
+                if (copy.dialogId != first.dialogId && !(isOther && copy == last) && !post.others.contains(copy.dialogId)) {
+                    post.others.add(copy.dialogId);
                 }
             }
-            var post = new Post(first.dialogId, first.message.id, first.message.date, first.text.length() > MAX_SHOWN_CHARS ? first.text.substring(0, MAX_SHOWN_CHARS) : first.text);
-            for (int index : group) {
-                long other = compared.get(index).dialogId;
-                if (other != first.dialogId && !post.others.contains(other)) {
-                    post.others.add(other);
-                }
-            }
-            if (listed.add(new Key(post.dialogId, post.id))) {
+            if (listed.add(first.getKey())) {
                 posts.add(post);
+            }
+            if (isOther && listed.add(last.getKey())) {
+                posts.add(last.toPost());
             }
             String read = first.text.substring(0, Math.min(first.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS));
             chars += read.length();
             tokens += SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
             if (result.messages.isEmpty() || canRead && result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens) {
                 result.messages.add(first.message);
-                if (TextCopies.hasOtherNumbers(first.text, last.text)) {
-                    // the same news with other numbers is newer
+                if (isOther && result.messages.size() < maxPosts) {
                     result.messages.add(last.message);
                     chars += Math.min(last.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS);
                     tokens += SummaryPrompt.estimateTokens(last.text) + LINE_TOKENS;

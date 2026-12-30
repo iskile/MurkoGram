@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -712,14 +713,15 @@ final class SearchPlan {
      * its best ones first. What belongs to none of them is needed in any case.
      *
      * @param sorted the best ones first
+     * @param times  the one that is there twice has two turns, see {@link TimeParts#getTurns}
      */
     static <T> List<T> share(List<T> sorted, ToIntFunction<T> date, List<Range> times) {
         if (times.size() < 2) {
             return sorted;
         }
-        var parts = new ArrayList<ArrayDeque<T>>();
-        for (int i = 0; i < times.size(); i++) {
-            parts.add(new ArrayDeque<>());
+        var parts = new HashMap<Range, ArrayDeque<T>>();
+        for (var time : times) {
+            parts.put(time, new ArrayDeque<>());
         }
         var shared = new ArrayList<T>();
         for (var one : sorted) {
@@ -728,13 +730,14 @@ final class SearchPlan {
                 part++;
             }
             if (part < times.size()) {
-                parts.get(part).add(one);
+                parts.get(times.get(part)).add(one);
             } else {
                 shared.add(one);
             }
         }
         while (shared.size() < sorted.size()) {
-            for (var part : parts) {
+            for (var time : times) {
+                var part = parts.get(time);
                 if (!part.isEmpty()) {
                     shared.add(part.poll());
                 }

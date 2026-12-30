@@ -92,6 +92,11 @@ public final class PeriodPicker {
         return LocaleController.formatSmallDateChat(date) + ", " + UnreadSummaryHelper.formatClock((int) date);
     }
 
+    /** From the first message to the last one. */
+    static String describe(int from, int to) {
+        return formatMoment(from).equals(formatMoment(to)) ? formatMoment(from) : formatRange(from, to);
+    }
+
     private static String formatRange(int from, int to) {
         boolean sameDay = LocaleController.formatSmallDateChat(from).equals(LocaleController.formatSmallDateChat(to));
         return formatMoment(from) + " – " + (sameDay ? UnreadSummaryHelper.formatClock(to) : formatMoment(to));

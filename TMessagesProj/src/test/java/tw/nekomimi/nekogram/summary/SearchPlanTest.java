@@ -543,4 +543,21 @@ public class SearchPlanTest {
         assertFalse(SearchPlan.systemForPosts(8, List.of("Ukrainian"), false).contains("a joke"));
         assertTrue(SearchPlan.parse("WORDS: -\nPAST: -\nLATEST: no", "Explain", "", List.of(), List.of(), UTC).words.isEmpty());
     }
+
+    @Test
+    public void aTimeThatIsThereTwiceHasTwoTurns() {
+        var old = new SearchPlan.Range(0, 100);
+        var now = new SearchPlan.Range(100, 0);
+        assertEquals(List.of(300, 5, 200, 150, 6), SearchPlan.share(List.of(300, 200, 150, 5, 6), date -> date, List.of(now, old, now)));
+    }
+
+    @Test
+    public void aLongEventIsToldInTheOrderOfTime() {
+        assertTrue(AiPrompts.question("Ukrainian", "Ann", true, false, AiPrompts.Searched.POSTS).contains("in the order of time"));
+        assertFalse(AiPrompts.question("Ukrainian", "Ann", true, false, AiPrompts.Searched.CHAT).contains("in the order of time"));
+        var options = new SummaryPrompt.Options();
+        options.digest = options.found = true;
+        options.query = "обстріл";
+        assertTrue(SummaryPrompt.system("Ukrainian", "Ann", options).contains("in the order of time"));
+    }
 }

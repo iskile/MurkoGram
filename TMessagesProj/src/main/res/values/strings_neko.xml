@@ -540,6 +540,18 @@
     <string name="AiAskSearched">Searched for: %1$s</string>
     <string name="AiAskStopped">Stopped.</string>
     <string name="AiAskStop">Stop</string>
+    <string name="AiAskAgain">Ask again</string>
+    <string name="AiAskAgainFailed">Could not ask again: %1$s</string>
+    <string name="AiAskOtherTime">Another time</string>
+    <string name="AiAskWait">Wait for the present answer first.</string>
+    <string name="AiAskAllTime">Search all time</string>
+    <string name="AiAskEdit">Edit text</string>
+    <string name="AiAskRemove">Remove</string>
+    <string name="AiAskRemoved">Question removed.</string>
+    <string name="AiAskClear">Clear conversation</string>
+    <string name="AiAskClearShort">Clear</string>
+    <string name="AiAskCleared">Conversation cleared.</string>
+    <string name="AiAskContext">Earlier questions are taken into account</string>
     <string name="AiFindPosts">Find in channels</string>
     <string name="AiFindPostsSubtitle">In all channels that you follow</string>
     <string name="AiFindPostsHint">What are you looking for?</string>
@@ -636,6 +648,7 @@
     <string name="AiPeriodLastWeeks_one">last %1$d week</string>
     <string name="AiPeriodLastWeeks_other">last %1$d weeks</string>
     <string name="AiPeriodSince">since %1$s</string>
+    <string name="AiPeriodUntil">until %1$s</string>
     <string name="AiPeriodUnread">Unread messages</string>
     <string name="AiPeriodAll">All time</string>
     <string name="AiPeriodOther">Another duration…</string>

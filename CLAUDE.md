@@ -11,7 +11,7 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
   - `AiClient` and `AiProtocol` (cloud providers), `ChatGptClient` (subscription), `AiDeviceClient` → `AiEngineService` (Gemma and Qwen in the process `:ai`), `AiCoreClient` (Gemini Nano);
   - `Decisions` (a question about a text is answered with a probability) with `DecisionProtocol` (Jev, Gemini, OpenAI) and `AiDevicePrompt` (Gemma and Qwen: how probable the word "Yes" is); the questions of the features are in `DecisionPrompts`;
   - `SummaryBottomSheet` is the window of every answer. It is only a view: `AiWindow` belongs to the one who made the answer (`AiWindow.Owner`) and outlives it, `WindowState` is what must not be lost with the view (with tests), `AiTabs` puts folded windows into Telegram's bar of the mini apps (`BottomSheetTabs`), `AiWindowLayout` is its two heights and the drags between them. An owner writes to its `AiWindow` and never keeps the view;
-  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning);
+  - `DailyDigest` with `Digest`, `DigestPost`, `DigestSender`; `Watcher` with `Watch`, `WordRule`, `WatchPlan` (post alerts); `ChatSearch` and `PostSearch` with `SearchPlan` (search by meaning; the time of a question is in `SearchPlan` too, with tests); `QuestionActions` (the menu of a question: again, another time, edit, remove);
   - `TimeZones` and `Currencies` with `ExchangeRates` (what a prompt says about the time zones and the currencies that the messages name).
 - `translator/AiTranslator` and `AiTranslationQueue`: the models as a translation provider.
 - `update/`: updates from the releases of this repository; the other half is `.github/scripts/release.py`.
@@ -86,6 +86,9 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | Back, a swipe down and a tap outside fold a window of the AI, only the cross closes it | an answer costs money or minutes. An empty window, or one with only a message, just closes |
 | At most 5 folded windows, and they are gone after a restart of the app | the bar is shared with the mini apps, and the texts of chats are not written to the storage |
 | The bar names the chat of a window, but not of a chat with protected content, and never tells words of messages | it is seen on every screen. The card in the stack does show the text, except of protected chats: the user opens the stack |
+| The time of a question ("yesterday", "the last Fridays") comes from the request that chooses the words, with a calendar made by the app in it. "Now" is counted by the app: 3 hours, then 12, a day, a week until there are 5 messages. A digest of every day or week takes no time from its text | no other request is needed. Models count weekdays wrong and take "now" for the whole day. A digest "about the weekend" would lose the posts of the other days |
+| Another time for a question is only for this question, the time in the menu of the window is for the next ones too | a search in last week would otherwise go on unnoticed |
+| Removing a question and clearing the conversation do not ask, but can be undone. Asking again keeps the old answer until there is a new one | nothing is lost by a wrong tap or without a connection |
 | Models on the phone summarize many chats one by one, without topics | their context is too small to compare chats |
 | Gemini Nano makes no digest in the background | AICore answers only while the app is on the screen. A downloaded model does it instead; without one a notification offers to make it |
 | The alarm of a digest is inexact on Android 12 and newer | an exact one needs a permission. A late digest for a set time covers the delay too; one more than 6 hours late is left out |
@@ -109,6 +112,7 @@ Losing the signing keystore means that no new build installs over the present on
 ## Not checked on a real phone or account
 
 - the look of the windows of the AI: the drags with a real finger, the animation of folding, the dark theme, large letters, TalkBack
+- the time of a question as real models understand it, above all those on the phone
 - folding of the windows of the AI: with the keyboard, with the gestures of Android, together with real mini apps, with Gemini Nano (it stops when the app leaves the screen)
 - the folders in the share window: search, topics of a forum, the keyboard, the dark windows of a call, of a photo and of a story
 - times of other zones and sums in other currencies in the answers of real models

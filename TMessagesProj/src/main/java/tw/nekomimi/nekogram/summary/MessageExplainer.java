@@ -22,7 +22,6 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.EmptyBaseFragment;
 import org.telegram.ui.ProfileActivity;
 
@@ -100,6 +99,19 @@ public final class MessageExplainer implements AiWindow.Owner {
         Map<Integer, Integer> ranks = Collections.emptyMap();
         // what was looked for
         String searched = "";
+        // whether that has worked, and in which time it was, null for all of it
+        boolean isSearched;
+        SearchPlan.Time time;
+        // what the question itself tells about it
+        SearchPlan.Time told;
+        // the time that the user has chosen for it, null for all of it: what the question says about the time does not count then
+        boolean timed;
+        Period period;
+        int from;
+        // it is asked once more: the answer that was there stays until this one comes
+        Question previous;
+        // why it could not be asked once more
+        String failure = "";
         // the found messages that the model got, by their numbers in the prompt
         Map<Integer, SummaryPrompt.Entry> read = Collections.emptyMap();
         // pages of the web that the provider names for the answer
@@ -112,6 +124,20 @@ public final class MessageExplainer implements AiWindow.Owner {
         Question(String text, boolean explain) {
             this.text = text;
             this.explain = explain;
+        }
+
+        /** The same one again. */
+        Question copy() {
+            var copy = new Question(text, explain);
+            copy.timed = timed;
+            copy.period = period;
+            copy.previous = error == null && answer != null ? this : null;
+            return copy;
+        }
+
+        /** An answer without the chat would be worse than the one that is there, and not about the time that is chosen. */
+        boolean needsChat() {
+            return timed || previous != null && previous.isSearched;
         }
     }
 
@@ -511,6 +537,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                 showError(LocaleController.getString(R.string.AiAskStopped));
             }
         });
+        created.setOnClear(this::clearQuestions, () -> !questions.isEmpty());
         created.setOnAsk(LocaleController.getString(article ? R.string.AiArticleAskHint : message.selected.isEmpty() ? R.string.AiAskChatHint : R.string.AiExplainAskPart), this::ask);
         created.setKnownLinks(this::isKnownLink);
         return created;
@@ -532,10 +559,7 @@ public final class MessageExplainer implements AiWindow.Owner {
     public void onClosed() {
         var closed = window;
         cancel();
-        if (asking != null) {
-            asking.error = LocaleController.getString(R.string.AiAskStopped);
-            asking = null;
-        }
+        stopAsking();
         shownScroll = closed.getTextScroll();
         if (leaves || closed.isLinkOpened()) {
             var from = fragment;
@@ -564,14 +588,18 @@ public final class MessageExplainer implements AiWindow.Owner {
                 return true;
             }
         }
+        var shown = new ArrayList<>(questions);
         for (var question : questions) {
+            if (question.previous != null) {
+                shown.add(question.previous);
+            }
+        }
+        for (var question : shown) {
             for (var entry : question.read.values()) {
                 if (AiLinks.isKnown(url, entry.body)) {
                     return true;
                 }
             }
-        }
-        for (var question : questions) {
             for (var source : question.sources) {
                 // the provider names the page: the model alone cannot make a link
                 if (AiLinks.isKnown(url, source.url)) {
@@ -633,6 +661,8 @@ public final class MessageExplainer implements AiWindow.Owner {
             loadPictures();
         } else if (asking != null && asking.found == null && about != null && canSearch()) {
             search(asking);
+        } else if (asking != null && asking.found == null && about != null && asking.needsChat() && isOffline()) {
+            showError(LocaleController.getString(R.string.AiDigestNoConnection));
         } else {
             showProgress(getStatus(asking == null ? R.string.AiArticleReading : R.string.AiExplainAnswering));
             request(asking == null ? explanation : asking, 0);
@@ -662,7 +692,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         asking = null;
         window.setFailed();
         window.setAsking(false);
-        present(question);
+        present(restore(question));
     }
 
     /** The next try loads the pictures again. */
@@ -681,7 +711,7 @@ public final class MessageExplainer implements AiWindow.Owner {
      * message alone, as far as the model can be reached. And nothing is looked for when there is nothing to answer about.
      */
     private boolean canSearch() {
-        if (ConnectionsManager.getInstance(account).getConnectionState() == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+        if (isOffline()) {
             return false;
         }
         if (hasText()) {
@@ -693,6 +723,10 @@ public final class MessageExplainer implements AiWindow.Owner {
             }
         }
         return false;
+    }
+
+    private boolean isOffline() {
+        return ConnectionsManager.getInstance(account).getConnectionState() == ConnectionsManager.ConnectionStateWaitingForNetwork;
     }
 
     private void loadPictures() {
@@ -843,6 +877,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         if (question.found != null && question.found.isEmpty()) {
             // a search that has failed or found nothing is tried again
             question.found = null;
+            question.isSearched = false;
         }
         question.status = getStatus(R.string.AiExplainAnswering);
         // if it has not worked before
@@ -851,6 +886,100 @@ public final class MessageExplainer implements AiWindow.Owner {
         present(question);
         // the voice message or the pictures can still be unknown
         start();
+    }
+
+    /** The question stays, with a link to ask it again. */
+    private void stopAsking() {
+        if (asking != null) {
+            var question = asking;
+            question.error = LocaleController.getString(R.string.AiAskStopped);
+            asking = null;
+            restore(question);
+        }
+    }
+
+    /** The new answer has not come: the one that was there is shown again. */
+    private Question restore(Question question) {
+        var previous = question.previous;
+        if (previous == null || question.error == null) {
+            question.previous = null;
+            return question;
+        }
+        questions.set(questions.indexOf(question), previous);
+        // the user knows about the own stop
+        previous.failure = question.error.equals(LocaleController.getString(R.string.AiAskStopped)) ? "" : question.error;
+        previous.planLimit = question.planLimit;
+        return previous;
+    }
+
+    private boolean canAsk() {
+        return asking == null && window != null && fragment != null;
+    }
+
+    /** Once more: there can be new messages, or the first answer was not good. */
+    private void replace(Question question, Question again) {
+        int index = questions.indexOf(question);
+        if (index >= 0 && canAsk()) {
+            questions.set(index, again);
+            ask(again);
+        }
+    }
+
+    /** @param chosen null for all the time */
+    private void repeat(Question question, Period chosen) {
+        var again = question.copy();
+        again.timed = true;
+        again.period = chosen;
+        replace(question, again);
+    }
+
+    private QuestionActions getActions(Question question) {
+        // the button asks nothing that a time belongs to
+        return new QuestionActions(this::canAsk, () -> replace(question, question.copy()), question.explain || about == null ? null : () -> {
+            if (canAsk()) {
+                QuestionActions.pickTime(fragment, window.getView(), question.period, chosen -> repeat(question, chosen));
+            }
+        }, question.explain ? null : () -> {
+            if (window != null && window.getView() != null) {
+                window.getView().suggest(question.text);
+            }
+        }, () -> remove(question));
+    }
+
+    /** The next questions do not get it either. */
+    private void remove(Question question) {
+        int index = questions.indexOf(question);
+        if (index >= 0 && canAsk()) {
+            questions.remove(index);
+            showRest(R.string.AiAskRemoved, () -> questions.add(Math.min(index, questions.size()), question));
+        }
+    }
+
+    /** What an article says stays. */
+    private void clearQuestions() {
+        if (window == null || fragment == null) {
+            return;
+        }
+        if (asking != null) {
+            cancel();
+            stopAsking();
+            window.setAsking(false);
+        }
+        var cleared = new ArrayList<>(questions);
+        questions.clear();
+        showRest(R.string.AiAskCleared, () -> questions.addAll(0, cleared));
+    }
+
+    /** After some of the questions are gone. @param undo puts them back */
+    private void showRest(int text, Runnable undo) {
+        present(null);
+        window.getView().showUndo(text, () -> {
+            undo.run();
+            // an article can be read once more by now: the questions come back together with it
+            if (window != null && (explanation.answer != null || !message.isArticle())) {
+                present(null);
+            }
+        });
     }
 
     /** The answers have the numbers of messages that the next question does not get. */
@@ -864,7 +993,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                 break;
             }
             if (question.answer != null) {
-                asked.add(new AiPrompts.Asked(question.explain ? EXPLAIN : question.text, MessageMarks.plain(question.answer)));
+                asked.add(new AiPrompts.Asked(question.explain ? EXPLAIN : question.text, MessageMarks.plain(question.answer), AiPrompts.getAskedTime(question.told, TimeZone.getDefault())));
             }
         }
         return asked;
@@ -873,7 +1002,9 @@ public final class MessageExplainer implements AiWindow.Owner {
     /** What the rest of the chat says about it. Without it the question is answered from the message alone. */
     private void search(Question question) {
         String earlier = AiPrompts.aboutMessage(message, MAX_PLAN_CHARS) + (question.explain ? "" : AiPrompts.earlier(getAsked(question), AiPrompts.MAX_EARLIER_CHARS / 5));
-        var created = new ChatSearch(account, target, dialogId, topicId, message.chat, message.type, selfName, question.explain ? EXPLAIN : question.text, earlier, 0, 0, new MessageSearch.Listener() {
+        question.from = question.period == null ? 0 : question.period.getStart(ConnectionsManager.getInstance(account).getCurrentTime());
+        int to = question.period == null ? 0 : question.period.to();
+        var created = new ChatSearch(account, target, dialogId, topicId, message.chat, message.type, selfName, question.explain ? EXPLAIN : question.text, earlier, question.from, to, new MessageSearch.Listener() {
             @Override
             public void onProgress(String status) {
                 showProgress(status);
@@ -886,6 +1017,11 @@ public final class MessageExplainer implements AiWindow.Owner {
 
             @Override
             public void onFailed(Throwable error, String text) {
+                if (question.needsChat()) {
+                    question.planLimit = error instanceof ChatGptClient.LimitException;
+                    showError(TextUtils.isEmpty(text) ? LocaleController.getString(R.string.ErrorOccurred) : text);
+                    return;
+                }
                 // what is wrong with the model is told by the answer itself
                 question.found = new ArrayList<>();
                 start();
@@ -893,11 +1029,16 @@ public final class MessageExplainer implements AiWindow.Owner {
         });
         // the button asks nothing that could be looked for
         search = created.about(about, message.text, message.selected, !question.explain ? null : message.selected.isEmpty() ? message.text : message.selected, MAX_FOUND_CHARS);
+        if (question.timed) {
+            created.ignoreTime();
+        }
         created.find();
     }
 
     private void read(Question question, TLRPC.messages_Messages found, Map<Integer, Integer> ranks) {
         String searched = search == null ? "" : search.describe();
+        var time = search == null ? null : search.getTime();
+        var told = search == null ? null : search.getToldTime();
         // every message of a forum has a topic of its own
         boolean forum = topicId == 0 && dialogId < 0 && ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId));
         int current = generation;
@@ -946,6 +1087,9 @@ public final class MessageExplainer implements AiWindow.Owner {
                 question.found = merged;
                 question.ranks = ranks;
                 question.searched = searched;
+                question.isSearched = true;
+                question.time = time;
+                question.told = told;
                 start();
             });
         });
@@ -1044,7 +1188,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                     texts.add(new TimeZones.Text(entry.body, entry.date));
                 }
                 message.time = getTime(timeZone, question.text, texts);
-                prompt = AiPrompts.explained(message, context, chars, true) + AiPrompts.found(lines.text, own) + more;
+                prompt = AiPrompts.explained(message, context, chars, true) + AiPrompts.found(lines.text, own) + (question.isSearched ? AiPrompts.limitedAround(question.time, question.timed, timeZone) : "") + more;
                 if (target.isDevice) {
                     prompt = SummaryPrompt.basicPlane(prompt);
                 }
@@ -1140,7 +1284,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                 window.setFailed();
             }
             window.setAsking(false);
-            present(question);
+            present(restore(question));
         });
     }
 
@@ -1205,25 +1349,51 @@ public final class MessageExplainer implements AiWindow.Owner {
             if (question == scrollTo) {
                 offset = text.length();
             }
-            int start = text.length();
-            text.append(question.text);
-            text.setSpan(new TypefaceSpan(AndroidUtilities.bold()), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            var actions = getActions(question);
+            actions.appendQuestion(text, question.text, view);
             text.append("\n");
             if (question == asking) {
                 SummaryBottomSheet.appendGray(text, question.status == null ? getStatus(R.string.AiExplainAnswering) : question.status, 13, fragment.getResourceProvider());
+                if (question.previous != null) {
+                    text.append("\n");
+                    appendAnswer(text, question.previous);
+                    appendTime(text, question.previous);
+                }
             } else if (question.error != null) {
                 text.append(question.error).append("  ");
                 SummaryBottomSheet.appendAction(text, R.string.Retry, () -> ask(question));
                 appendPlanUsage(text, question);
             } else {
                 answered = true;
+                if (!question.failure.isEmpty()) {
+                    QuestionActions.appendFailure(text, question.failure, question.planLimit, fragment.getResourceProvider());
+                }
                 appendAnswer(text, question);
+                appendTime(text, question);
                 appendNote(text, question);
+                if (asking == null && question == questions.get(questions.size() - 1)) {
+                    actions.appendLast(text, this::clearQuestions, view);
+                }
             }
         }
         view.setCopyable(answered);
         boolean explains = !article && !isExplained();
         view.showResult(text, warning, explains ? LocaleController.getString(R.string.AiExplain) : null, explains ? this::explain : null, offset);
+    }
+
+    /** The time that the chat was searched in, with a way to all of it if there was nothing. */
+    private void appendTime(SpannableStringBuilder text, Question question) {
+        String time = !question.isSearched ? "" : QuestionActions.describeTime(question.time, question.period, question.from, !question.timed);
+        if (time.isEmpty()) {
+            return;
+        }
+        int start = text.length();
+        text.append("\n");
+        SummaryBottomSheet.appendGray(text, time, 13, fragment.getResourceProvider());
+        SummaryBottomSheet.setNotCopied(text, start);
+        if (question.time != null && question.read.values().stream().noneMatch(entry -> question.time.ranges().stream().anyMatch(range -> range.contains(entry.date)))) {
+            getActions(question).appendAllTime(text, window.getView(), () -> repeat(question, null));
+        }
     }
 
     private void appendNote(SpannableStringBuilder text, Question question) {

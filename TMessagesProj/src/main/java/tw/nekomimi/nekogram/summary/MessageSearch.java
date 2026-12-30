@@ -30,11 +30,20 @@ interface MessageSearch {
     /** The model has got these messages, the next round is about others. */
     void setRead(List<SummaryPrompt.Entry> entries);
 
+    /** The time that the question names does not count: the user has chosen another one for it. Before the first round. */
+    void ignoreTime();
+
+    /** The time that the answer is about, null if it is not limited. */
+    SearchPlan.Time getTime();
+
+    /** The time that the question itself names, for the next one that goes on with it; null if it names none. */
+    SearchPlan.Time getToldTime();
+
     /** What has been looked for, empty if only the latest messages have been read. */
     String describe();
 
     void cancel();
 
-    /** Only {@link #describe} is needed after the answer. */
+    /** Only {@link #describe} and the times are needed after the answer. */
     void release();
 }

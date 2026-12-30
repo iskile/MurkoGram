@@ -533,6 +533,18 @@
     <string name="AiAskSearched">Що шукали: %1$s</string>
     <string name="AiAskStopped">Зупинено.</string>
     <string name="AiAskStop">Зупинити</string>
+    <string name="AiAskAgain">Повторити</string>
+    <string name="AiAskAgainFailed">Не вдалося повторити: %1$s</string>
+    <string name="AiAskOtherTime">Інший час</string>
+    <string name="AiAskWait">Спершу дочекайтеся завершення.</string>
+    <string name="AiAskAllTime">Шукати за весь час</string>
+    <string name="AiAskEdit">Змінити текст</string>
+    <string name="AiAskRemove">Прибрати</string>
+    <string name="AiAskRemoved">Питання прибрано.</string>
+    <string name="AiAskClear">Очистити розмову</string>
+    <string name="AiAskClearShort">Очистити</string>
+    <string name="AiAskCleared">Розмову очищено.</string>
+    <string name="AiAskContext">Враховую попередні питання</string>
     <string name="AiFindPosts">Знайти в каналах</string>
     <string name="AiFindPostsSubtitle">В усіх каналах, на які ви підписані</string>
     <string name="AiFindPostsHint">Що ви шукаєте?</string>
@@ -637,6 +649,7 @@
     <string name="AiPeriodLastWeeks_many">останні %1$d тижнів</string>
     <string name="AiPeriodLastWeeks_other">останні %1$d тижні</string>
     <string name="AiPeriodSince">з %1$s</string>
+    <string name="AiPeriodUntil">до %1$s</string>
     <string name="AiPeriodUnread">Непрочитані повідомлення</string>
     <string name="AiPeriodAll">Весь час</string>
     <string name="AiPeriodOther">Інша тривалість…</string>

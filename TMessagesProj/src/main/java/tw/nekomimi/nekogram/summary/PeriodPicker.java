@@ -24,6 +24,7 @@ import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -106,6 +107,33 @@ public final class PeriodPicker {
             return LocaleController.getString(unit == Period.HOUR ? R.string.AiPeriodLastHour : R.string.AiPeriodLastMinute);
         }
         return LocaleController.formatPluralString("AiPeriodLast" + getUnitKey(unit), period.getAmount());
+    }
+
+    /** Of a search, see {@link SearchPlan#getTimes}: whole days are told without the hours. */
+    static String describe(List<SearchPlan.Range> ranges) {
+        var parts = new ArrayList<String>();
+        for (var range : ranges) {
+            int from = range.after();
+            int to = range.before();
+            if (to == 0) {
+                parts.add(formatMoment(from) + " – " + LocaleController.getString(R.string.AiPeriodNow));
+            } else if (from == 0) {
+                parts.add(LocaleController.formatString(R.string.AiPeriodUntil, formatMoment(to)));
+            } else if (isMidnight(from) && isMidnight(to)) {
+                String first = LocaleController.formatSmallDateChat(from);
+                String last = LocaleController.formatSmallDateChat(to - 1);
+                parts.add(first.equals(last) ? first : first + " – " + last);
+            } else {
+                parts.add(formatRange(from, to));
+            }
+        }
+        return TextUtils.join("; ", parts);
+    }
+
+    private static boolean isMidnight(long date) {
+        var day = Calendar.getInstance();
+        day.setTimeInMillis(date * 1000);
+        return day.get(Calendar.HOUR_OF_DAY) == 0 && day.get(Calendar.MINUTE) == 0;
     }
 
     /** On a line of its own. */

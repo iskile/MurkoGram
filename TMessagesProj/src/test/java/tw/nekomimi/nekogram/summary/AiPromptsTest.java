@@ -84,6 +84,41 @@ public class AiPromptsTest {
     }
 
     @Test
+    public void nextQuestionGoesOnWithTheTime() {
+        var zone = java.util.TimeZone.getTimeZone("UTC");
+        int day = 1798416000; // 2026-12-28
+        var yesterday = new SearchPlan.Time(List.of(new SearchPlan.Range(day - 86400, day)), false);
+        var text = AiPrompts.earlier(List.of(new AiPrompts.Asked("що було вчора?", "a", AiPrompts.getAskedTime(yesterday, zone))), 1000);
+        assertTrue(text, text.contains("Question (about the time on Sunday, 2026-12-27): що було вчора?\n"));
+        var now = new SearchPlan.Time(List.of(new SearchPlan.Range(day - 3600, 0)), true);
+        assertEquals("what goes on now", AiPrompts.getAskedTime(now, zone));
+        assertEquals("", AiPrompts.getAskedTime(null, zone));
+
+        assertEquals("", AiPrompts.limited(null, false, zone));
+        assertFalse(AiPrompts.limited(yesterday, false, zone).contains("goes on now"));
+        assertTrue(AiPrompts.limited(now, false, zone).contains("from Sunday, 2026-12-27 23:00 to now. Only"));
+        assertTrue(AiPrompts.limited(now, false, zone).contains("the newest messages matter the most"));
+        var days = new SearchPlan.Time(List.of(new SearchPlan.Range(day, 0), new SearchPlan.Range(0, day - 86400)), false);
+        assertTrue(AiPrompts.limitedAround(days, false, zone).contains("from Monday, 2026-12-28 00:00 to now; until the end of Saturday, 2026-12-26."));
+        assertEquals("", AiPrompts.limitedAround(null, false, zone));
+        var weekend = new SearchPlan.Time(List.of(new SearchPlan.Range(day - 2 * 86400, day)), false);
+        assertEquals("from Saturday, 2026-12-26 to Sunday, 2026-12-27, both included", AiPrompts.getAskedTime(weekend, zone));
+    }
+
+    @Test
+    public void chosenTimeIsStrongerThanTheWordsOfTheQuestion() {
+        var zone = java.util.TimeZone.getTimeZone("UTC");
+        int day = 1798416000; // 2026-12-28
+        var week = new SearchPlan.Time(List.of(new SearchPlan.Range(day - 7 * 86400, 0)), false);
+        for (var text : new String[]{AiPrompts.limited(null, true, zone), AiPrompts.limitedAround(null, true, zone)}) {
+            assertTrue(text, text.contains("The user has chosen the time for this question: all the time."));
+            assertTrue(text, text.contains("does not count"));
+        }
+        assertTrue(AiPrompts.limited(week, true, zone).contains("for this question: from Monday, 2026-12-21 00:00 to now."));
+        assertFalse(AiPrompts.limited(week, true, zone).contains("The question is only about"));
+    }
+
+    @Test
     public void longAnswerIsShortenedRatherThanForgotten() {
         var asked = List.of(new AiPrompts.Asked("first?", "yes"), new AiPrompts.Asked("second?", "b".repeat(5000)));
         var text = AiPrompts.earlier(asked, 1000);

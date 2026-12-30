@@ -2,13 +2,17 @@ package tw.nekomimi.nekogram.summary;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.TreeSet;
+import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
 
 /**
@@ -23,26 +27,104 @@ final class SearchPlan {
     private static final int MAX_WORD_CHARS = 48;
     private static final int MAX_NAMES = 40;
     private static final int MAX_LINE_CHARS = 160;
-    private static final int DAY = 24 * 60 * 60;
+    private static final int HOUR = 60 * 60;
+    private static final int DAY = 24 * HOUR;
+    // each of them is a search of its own for every word
+    private static final int MAX_TIMES = 4;
+    // with several times as many searches as this, whatever the words are
+    private static final int MAX_SEARCHES = 12;
+    private static final int CALENDAR_WEEKS = 5;
+    // what goes on now is in the shortest of them that has enough messages
+    private static final int[] NOW = {3 * HOUR, 12 * HOUR, DAY, 7 * DAY};
+    private static final int ENOUGH_NOW = 5;
     // messages of one conversation
     private static final int GAP_IDS = 8;
     private static final int GAP_SECONDS = 10 * 60;
     // a message next to a found one matters as much as the third one after it
     private static final int FURTHER = 3;
 
-    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|FROM|AFTER|BEFORE|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
+    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
     private static final Pattern TIME = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})(?:[ T]+(\\d{1,2}:\\d{2}))?");
     private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
+    private static final Pattern RIGHT_NOW = Pattern.compile("(?iu)(?<!\\p{L})(now|currently|at the moment|зараз|щойно|наразі|цієї миті|сейчас|только что|в данный момент)(?!\\p{L})");
+    // "now" with a length of its own
+    private static final Pattern LENGTH = Pattern.compile("(?iu)\\d{1,2}:\\d{2}|\\d+[\\s-]*(год|хв|час|мин|hour|hr|min)|годин|хвилин|(?<!\\p{L})(hour|minute|часа|часов|минут)|полчаса");
+    private static final Pattern TODAY = Pattern.compile("(?iu)сьогодн|сегодня|(?<!\\p{L})(today|tonight)(?!\\p{L})");
 
     /** One or two words each, the most telling ones first. */
     final List<String> words = new ArrayList<>();
     /** Whose messages are asked about. */
     final List<String> people = new ArrayList<>();
-    /** The time that is asked about, 0 if it is not limited. */
-    int after;
-    int before;
     /** The question is about what is new. */
     boolean latest;
+    /** It is about what goes on at this moment, see {@link #narrow}. */
+    boolean now;
+    // the word itself is in the question
+    private boolean saysNow;
+    private boolean saysToday;
+    /** The time that is asked about, the newest part first; empty if it is not limited. */
+    private List<Range> times = Collections.emptyList();
+    // before narrow
+    private List<Range> asked = times;
+    // what the question itself tells, without what the user has chosen
+    private List<Range> told = times;
+
+    /**
+     * A part of the time.
+     *
+     * @param after  the first second, 0 without a limit
+     * @param before the first second after it, 0 without a limit
+     */
+    record Range(int after, int before) {
+
+        boolean contains(int date) {
+            return date >= after && (before == 0 || date < before);
+        }
+    }
+
+    /**
+     * What time the answer is about, for the user and for the model.
+     *
+     * @param now the question is about what goes on at this moment
+     */
+    record Time(List<Range> ranges, boolean now) {
+    }
+
+    /** The parts of the time to search in, one without limits if the question names none. */
+    List<Range> getTimes() {
+        return times.isEmpty() ? Collections.singletonList(new Range(0, 0)) : times;
+    }
+
+    boolean isTimed() {
+        return !times.isEmpty();
+    }
+
+    boolean contains(int date) {
+        if (times.isEmpty()) {
+            return true;
+        }
+        for (var time : times) {
+            if (time.contains(date)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Null if the question names no time. */
+    Time getTime() {
+        return times.isEmpty() ? null : new Time(times, now);
+    }
+
+    /** The next question can go on with this one: null if the question itself names no time, whatever the user has chosen. */
+    Time getToldTime() {
+        return now ? new Time(times, true) : told.isEmpty() ? null : new Time(told, false);
+    }
+
+    /** As many words as can be searched for: every part of the time takes a search for each of them. */
+    int getMaxWords(int max) {
+        return Math.min(max, MAX_SEARCHES / getTimes().size());
+    }
 
     static String system(String selfName, int maxWords) {
         return system(selfName, maxWords, false);
@@ -57,44 +139,81 @@ final class SearchPlan {
             prompt.append("Look for what the chat tells in other places about the things that the question asks. When the question only points at them, like \"what is it\" or \"who is that\", ");
             prompt.append("take their names from the message, from the part that the user has selected at first. Never search for the whole message. ");
         }
-        prompt.append("You do not answer the question: you only say what to look for. Reply with these five lines and nothing else:\n");
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these six lines and nothing else:\n");
         prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is one word, or two that stand together, as people would write them in this chat: ");
         prompt.append("the subject of the question, its synonyms and short forms, in every language of the chat, never the words that only ask. ");
         prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: проєкт; проєкту; project\n");
         prompt.append("FROM: the names of the people whose own messages are needed, separated by \";\", only if the question names them; otherwise -\n");
         appendTime(prompt);
-        prompt.append("LATEST: yes if the question is about what is new, last or going on now; otherwise no\n");
+        appendLatest(prompt);
         var name = SummaryPrompt.singleLine(selfName, 64).replace('"', '\'');
         if (!name.isEmpty()) {
             prompt.append("The user is called \"").append(name).append("\" in the chat.\n");
         }
+        appendGoingOn(prompt);
         return prompt.append(SummaryPrompt.protect("The messages, the names and the title of the chat")).toString().trim();
     }
 
     private static void appendTime(StringBuilder prompt) {
-        prompt.append("AFTER: the first day as YYYY-MM-DD, or YYYY-MM-DD HH:MM in the time zone of the user if the question tells hours or minutes, only if the question tells a time; otherwise -\n");
-        prompt.append("BEFORE: the last day in the same form, only if the question tells when the time ends; otherwise -\n");
+        prompt.append("AFTER: the first day as YYYY-MM-DD, or YYYY-MM-DD HH:MM in the time zone of the user if the question tells hours or minutes, only if the question tells when it was written or when it happened; otherwise -. ");
+        prompt.append("Take the days from the calendar in the input, for \"yesterday\" or \"on Monday a week ago\" too. The time of something that is still to come is not meant: it was written before\n");
+        prompt.append("BEFORE: the last day in the same form, for one whole day the same date as AFTER, and with hours the hour when the time ends; only if the question tells when the time ends; otherwise -\n");
+        prompt.append("DAYS: only for several days with others between them, like \"the last Fridays\" or \"at weekends\": each day as YYYY-MM-DD, separated by \";\", the last four weeks if the question does not tell how many; otherwise -\n");
+    }
+
+    private static void appendLatest(StringBuilder prompt) {
+        prompt.append("LATEST: now if the question is about what goes on at this moment; yes if it is about what is new or last and names no days; otherwise no\n");
+    }
+
+    /** How a question goes on with the one before it, see {@link AiPrompts#earlier}. */
+    private static void appendGoingOn(StringBuilder prompt) {
+        prompt.append("If the question only goes on with an earlier one, like \"and in Kyiv?\", take the subject and the time from there; a question about something else has nothing to do with them.\n");
     }
 
     /** As {@link #system}, for the posts of all the channels of the user. */
     static String systemForPosts(int maxWords) {
         var prompt = new StringBuilder();
         prompt.append("The user looks for posts in the Telegram channels that they read, there are many of them. The posts are found with a search by words. ");
-        prompt.append("You do not answer the question: you only say what to look for. Reply with these four lines and nothing else:\n");
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these five lines and nothing else:\n");
         prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is two or three words that all have to be in a post, or one word if it is rare, such as a name. ");
         prompt.append("Write them as an author of such a post would, not as the question does: other names of the subject, synonyms, short and official forms, the place, the people. ");
         prompt.append("Most of them in the language of the question, one or two in another language that the news about it is written in. ");
         prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: новий міст; моста відкрили; міст Поділ; рух мостом\n");
         appendTime(prompt);
-        prompt.append("LATEST: yes if the question is about what is new, last or going on now; otherwise no");
-        return prompt.toString();
+        appendLatest(prompt);
+        appendGoingOn(prompt);
+        return prompt.toString().trim();
     }
 
     /** As {@link #user}. */
     static String userForPosts(long now, TimeZone timeZone, String earlier, String question, Collection<String> tried) {
-        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone)).append(earlier);
+        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(calendar(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone)).append(earlier);
         appendTried(prompt, tried);
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
+    }
+
+    /** The dates of the last weeks by the days of the week: a model finds "the last Fridays" here and does not have to count. */
+    static String calendar(long now, TimeZone timeZone) {
+        var day = Calendar.getInstance(timeZone, Locale.US);
+        day.setTimeInMillis(now * 1000);
+        // noon exists on every day, also when the clocks change
+        day.set(Calendar.HOUR_OF_DAY, 12);
+        var date = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        date.setTimeZone(timeZone);
+        var name = new SimpleDateFormat("EEEE", Locale.US);
+        name.setTimeZone(timeZone);
+        var text = new StringBuilder("=== Calendar, the latest days first ===\n");
+        for (int i = 0; i < 7; i++) {
+            var other = (Calendar) day.clone();
+            text.append(name.format(other.getTime())).append(": ");
+            for (int week = 0; week < CALENDAR_WEEKS; week++) {
+                text.append(week == 0 ? "" : ", ").append(date.format(other.getTime())).append(i == 0 && week == 0 ? " (today)" : "");
+                other.add(Calendar.DAY_OF_MONTH, -7);
+            }
+            text.append('\n');
+            day.add(Calendar.DAY_OF_MONTH, -1);
+        }
+        return text.append("=== End of the calendar ===\n").toString();
     }
 
     private static void appendTried(StringBuilder prompt, Collection<String> tried) {
@@ -112,7 +231,7 @@ final class SearchPlan {
      */
     static String user(String chat, String type, long now, TimeZone timeZone, Collection<String> names, List<String> messages, String earlier, String question, Collection<String> tried) {
         var prompt = new StringBuilder("=== The chat ===\n");
-        prompt.append(getLine(chat, 128)).append(" (").append(type).append(").\n").append(AiPrompts.today(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone));
+        prompt.append(getLine(chat, 128)).append(" (").append(type).append(").\n").append(AiPrompts.today(now, timeZone)).append(calendar(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone));
         if (!names.isEmpty()) {
             var shown = new ArrayList<String>();
             for (var name : names) {
@@ -155,12 +274,23 @@ final class SearchPlan {
         }
         addAll(plan.words, get(answer, "WORDS"), tried, MAX_WORDS);
         addAll(plan.people, People.plain(get(answer, "FROM")), Collections.emptyList(), MAX_PEOPLE);
-        plan.after = getTime(get(answer, "AFTER"), timeZone, false);
-        plan.before = getTime(get(answer, "BEFORE"), timeZone, true);
-        if (plan.after > 0 && plan.before > 0 && plan.after >= plan.before) {
-            plan.after = plan.before = 0;
+        int after = getTime(get(answer, "AFTER"), timeZone, false);
+        int before = getTime(get(answer, "BEFORE"), timeZone, true);
+        if (after > 0 && after == before) {
+            // one day in the form for hours, or since that hour
+            before = getDay(after, timeZone, 1);
         }
-        plan.latest = get(answer, "LATEST").toLowerCase(Locale.ROOT).startsWith("y");
+        if ((after > 0 || before > 0) && (after == 0 || before == 0 || after < before)) {
+            plan.times = Collections.singletonList(new Range(after, before));
+        }
+        var days = getDays(get(answer, "DAYS"), timeZone);
+        if (days.size() > 1 || !plan.isTimed()) {
+            plan.times = days;
+        }
+        String latest = get(answer, "LATEST").toLowerCase(Locale.ROOT);
+        plan.now = latest.startsWith("now");
+        plan.latest = plan.now || latest.startsWith("y");
+        plan.findNow(question);
         if (plan.isEmpty() && tried.isEmpty()) {
             plan.readQuestion(fallback);
         }
@@ -168,7 +298,15 @@ final class SearchPlan {
     }
 
     private boolean isEmpty() {
-        return words.isEmpty() && people.isEmpty() && after == 0 && before == 0 && !latest;
+        return words.isEmpty() && people.isEmpty() && times.isEmpty() && !latest;
+    }
+
+    /** Most models take "now" for one of the words that only ask. */
+    private void findNow(String question) {
+        saysNow = RIGHT_NOW.matcher(question).find() && !LENGTH.matcher(question).find();
+        saysToday = TODAY.matcher(question).find();
+        now |= saysNow && times.isEmpty();
+        latest |= now;
     }
 
     /** A small model often gives only the words, without the names of the fields. */
@@ -178,6 +316,7 @@ final class SearchPlan {
             addAll(words, line, tried, MAX_WORDS);
         }
         latest = LATEST.matcher(question).find();
+        findNow(question);
         var known = new ArrayList<People.Person>();
         for (var name : names) {
             known.add(new People.Person(known.size() + 1, name, true));
@@ -236,19 +375,126 @@ final class SearchPlan {
     }
 
     /**
-     * Only inside of the time that the user has chosen.
+     * Only inside of the time that the user has chosen, and not in the future.
      *
-     * @param from 0 without a limit
-     * @param to   the first second after it, 0 without a limit
+     * @param from    0 without a limit
+     * @param to      the first second after it, 0 without a limit
+     * @param present this moment, in seconds
      */
-    void limit(int from, int to) {
-        after = Math.max(after, from);
-        before = before == 0 ? to : to == 0 ? before : Math.min(before, to);
-        if (before > 0 && after >= before) {
-            // the question is about another time, the choice is newer
-            after = from;
-            before = to;
+    void limit(int from, int to, int present, TimeZone timeZone) {
+        var parts = new ArrayList<Range>();
+        // the model knows it without the seconds
+        int minute = present - present % 60;
+        for (var time : times) {
+            // what is meant can be still to come, nothing has been written there
+            if (time.after < present && (time.after > 0 || time.before < minute)) {
+                parts.add(new Range(time.after, time.before >= minute ? 0 : time.before));
+            }
         }
+        int today = getDay(present, timeZone, 0);
+        if (parts.size() == 1 && parts.get(0).before == 0 && (saysNow ? parts.get(0).after >= today : now && !saysToday && parts.get(0).after == today)) {
+            // "now" is not the whole day, whatever the model makes of it
+            parts.clear();
+            now = latest = true;
+        }
+        now &= to == 0 && parts.isEmpty();
+        told = parts;
+        if (from > 0 || to > 0) {
+            var chosen = new ArrayList<Range>();
+            for (var part : parts) {
+                var both = new Range(Math.max(part.after, from), part.before == 0 ? to : to == 0 ? part.before : Math.min(part.before, to));
+                if (both.before == 0 || both.after < both.before) {
+                    chosen.add(both);
+                }
+            }
+            // the question is about another time, the choice is newer
+            parts = chosen.isEmpty() ? new ArrayList<>(Collections.singletonList(new Range(from, to))) : chosen;
+        }
+        times = asked = parts.size() == 1 && parts.get(0).after <= 0 && parts.get(0).before == 0 ? Collections.emptyList() : parts;
+    }
+
+    /** The time that the question names does not count: the user has chosen another one for it. */
+    void ignoreTime() {
+        times = asked = told = Collections.emptyList();
+        // with nothing else to look for
+        latest |= words.isEmpty() && people.isEmpty();
+        now = saysNow = false;
+    }
+
+    /** As in the round before: other words are looked for, and not another time. */
+    void takeTime(SearchPlan last) {
+        times = asked = last.asked;
+        told = last.told;
+        latest = last.latest;
+        now = last.now;
+    }
+
+    /**
+     * How long ago "now" has begun: the shortest time with enough messages in it, so that what is over is not told as
+     * the latest news.
+     *
+     * @param dates of the messages that are found
+     * @param last  what this has given in the round before, now it is longer; 0 at first
+     * @return in seconds, 0 if there is nothing for a long time
+     */
+    static int getNow(Collection<Integer> dates, int present, int last) {
+        int longest = 0;
+        for (int length : NOW) {
+            if (length <= last) {
+                continue;
+            }
+            int count = 0;
+            for (int date : dates) {
+                count += date >= present - length ? 1 : 0;
+            }
+            if (count >= ENOUGH_NOW) {
+                return length;
+            }
+            longest = count > 0 ? length : 0;
+        }
+        return longest;
+    }
+
+    /** @param length see {@link #getNow} */
+    void narrow(int length, int present) {
+        times = length <= 0 ? asked : Collections.singletonList(new Range(Math.max(asked.isEmpty() ? 0 : asked.get(0).after, present - length), 0));
+    }
+
+    /** The first second of a day. */
+    private static int getDay(long date, TimeZone timeZone, int further) {
+        var day = Calendar.getInstance(timeZone, Locale.US);
+        day.setTimeInMillis(date * 1000);
+        day.set(Calendar.HOUR_OF_DAY, 0);
+        day.set(Calendar.MINUTE, 0);
+        day.set(Calendar.SECOND, 0);
+        day.set(Calendar.MILLISECOND, 0);
+        day.add(Calendar.DAY_OF_MONTH, further);
+        return (int) (day.getTimeInMillis() / 1000);
+    }
+
+    /** Separate days, the ones that follow each other are one part. */
+    private static List<Range> getDays(String value, TimeZone timeZone) {
+        var starts = new TreeSet<Integer>(Collections.reverseOrder());
+        var matcher = TIME.matcher(value);
+        while (matcher.find()) {
+            int start = getTime(matcher.group(1), timeZone, false);
+            if (start > 0) {
+                starts.add(getDay(start, timeZone, 0));
+            }
+        }
+        var ranges = new ArrayList<Range>();
+        for (int start : starts) {
+            int end = getDay(start, timeZone, 1);
+            int last = ranges.size() - 1;
+            if (last >= 0 && ranges.get(last).after == end) {
+                ranges.set(last, new Range(start, ranges.get(last).before));
+            } else if (ranges.size() < MAX_TIMES) {
+                ranges.add(new Range(start, end));
+            } else {
+                break;
+            }
+        }
+        return ranges;
     }
 
     /** @param end the moment after it: a day without an hour is a whole one */
@@ -266,7 +512,11 @@ final class SearchPlan {
             if (time <= 0 || time >= Integer.MAX_VALUE - DAY) {
                 return 0;
             }
-            return (int) time + (end ? exact ? 60 : DAY : 0);
+            if (!end) {
+                return (int) time;
+            }
+            // the last minute of a day is the end of it
+            return !exact ? getDay(time, timeZone, 1) : (int) time + ("23:59".equals(matcher.group(2)) ? 60 : 0);
         } catch (ParseException e) {
             return 0;
         }
@@ -284,9 +534,50 @@ final class SearchPlan {
 
     /** The best ones: found by the most searches, then the newest ones. */
     static List<Hit> choose(Collection<Hit> hits, int max) {
+        return choose(hits, max, Collections.emptyList());
+    }
+
+    /** @param times see {@link #share} */
+    static List<Hit> choose(Collection<Hit> hits, int max, List<Range> times) {
         var sorted = new ArrayList<>(hits);
         Collections.sort(sorted, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.id, a.id));
-        return new ArrayList<>(sorted.subList(0, Math.min(max, sorted.size())));
+        return new ArrayList<>(share(sorted, Hit::date, times).subList(0, Math.min(max, sorted.size())));
+    }
+
+    /**
+     * There is no room for all that is found, and every part of the time gets some of it: they take turns, each with
+     * its best ones first. What belongs to none of them is needed in any case.
+     *
+     * @param sorted the best ones first
+     */
+    static <T> List<T> share(List<T> sorted, ToIntFunction<T> date, List<Range> times) {
+        if (times.size() < 2) {
+            return sorted;
+        }
+        var parts = new ArrayList<ArrayDeque<T>>();
+        for (int i = 0; i < times.size(); i++) {
+            parts.add(new ArrayDeque<>());
+        }
+        var shared = new ArrayList<T>();
+        for (var one : sorted) {
+            int part = 0;
+            while (part < times.size() && !times.get(part).contains(date.applyAsInt(one))) {
+                part++;
+            }
+            if (part < times.size()) {
+                parts.get(part).add(one);
+            } else {
+                shared.add(one);
+            }
+        }
+        while (shared.size() < sorted.size()) {
+            for (var part : parts) {
+                if (!part.isEmpty()) {
+                    shared.add(part.poll());
+                }
+            }
+        }
+        return shared;
     }
 
     static List<Cluster> cluster(List<Hit> hits, int max) {

@@ -2,10 +2,12 @@ package tw.nekomimi.nekogram.summary;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,8 +32,7 @@ public class SearchPlanTest {
         var plan = SearchPlan.parse("WORDS: проєкт; \"проєкту\"; Project; PROJECT; старе\nFROM: [[Степан]]; @user_42\nAFTER: 2026-12-28\nBEFORE: 2026-12-29\nLATEST: no", "?", List.of(), List.of("Старе"), UTC);
         assertEquals(List.of("проєкт", "проєкту", "Project"), plan.words);
         assertEquals(List.of("Степан", "@user_42"), plan.people);
-        assertEquals(DAY, plan.after);
-        assertEquals(DAY + 2 * 86400, plan.before);
+        assertEquals(List.of(new SearchPlan.Range(DAY, DAY + 2 * 86400)), plan.getTimes());
         assertFalse(plan.latest);
     }
 
@@ -40,13 +41,13 @@ public class SearchPlanTest {
         var plan = SearchPlan.parse("**WORDS**: реліз\nFROM: -\nAFTER: -\nBEFORE: none\nLATEST: Yes", "?", List.of(), List.of(), UTC);
         assertEquals(List.of("реліз"), plan.words);
         assertTrue(plan.people.isEmpty());
-        assertEquals(0, plan.after);
-        assertEquals(0, plan.before);
+        assertFalse(plan.isTimed());
+        assertEquals(List.of(new SearchPlan.Range(0, 0)), plan.getTimes());
         assertTrue(plan.latest);
+        assertFalse(plan.now);
         // the last day is before the first one
         plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28\nBEFORE: 2026-01-01", "?", List.of(), List.of(), UTC);
-        assertEquals(0, plan.after);
-        assertEquals(0, plan.before);
+        assertFalse(plan.isTimed());
     }
 
     @Test
@@ -159,33 +160,281 @@ public class SearchPlanTest {
         assertTrue(plan.latest);
     }
 
+    private static SearchPlan.Range range(int after, int before) {
+        return new SearchPlan.Range(after, before);
+    }
+
+    private static SearchPlan read(String answer, String question) {
+        return SearchPlan.parse(answer, question, List.of(), List.of(), UTC);
+    }
+
     @Test
     public void hoursAreUnderstood() {
-        var plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28 09:30\nBEFORE: 2026-12-28 12:00", "?", List.of(), List.of(), UTC);
-        assertEquals(DAY + 9 * 3600 + 1800, plan.after);
-        assertEquals(DAY + 12 * 3600 + 60, plan.before);
-        plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28T09:30\nBEFORE: -", "?", List.of(), List.of(), UTC);
-        assertEquals(DAY + 9 * 3600 + 1800, plan.after);
-        assertEquals(0, plan.before);
-        assertEquals(0, SearchPlan.parse("WORDS: a\nAFTER: 2026-99-28 45:00", "?", List.of(), List.of(), UTC).after);
+        var plan = read("WORDS: a\nAFTER: 2026-12-28 09:30\nBEFORE: 2026-12-28 12:00", "?");
+        assertEquals(List.of(range(DAY + 9 * 3600 + 1800, DAY + 12 * 3600)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-28T09:30\nBEFORE: -", "?");
+        assertEquals(List.of(range(DAY + 9 * 3600 + 1800, 0)), plan.getTimes());
+        assertFalse(read("WORDS: a\nAFTER: 2026-99-28 45:00", "?").isTimed());
     }
 
     @Test
     public void chosenTimeLimitsThePlan() {
-        var plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-12-28\nBEFORE: 2026-12-28", "?", List.of(), List.of(), UTC);
-        plan.limit(DAY + 3600, 0);
-        assertEquals(DAY + 3600, plan.after);
-        assertEquals(DAY + 86400, plan.before);
-        plan.limit(0, DAY + 7200);
-        assertEquals(DAY + 3600, plan.after);
-        assertEquals(DAY + 7200, plan.before);
+        int later = DAY + 30 * 86400;
+        var plan = read("WORDS: a\nAFTER: 2026-12-28\nBEFORE: 2026-12-28", "?");
+        plan.limit(DAY + 3600, 0, later, UTC);
+        assertEquals(List.of(range(DAY + 3600, DAY + 86400)), plan.getTimes());
+        plan.limit(0, DAY + 7200, later, UTC);
+        assertEquals(List.of(range(DAY + 3600, DAY + 7200)), plan.getTimes());
         // the question is about a day outside of it
-        plan.limit(DAY + 864000, 0);
-        assertEquals(DAY + 864000, plan.after);
-        assertEquals(0, plan.before);
-        plan = SearchPlan.parse("WORDS: a", "?", List.of(), List.of(), UTC);
-        plan.limit(0, 0);
-        assertEquals(0, plan.after);
-        assertEquals(0, plan.before);
+        plan.limit(DAY + 864000, 0, later, UTC);
+        assertEquals(List.of(range(DAY + 864000, 0)), plan.getTimes());
+        plan = read("WORDS: a", "?");
+        plan.limit(0, 0, later, UTC);
+        assertFalse(plan.isTimed());
+        assertNull(plan.getTime());
+        // only the days that are in it
+        plan = read("WORDS: a\nDAYS: 2026-12-28; 2026-12-21; 2026-12-14", "?");
+        plan.limit(DAY - 10 * 86400, DAY + 3600, later, UTC);
+        assertEquals(List.of(range(DAY, DAY + 3600), range(DAY - 7 * 86400, DAY - 6 * 86400)), plan.getTimes());
+    }
+
+    @Test
+    public void severalDaysAreSearchedOneByOne() {
+        var plan = read("WORDS: a; b; c; d; e; f; g\nAFTER: 2026-11-30\nBEFORE: 2026-12-28\nDAYS: 2026-12-25 (Friday), 2026-12-18; 2026-12-11; 2026-12-04; 2026-11-27", "?");
+        assertEquals(List.of(range(DAY - 3 * 86400, DAY - 2 * 86400), range(DAY - 10 * 86400, DAY - 9 * 86400), range(DAY - 17 * 86400, DAY - 16 * 86400), range(DAY - 24 * 86400, DAY - 23 * 86400)), plan.getTimes());
+        assertTrue(plan.contains(DAY - 3 * 86400 + 5));
+        assertFalse(plan.contains(DAY - 4 * 86400));
+        // as many searches as without the days
+        assertEquals(3, plan.getMaxWords(8));
+        // the days of a weekend are one part
+        plan = read("WORDS: a\nDAYS: 2026-12-26; 2026-12-27; 2026-12-19; 2026-12-20", "?");
+        assertEquals(List.of(range(DAY - 2 * 86400, DAY), range(DAY - 9 * 86400, DAY - 7 * 86400)), plan.getTimes());
+        assertEquals(6, plan.getMaxWords(8));
+        // one day is not several
+        plan = read("WORDS: a\nAFTER: 2026-12-21\nBEFORE: 2026-12-27\nDAYS: 2026-12-26", "?");
+        assertEquals(List.of(range(DAY - 7 * 86400, DAY)), plan.getTimes());
+        assertEquals(8, read("WORDS: a", "?").getMaxWords(8));
+    }
+
+    @Test
+    public void daysAreAsLongAsTheyAre() {
+        // the clocks change on this night
+        var kyiv = TimeZone.getTimeZone("Europe/Kyiv");
+        var plan = SearchPlan.parse("WORDS: a\nAFTER: 2026-10-25\nBEFORE: 2026-10-25", "?", List.of(), List.of(), kyiv);
+        var day = plan.getTimes().get(0);
+        assertEquals(25 * 3600, day.before() - day.after());
+    }
+
+    @Test
+    public void nothingIsWrittenInTheFuture() {
+        int now = DAY + 10 * 3600;
+        var plan = read("WORDS: a\nAFTER: 2026-12-28\nBEFORE: 2026-12-28", "що було сьогодні?");
+        plan.limit(0, 0, now, UTC);
+        // until now
+        assertEquals(List.of(range(DAY, 0)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-31\nBEFORE: 2027-01-03", "коли концерт на вихідних?");
+        plan.limit(0, 0, now, UTC);
+        assertFalse(plan.isTimed());
+    }
+
+    @Test
+    public void nowIsNotTheWholeDay() {
+        // the model is told only 22:00
+        int now = DAY + 22 * 3600 + 20;
+        // what models make of the word
+        for (var answer : new String[]{"LATEST: now", "LATEST: yes", "AFTER: 2026-12-28\nLATEST: yes", "AFTER: 2026-12-28\nBEFORE: 2026-12-28\nLATEST: now", "AFTER: 2026-12-28 21:00\nBEFORE: 2026-12-28 22:00", "BEFORE: 2026-12-28 22:00\nLATEST: now"}) {
+            var plan = read("WORDS: київ\n" + answer, "Що зараз Київ робить");
+            plan.limit(0, 0, now, UTC);
+            assertTrue(answer, plan.now && plan.latest);
+            assertFalse(answer, plan.isTimed());
+        }
+        // another language: only the model knows it
+        var plan = read("WORDS: berlin\nLATEST: now", "Was macht Berlin jetzt?");
+        plan.limit(0, 0, now, UTC);
+        assertTrue(plan.now);
+        // a time of its own
+        plan = read("WORDS: a\nAFTER: 2026-12-28 21:00\nLATEST: yes", "що зараз, за останню годину?");
+        plan.limit(0, 0, now, UTC);
+        assertFalse(plan.now);
+        assertEquals(List.of(range(DAY + 21 * 3600, 0)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-27\nBEFORE: 2026-12-27\nLATEST: no", "що зараз пишуть про вчора?");
+        plan.limit(0, 0, now, UTC);
+        assertFalse(plan.now);
+        assertEquals(List.of(range(DAY - 86400, DAY)), plan.getTimes());
+        // it is only a part of these words
+        assertFalse(read("WORDS: a\nLATEST: no", "чи небезпечна зараза?").now);
+        assertFalse(read("WORDS: a\nLATEST: no", "who knows it?").now);
+        // the chosen time is over
+        plan = read("WORDS: a\nLATEST: now", "що зараз?");
+        plan.limit(DAY - 86400, DAY, now, UTC);
+        assertFalse(plan.now);
+        assertEquals(List.of(range(DAY - 86400, DAY)), plan.getTimes());
+    }
+
+    @Test
+    public void numbersInTheQuestionAreNotALength() {
+        int now = DAY + 22 * 3600;
+        for (var question : new String[]{"Що зараз з F-16?", "Що зараз з iPhone 17?", "Що зараз тимчасово закрито?", "Что сейчас с Су-35?"}) {
+            var plan = read("WORDS: a\nAFTER: 2026-12-28\nLATEST: now", question);
+            plan.limit(0, 0, now, UTC);
+            assertTrue(question, plan.now);
+            assertFalse(question, plan.isTimed());
+        }
+        for (var question : new String[]{"Що зараз, за останні 5 годин?", "що було з 18:00 і зараз?", "що зараз за 30 хв?", "now, in the last 2 hours", "сейчас, за пару часов"}) {
+            var plan = read("WORDS: a\nAFTER: 2026-12-28 18:00\nLATEST: now", question);
+            plan.limit(0, 0, now, UTC);
+            assertFalse(question, plan.now);
+            assertEquals(question, List.of(range(DAY + 18 * 3600, 0)), plan.getTimes());
+        }
+    }
+
+    @Test
+    public void nowIsUnderstoodWithoutItsWord() {
+        int now = DAY + 22 * 3600;
+        // the last day of the time is today: no limit at all
+        var plan = read("WORDS: a\nAFTER: -\nBEFORE: 2026-12-28\nLATEST: now", "Was ist jetzt los?");
+        plan.limit(0, 0, now, UTC);
+        assertTrue(plan.now);
+        plan = read("WORDS: a\nAFTER: 2026-12-28\nLATEST: now", "Was ist jetzt los?");
+        plan.limit(0, 0, now, UTC);
+        assertTrue(plan.now);
+        // the whole day is meant
+        plan = read("WORDS: a\nAFTER: 2026-12-28\nLATEST: now", "Що нового сьогодні?");
+        plan.limit(0, 0, now, UTC);
+        assertFalse(plan.now);
+        assertEquals(List.of(range(DAY, 0)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-28\nLATEST: yes", "Was gibt es Neues?");
+        plan.limit(0, 0, now, UTC);
+        assertFalse(plan.now);
+    }
+
+    @Test
+    public void sameHourTwiceIsNotOneMinute() {
+        int now = DAY + 86400 + 3600;
+        var plan = read("WORDS: a\nAFTER: 2026-12-28 18:00\nBEFORE: 2026-12-28 18:00", "що було вчора о 18:00?");
+        assertEquals(List.of(range(DAY + 18 * 3600, DAY + 86400)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-28 00:00\nBEFORE: 2026-12-28 00:00", "що було вчора?");
+        plan.limit(0, 0, now, UTC);
+        assertEquals(List.of(range(DAY, DAY + 86400)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-28 18:00\nBEFORE: 2026-12-28 20:30", "що було вчора з 18:00 до 20:30?");
+        assertEquals(List.of(range(DAY + 18 * 3600, DAY + 20 * 3600 + 1800)), plan.getTimes());
+        plan = read("WORDS: a\nAFTER: 2026-12-28 00:00\nBEFORE: 2026-12-28 23:59", "що було вчора?");
+        assertEquals(List.of(range(DAY, DAY + 86400)), plan.getTimes());
+    }
+
+    @Test
+    public void nextQuestionGetsOnlyTheTimeOfTheQuestion() {
+        int now = DAY + 22 * 3600;
+        // chosen in the menu, the question names none
+        var plan = read("WORDS: a\nLATEST: no", "Що про міст?");
+        plan.limit(now - 86400, 0, now, UTC);
+        assertTrue(plan.isTimed());
+        assertNull(plan.getToldTime());
+        // both: only what the question names goes on
+        plan = read("WORDS: a\nAFTER: 2026-12-27\nBEFORE: 2026-12-27", "Що вчора про міст?");
+        plan.limit(DAY - 3600, 0, now, UTC);
+        assertEquals(List.of(range(DAY - 3600, DAY)), plan.getTimes());
+        assertEquals(List.of(range(DAY - 86400, DAY)), plan.getToldTime().ranges());
+        // also in the second round
+        var next = read("WORDS: b", "Що вчора про міст?");
+        next.takeTime(plan);
+        assertEquals(plan.getToldTime(), next.getToldTime());
+        // and nothing when the user has chosen another time for it
+        plan = read("WORDS: a\nAFTER: 2026-12-27\nBEFORE: 2026-12-27", "Що вчора про міст?");
+        plan.ignoreTime();
+        plan.limit(DAY - 3600, 0, now, UTC);
+        assertNull(plan.getToldTime());
+
+        plan = read("WORDS: a\nLATEST: now", "що зараз?");
+        plan.limit(0, 0, now, UTC);
+        plan.narrow(3 * 3600, now);
+        assertTrue(plan.getToldTime().now());
+    }
+
+    @Test
+    public void everyPartOfTheTimeGetsItsShare() {
+        var fridays = List.of(range(DAY, DAY + 86400), range(DAY - 7 * 86400, DAY - 6 * 86400), range(DAY - 14 * 86400, DAY - 13 * 86400));
+        var dates = new ArrayList<Integer>();
+        for (int i = 0; i < 10; i++) {
+            dates.add(DAY + 100 - i);
+        }
+        dates.add(DAY - 7 * 86400 + 20);
+        dates.add(DAY - 7 * 86400 + 10);
+        dates.add(DAY - 14 * 86400 + 5);
+        // the message that is asked about is of another day
+        dates.add(DAY - 100 * 86400);
+        var shared = SearchPlan.share(dates, date -> date, fridays);
+        assertEquals(List.of(DAY - 100 * 86400, DAY + 100, DAY - 7 * 86400 + 20, DAY - 14 * 86400 + 5, DAY + 99, DAY - 7 * 86400 + 10, DAY + 98), shared.subList(0, 7));
+        assertEquals(dates.size(), shared.size());
+        assertEquals(dates, SearchPlan.share(dates, date -> date, fridays.subList(0, 1)));
+        assertEquals(dates, SearchPlan.share(dates, date -> date, List.of()));
+    }
+
+    @Test
+    public void nowGrowsUntilThereIsEnough() {
+        int now = DAY;
+        var hours = new java.util.ArrayList<Integer>();
+        for (int hour : new int[]{1, 2, 2, 5, 6, 20, 30, 24 * 6, 24 * 60}) {
+            hours.add(now - hour * 3600);
+        }
+        assertEquals(12 * 3600, SearchPlan.getNow(hours, now, 0));
+        // the answer was not there
+        assertEquals(86400, SearchPlan.getNow(hours, now, 12 * 3600));
+        assertEquals(7 * 86400, SearchPlan.getNow(hours, now, 86400));
+        assertEquals(0, SearchPlan.getNow(hours, now, 7 * 86400));
+        // never enough
+        assertEquals(7 * 86400, SearchPlan.getNow(List.of(now - 3600), now, 0));
+        assertEquals(0, SearchPlan.getNow(List.of(now - 30 * 86400), now, 0));
+        assertEquals(0, SearchPlan.getNow(List.of(), now, 0));
+
+        var plan = read("WORDS: a\nLATEST: now", "?");
+        plan.limit(0, 0, now, UTC);
+        plan.narrow(3 * 3600, now);
+        assertEquals(new SearchPlan.Time(List.of(range(now - 3 * 3600, 0)), true), plan.getTime());
+        // the next round looks for other words, and further back
+        var next = read("WORDS: b\nAFTER: 2026-01-01", "?");
+        next.takeTime(plan);
+        assertTrue(next.now);
+        assertFalse(next.isTimed());
+        next.narrow(0, now);
+        assertFalse(next.isTimed());
+        // not before the time that the user has chosen
+        plan = read("WORDS: a\nLATEST: now", "?");
+        plan.limit(now - 7200, 0, now, UTC);
+        plan.narrow(12 * 3600, now);
+        assertEquals(List.of(range(now - 7200, 0)), plan.getTimes());
+    }
+
+    @Test
+    public void anotherTimeIsChosenForTheQuestion() {
+        var plan = read("WORDS: a\nAFTER: 2026-12-27\nBEFORE: 2026-12-27\nLATEST: no", "що було вчора?");
+        plan.ignoreTime();
+        plan.limit(DAY - 7 * 86400, 0, DAY, UTC);
+        assertEquals(List.of(range(DAY - 7 * 86400, 0)), plan.getTimes());
+        assertFalse(plan.latest);
+        // "now" does not narrow it
+        plan = read("WORDS: a\nLATEST: now", "що зараз?");
+        plan.ignoreTime();
+        plan.limit(0, 0, DAY, UTC);
+        assertFalse(plan.now || plan.isTimed());
+        // nothing else is known about it
+        plan = read("WORDS: -\nAFTER: 2026-12-27\nLATEST: no", "що було вчора?");
+        plan.ignoreTime();
+        assertTrue(plan.latest);
+    }
+
+    @Test
+    public void calendarCountsForTheModel() {
+        var text = SearchPlan.calendar(DAY + 80000, UTC);
+        assertTrue(text, text.startsWith("=== Calendar, the latest days first ===\nMonday: 2026-12-28 (today), 2026-12-21, 2026-12-14, 2026-12-07, 2026-11-30\nSunday: 2026-12-27, 2026-12-20,"));
+        assertTrue(text, text.contains("\nFriday: 2026-12-25, 2026-12-18, 2026-12-11, 2026-12-04, 2026-11-27\n"));
+        // it is another day there
+        assertTrue(SearchPlan.calendar(DAY + 80000, TimeZone.getTimeZone("Europe/Kyiv")).contains("\nTuesday: 2026-12-29 (today)") || SearchPlan.calendar(DAY + 80000, TimeZone.getTimeZone("Europe/Kyiv")).contains("===\nTuesday: 2026-12-29 (today)"));
+        assertTrue(SearchPlan.userForPosts(DAY, UTC, "", "?", List.of()).contains("Monday: 2026-12-28 (today)"));
+        for (var system : new String[]{SearchPlan.system("Ann", 5), SearchPlan.systemForPosts(5)}) {
+            assertTrue(system.contains("\nDAYS: "));
+            assertTrue(system.contains("\nLATEST: now if"));
+            assertTrue(system.contains("take the subject and the time from there"));
+        }
     }
 }

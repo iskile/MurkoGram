@@ -211,7 +211,7 @@ public final class DailyDigest {
 
     /** The digest among the other summaries, see {@link UnreadSummaryHelper#openDialogs}. */
     static String getList(Digest digest) {
-        return "digest" + digest.id + (digest.id == Digest.ONCE ? "|" + digest.query + "|" + (digest.period == null ? "" : digest.period.write()) : "");
+        return "digest" + digest.id + (digest.id == Digest.ONCE ? "|" + digest.query + "|" + (digest.period == null ? "" : digest.period.write()) + (digest.timed ? "|timed" : "") : "");
     }
 
     /** All the chosen folders have been deleted: other chats must not get into the digest instead. */

@@ -51,6 +51,8 @@ public final class Digest {
     public String query = "";
     /** Null for the unread messages. */
     public Period period;
+    /** The user has chosen the period for this query, only for {@link #ONCE}: it is not saved. */
+    boolean timed;
     /** The last post: a tap on the notification opens it. */
     public int posted;
     /** The post is being sent. After a restart of the app it must not be sent again. */

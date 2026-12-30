@@ -941,12 +941,17 @@ public class UnreadSummaryHelper {
         summarizeDialogs(fragment, DailyDigest.getList(digest), digest, dialogs, DailyDigest.getTitle(digest), period == null ? digest.getPeriod() : period, period != null, starter, again, false, 0);
     }
 
-    /** A digest of everything that the channels write about something, only once. */
-    private static void summarizeFound(BaseFragment fragment, String query, Period usual) {
+    /**
+     * A digest of everything that the channels write about something, only once.
+     *
+     * @param timed the user has chosen the time, whatever the query tells
+     */
+    private static void summarizeFound(BaseFragment fragment, String query, Period usual, boolean timed) {
         var digest = new Digest(Digest.ONCE, fragment.getUserConfig().getClientUserId());
         digest.setQuery(query);
         digest.name = LocaleController.formatString(R.string.AiFindPostsDigestOf, digest.query);
         digest.period = usual;
+        digest.timed = timed;
         open(fragment, getListKey(DailyDigest.getList(digest)), new Starter() {
             @Override
             public void start(BaseFragment on, int afterId, boolean again, Period period) {
@@ -1748,6 +1753,14 @@ public class UnreadSummaryHelper {
         // the time that is searched, null for all of it
         Period period;
         int from;
+        // the user has chosen it for this question: what the question says about the time does not count
+        boolean timed;
+        // it is asked once more: the answer that was there stays until this one comes
+        Question previous;
+        // why it could not be asked once more
+        String failure = "";
+        // the models that have got it, also if they have not found anything
+        final Set<String> askedOf = new HashSet<>();
         // of the found messages by their ids, see SummaryPrompt.keepBest
         Map<Integer, Integer> ranks = Collections.emptyMap();
 
@@ -1758,6 +1771,18 @@ public class UnreadSummaryHelper {
         /** Posts of all the channels, there can be more than the model has read. */
         List<PostSearch.Post> getPosts() {
             return search instanceof PostSearch posts ? posts.getPosts() : Collections.emptyList();
+        }
+
+        /** The same one again. */
+        Question copy() {
+            var copy = new Question(text);
+            // for the kind of it, asking makes another one
+            copy.search = search;
+            copy.everywhere = everywhere;
+            copy.period = period;
+            copy.timed = timed;
+            copy.previous = error == null ? this : null;
+            return copy;
         }
 
         /** For another try. */
@@ -2027,7 +2052,12 @@ public class UnreadSummaryHelper {
         /** Any other link is a mistake of the model, or a trick of a message. */
         private boolean isKnownLink(String url) {
             var portions = new ArrayList<Portion>(shown);
-            portions.addAll(questions);
+            for (var question : questions) {
+                portions.add(question);
+                if (question.previous != null) {
+                    portions.add(question.previous);
+                }
+            }
             for (var portion : portions) {
                 for (var part : portion.parts) {
                     for (var entry : part.prompt.included) {
@@ -2263,6 +2293,7 @@ public class UnreadSummaryHelper {
             created.setOnOpenChat(one && !isChat(fragment, sources.get(0).dialogId, topicId) ? () -> UnreadSummaryHelper.openMessage(fragment, sources.get(0).dialogId, topicId, 0) : null);
             created.setOnStop(this::stop);
             created.setOnAsk(LocaleController.getString(kind != KIND_QUESTIONS ? R.string.AiAskHint : isAboutChannels() ? R.string.AiFindPostsHint : R.string.AiAskChatHint), this::ask);
+            created.setOnClear(this::clearQuestions, this::canClear);
             created.setKnownLinks(this::isKnownLink);
             return created;
         }
@@ -2293,8 +2324,10 @@ public class UnreadSummaryHelper {
             cancel();
             if (asking != null) {
                 // the question stays, with a link to ask it again
-                asking.error = LocaleController.getString(R.string.AiAskStopped);
+                var question = asking;
+                question.error = LocaleController.getString(R.string.AiAskStopped);
                 endQuestion();
+                restore(question);
             }
             for (var question : questions) {
                 question.release();
@@ -2515,6 +2548,10 @@ public class UnreadSummaryHelper {
                 // not from the archive, not about other digests, and what may not be copied is not copied
                 return (dialog == null || dialog.folder_id == 0) && !DailyDigest.hasPosts(account, dialogId) && !(posted && (message.id <= digest.getReached(dialogId, 0) || message.noforwards || controller.isPeerNoForwards(dialogId)));
             });
+            if (digest.id != Digest.ONCE || digest.timed || once) {
+                // it has a time of its own, and what it is about can be on other days: "where to go at the weekend"
+                posts.ignoreTime();
+            }
             search = posts;
             posts.find();
         }
@@ -3279,7 +3316,7 @@ public class UnreadSummaryHelper {
 
         private boolean fromCache(Part part) {
             var cached = cache.get(getCacheKey(part));
-            if (cached == null || cached.time < notBefore || SystemClock.elapsedRealtime() - cached.time >= RESULT_CACHE_MS) {
+            if (cached == null || cached.time < notBefore || asking != null && asking.previous != null || SystemClock.elapsedRealtime() - cached.time >= RESULT_CACHE_MS) {
                 return false;
             }
             part.answer = cached.text;
@@ -3553,6 +3590,116 @@ public class UnreadSummaryHelper {
             askAbout(copies.values());
         }
 
+        private boolean canAsk() {
+            return asking == null && window != null && fragment != null && !isBusy();
+        }
+
+        /** Once more: there can be new messages, or the first answer was not good. */
+        private void repeat(Question question) {
+            replace(question, question.copy());
+        }
+
+        /** @param chosen null for all the time */
+        private void repeat(Question question, Period chosen) {
+            var again = question.copy();
+            again.timed = true;
+            again.period = chosen;
+            replace(question, again);
+        }
+
+        private void replace(Question question, Question again) {
+            int index = questions.indexOf(question);
+            if (index >= 0 && canAsk()) {
+                questions.set(index, again);
+                ask(again);
+            }
+        }
+
+        /** The new answer has not come: the one that was there is shown again. */
+        private Question restore(Question question) {
+            var previous = question.previous;
+            if (previous == null) {
+                return question;
+            }
+            questions.set(questions.indexOf(question), previous);
+            // the user knows about the own stop
+            previous.failure = question.error.equals(LocaleController.getString(R.string.AiAskStopped)) ? "" : question.error;
+            previous.planLimit = question.planLimit;
+            return previous;
+        }
+
+        private QuestionActions getActions(Question question) {
+            // a question about a summary is about its messages, whatever their time is
+            boolean searched = kind == KIND_QUESTIONS || question.search != null;
+            return new QuestionActions(this::canAsk, () -> repeat(question), !searched ? null : () -> {
+                if (canAsk()) {
+                    QuestionActions.pickTime(fragment, window.getView(), question.period, chosen -> repeat(question, chosen));
+                }
+            }, () -> {
+                if (window != null && window.getView() != null) {
+                    window.getView().suggest(question.text);
+                }
+            }, () -> remove(question));
+        }
+
+        /** The next questions do not get it either. */
+        private void remove(Question question) {
+            int index = questions.indexOf(question);
+            if (index < 0 || !canAsk()) {
+                return;
+            }
+            questions.remove(index);
+            showRest(R.string.AiAskRemoved, () -> questions.add(Math.min(index, questions.size()), question));
+        }
+
+        /** Not while older messages are being summarized. */
+        private boolean canClear() {
+            return !questions.isEmpty() && fragment != null && (asking != null || !isBusy());
+        }
+
+        /** The summary stays. */
+        private void clearQuestions() {
+            if (!canClear()) {
+                return;
+            }
+            if (asking != null) {
+                cancel();
+                var question = asking;
+                question.error = LocaleController.getString(R.string.AiAskStopped);
+                endQuestion();
+                restore(question);
+            }
+            var cleared = new ArrayList<>(questions);
+            questions.clear();
+            showRest(R.string.AiAskCleared, () -> questions.addAll(0, cleared));
+        }
+
+        /** After some of the questions are gone. @param undo puts them back */
+        private void showRest(int text, Runnable undo) {
+            keepQuestions();
+            present(presentedError, presentedRetry, -1);
+            window.getView().showUndo(text, () -> {
+                undo.run();
+                keepQuestions();
+                if (window != null && (asking != null || !isBusy())) {
+                    present(presentedError, presentedRetry, -1);
+                }
+            });
+        }
+
+        /** A window that has only questions is kept while there are some. */
+        private void keepQuestions() {
+            if (kind != KIND_QUESTIONS) {
+                return;
+            }
+            if (questions.isEmpty()) {
+                kept.remove(getKey(account, key));
+                finishedAt = 0;
+            } else {
+                keep();
+            }
+        }
+
         /** The first words of a question, for the ones who do not know what can be asked. */
         private void appendExamples(SpannableStringBuilder text) {
             boolean channels = isAboutChannels();
@@ -3580,6 +3727,7 @@ public class UnreadSummaryHelper {
         /** The answer can be anywhere in the chat. */
         private void search(Question question) {
             var source = getSearched(question);
+            question.askedOf.add(source.target.key);
             String earlier = AiPrompts.earlier(getAsked(source.target), AiPrompts.MAX_EARLIER_CHARS / 5);
             var listener = new MessageSearch.Listener() {
                 @Override
@@ -3604,11 +3752,16 @@ public class UnreadSummaryHelper {
                 }
             };
             // a question about a summary looks everywhere if the answer is not there
-            question.period = kind == KIND_QUESTIONS ? period : null;
-            question.from = question.period == null ? 0 : period.getStart(ConnectionsManager.getInstance(account).getCurrentTime());
-            int to = question.period == null ? 0 : period.to();
+            if (!question.timed && question.previous == null) {
+                question.period = kind == KIND_QUESTIONS ? period : null;
+            }
+            question.from = question.period == null ? 0 : question.period.getStart(ConnectionsManager.getInstance(account).getCurrentTime());
+            int to = question.period == null ? 0 : question.period.to();
             question.search = isAboutChannels() ? new PostSearch(account, source.target, question.text, earlier, question.from, to, listener)
                     : new ChatSearch(account, source.target, source.dialogId, source.topicId, source.title, source.type, selfName, question.text, earlier, question.from, to, listener);
+            if (question.timed) {
+                question.search.ignoreTime();
+            }
             if (kind == KIND_QUESTIONS) {
                 // the window can be closed before the answer
                 keep();
@@ -3738,6 +3891,7 @@ public class UnreadSummaryHelper {
             }
             question.error = null;
             question.note = "";
+            question.failure = "";
             ExchangeRates.refresh();
             suspended = portion;
             asking = question;
@@ -3751,6 +3905,7 @@ public class UnreadSummaryHelper {
             asking.status = null;
             if (asking.error == null) {
                 asking.release();
+                asking.previous = null;
             }
             portion = suspended;
             suspended = null;
@@ -3772,6 +3927,7 @@ public class UnreadSummaryHelper {
 
         private void askAbout(Collection<Source> copies) {
             for (var source : copies) {
+                asking.askedOf.add(source.target.key);
                 asking.groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(source);
             }
             for (var group : asking.groups.values()) {
@@ -3790,7 +3946,7 @@ public class UnreadSummaryHelper {
             }
             String system = AiPrompts.question(getLanguage(), selfName, sources.size() > 1 || isAboutChannels(), personal, asking.search == null ? AiPrompts.Searched.NONE : isAboutChannels() ? AiPrompts.Searched.POSTS : AiPrompts.Searched.CHAT);
             String before = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
-            String limited = asking.period == null ? "" : AiPrompts.limited(asking.from, asking.period.to(), TimeZone.getDefault());
+            String limited = asking.search == null ? "" : AiPrompts.limited(asking.search.getTime(), asking.timed, TimeZone.getDefault());
             var texts = getTexts(group);
             String after = "\n" + getToday(texts, asking.text, target) + ExchangeRates.describe(asking.text, TimeZones.Text.plain(texts)) + limited + AiPrompts.questionTail(asking.text);
             if (target.isDevice) {
@@ -3821,13 +3977,19 @@ public class UnreadSummaryHelper {
                     break;
                 }
                 var answer = new StringBuilder();
-                for (var part : question.getFound()) {
+                var found = question.getFound();
+                if (found.isEmpty() && question.error == null && question.askedOf.contains(target.key)) {
+                    // the next one can still go on with it
+                    answer.append("Nothing has been found.\n");
+                }
+                for (var part : found) {
                     if (part.target.key.equals(target.key)) {
                         answer.append(MessageMarks.plain(AiPrompts.withoutNoAnswer(part.answer))).append('\n');
                     }
                 }
                 if (answer.length() > 0) {
-                    asked.add(new AiPrompts.Asked(question.text, answer.toString()));
+                    // the user can have chosen another time for the next one
+                    asked.add(new AiPrompts.Asked(question.text, answer.toString(), question.search == null ? "" : AiPrompts.getAskedTime(question.search.getToldTime(), TimeZone.getDefault())));
                 }
             }
             return asked;
@@ -3873,10 +4035,14 @@ public class UnreadSummaryHelper {
         }
 
         private void appendQuestion(SpannableStringBuilder text, Question question) {
-            appendHeading(text, question.text, false);
+            getActions(question).appendQuestion(text, question.text, window.getView());
             text.append("\n");
             if (question.status != null) {
                 appendGray(text, question.status);
+                if (question.previous != null) {
+                    text.append("\n");
+                    appendAnswer(text, question.previous);
+                }
                 return;
             }
             if (question.error != null) {
@@ -3886,6 +4052,16 @@ public class UnreadSummaryHelper {
                 appendPosts(text, question);
                 return;
             }
+            if (!question.failure.isEmpty()) {
+                QuestionActions.appendFailure(text, question.failure, question.planLimit, fragment.getResourceProvider());
+            }
+            appendAnswer(text, question);
+            if (asking == null && question == questions.get(questions.size() - 1)) {
+                getActions(question).appendLast(text, this::clearQuestions, window.getView());
+            }
+        }
+
+        private void appendAnswer(SpannableStringBuilder text, Question question) {
             var found = question.getFound();
             boolean first = true;
             for (var part : found) {
@@ -3908,12 +4084,18 @@ public class UnreadSummaryHelper {
                     text.append("  ");
                     SummaryBottomSheet.appendAction(text, R.string.AiAskWholeChat, () -> searchInstead(question));
                 }
+                if (question.search != null && question.search.getTime() != null) {
+                    getActions(question).appendAllTime(text, window.getView(), () -> repeat(question, null));
+                }
             }
             appendPosts(text, question);
-            if (kind == KIND_QUESTIONS && !Objects.equals(question.period, period)) {
-                // the window shows the one for the next question
+            // the window shows the one for the next question
+            String time = question.search == null ? "" : QuestionActions.describeTime(question.search.getTime(), question.period, question.from, !question.timed && (kind != KIND_QUESTIONS || Objects.equals(question.period, period)));
+            if (!time.isEmpty()) {
+                int start = text.length();
                 text.append("\n");
-                appendGray(text, question.period == null ? LocaleController.getString(R.string.AiPeriodAll) : PeriodPicker.describeAlone(question.period));
+                appendGray(text, time);
+                SummaryBottomSheet.setNotCopied(text, start);
             }
             if (!question.note.isEmpty()) {
                 text.append("\n");
@@ -3939,7 +4121,7 @@ public class UnreadSummaryHelper {
             var from = fragment;
             if (isShown(from) && asking == null) {
                 hideWindow();
-                summarizeFound(from, question.text, question.period);
+                summarizeFound(from, question.text, question.period, question.timed);
             }
         }
 
@@ -4246,7 +4428,7 @@ public class UnreadSummaryHelper {
                 var question = asking;
                 question.error = message;
                 endQuestion();
-                present(presentedError, presentedRetry, getPosition(question));
+                present(presentedError, presentedRetry, getPosition(restore(question)));
             } else if (window == null) {
                 finishInBackground(message);
             } else if (shown.isEmpty()) {

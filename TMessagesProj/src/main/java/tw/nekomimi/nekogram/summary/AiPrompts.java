@@ -53,13 +53,58 @@ public class AiPrompts {
     }
 
     /**
-     * The user has chosen the time that a question is about, see {@link Period}.
+     * Which time the messages were looked for in, empty if in all of it.
      *
-     * @param to 0 until now
+     * @param chosen the user has chosen it for this question, whatever the question tells
      */
-    public static String limited(long from, long to, TimeZone timeZone) {
+    static String limited(SearchPlan.Time time, boolean chosen, TimeZone timeZone) {
+        if (chosen) {
+            return describeChosen(time, timeZone) + "\n";
+        }
+        if (time == null) {
+            return "";
+        }
+        return "The question is only about this time: " + describe(time, timeZone) + ". Only its messages have been looked for.\n"
+                + (time.now() ? "It asks what goes on now: the newest messages matter the most, the older ones only tell how it has come to that.\n" : "");
+    }
+
+    /** The same after {@link #found}: what stands next to the message is there in any case. */
+    static String limitedAround(SearchPlan.Time time, boolean chosen, TimeZone timeZone) {
+        return chosen ? "\n\n" + describeChosen(time, timeZone) + " The messages around the message are here in any case." : time == null ? "" : "\n\nThe question is only about this time: " + describe(time, timeZone) + ". Only its messages have been looked for, together with the ones around the message.";
+    }
+
+    /** "Yesterday" is still in the question, and a model would leave out all the other days. */
+    private static String describeChosen(SearchPlan.Time time, TimeZone timeZone) {
+        return "The user has chosen the time for this question: " + (time == null ? "all the time" : describe(time, timeZone)) + ". Only its messages have been looked for. "
+                + "What the question itself says about the time, such as \"yesterday\" or \"now\", does not count: answer from the messages that are here and name their dates.";
+    }
+
+    private static String describe(SearchPlan.Time time, TimeZone timeZone) {
         String format = DAY_FORMAT + " HH:mm";
-        return "The user asks only about the time from " + format(format, from, timeZone) + " to " + (to == 0 ? "now" : format(format, to, timeZone)) + ", and all the messages are from it.\n";
+        var text = new StringBuilder();
+        for (var range : time.ranges()) {
+            int from = range.after();
+            int to = range.before();
+            text.append(text.length() == 0 ? "" : "; ");
+            if (to > 0 && isMidnight(to, timeZone) && (from == 0 || isMidnight(from, timeZone))) {
+                // the last day and not the end of it: another model takes the days from here
+                String first = format(DAY_FORMAT, from, timeZone);
+                String last = format(DAY_FORMAT, to - 1, timeZone);
+                text.append(from == 0 ? "until the end of " + last : first.equals(last) ? "on " + first : "from " + first + " to " + last + ", both included");
+            } else {
+                text.append(from == 0 ? "" : "from " + format(format, from, timeZone) + " ").append("to ").append(to == 0 ? "now" : format(format, to, timeZone));
+            }
+        }
+        return text.toString();
+    }
+
+    private static boolean isMidnight(long date, TimeZone timeZone) {
+        return "00:00".equals(format("HH:mm", date, timeZone));
+    }
+
+    /** For {@link Asked}: the next question can go on with this time. "Now" is another one by then. */
+    static String getAskedTime(SearchPlan.Time time, TimeZone timeZone) {
+        return time == null ? "" : time.now() ? "what goes on now" : describe(time, timeZone);
     }
 
     private static String format(String pattern, long date, TimeZone timeZone) {
@@ -68,8 +113,16 @@ public class AiPrompts {
         return format.format(new Date(date * 1000));
     }
 
-    /** A question of the user and what this model has answered. */
-    public record Asked(String question, String answer) {
+    /**
+     * A question of the user and what this model has answered.
+     *
+     * @param time that the question tells, empty if it tells none
+     */
+    public record Asked(String question, String answer, String time) {
+
+        public Asked(String question, String answer) {
+            this(question, answer, "");
+        }
     }
 
     /**
@@ -136,7 +189,8 @@ public class AiPrompts {
     public static String earlier(List<Asked> asked, int maxChars) {
         var result = new StringBuilder();
         for (int i = asked.size() - 1; i >= 0; i--) {
-            var one = "Question: " + SummaryPrompt.singleLine(asked.get(i).question, MAX_QUESTION_CHARS) + "\nAnswer: " + asked.get(i).answer.trim().replace("===", "=").replace("\n", "\n> ") + "\n";
+            String time = asked.get(i).time;
+            var one = "Question" + (time.isEmpty() ? "" : " (about the time " + time + ")") + ": " + SummaryPrompt.singleLine(asked.get(i).question, MAX_QUESTION_CHARS) + "\nAnswer: " + asked.get(i).answer.trim().replace("===", "=").replace("\n", "\n> ") + "\n";
             if (result.length() + one.length() > maxChars) {
                 if (result.length() == 0 && maxChars > 100) {
                     // the user speaks about this one

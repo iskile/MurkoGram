@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 
 import tw.nekomimi.nekogram.NekoConfig;
@@ -80,6 +81,8 @@ final class ChatSearch implements MessageSearch {
     private final LinkedHashMap<Long, String> people = new LinkedHashMap<>();
     // of this round
     private final HashMap<Integer, SearchPlan.Hit> hits = new HashMap<>();
+    // found before the time of "now", the next round goes further back
+    private final HashMap<Integer, SearchPlan.Hit> older = new HashMap<>();
     // with the ranks
     private final HashMap<Integer, Integer> chosen = new HashMap<>();
     private String aboutText;
@@ -88,6 +91,9 @@ final class ChatSearch implements MessageSearch {
     private List<SearchPlan.Hit> judged;
     private final ArrayDeque<Runnable> steps = new ArrayDeque<>();
     private SearchPlan plan;
+    // how long "now" was in this round, see SearchPlan.getNow
+    private int nowLength;
+    private boolean anyTime;
     private int round;
     // of the searches
     private int answered;
@@ -166,6 +172,7 @@ final class ChatSearch implements MessageSearch {
         latest.clear();
         given.clear();
         hits.clear();
+        older.clear();
         chosen.clear();
         steps.clear();
     }
@@ -181,6 +188,22 @@ final class ChatSearch implements MessageSearch {
             aiTask.cancel();
             aiTask = null;
         }
+    }
+
+    @Override
+    public void ignoreTime() {
+        anyTime = true;
+    }
+
+    @Override
+    public SearchPlan.Time getTime() {
+        // a short chat is read without a plan
+        return plan != null ? plan.getTime() : from > 0 || to > 0 ? new SearchPlan.Time(Collections.singletonList(new SearchPlan.Range(from, to)), false) : null;
+    }
+
+    @Override
+    public SearchPlan.Time getToldTime() {
+        return plan == null ? null : plan.getToldTime();
     }
 
     @Override
@@ -213,15 +236,21 @@ final class ChatSearch implements MessageSearch {
                         found.remove(message);
                     }
                 }
-                if (complete && !found.isEmpty() && fits(found)) {
+                if (complete && (found.isEmpty() ? about != null : fits(found))) {
                     // the model gets the whole chat
                     round = MAX_ROUNDS;
-                    if (about != null && latest.contains(about.id)) {
+                    if (about == null) {
+                        addLatest(latest.size());
+                    } else {
                         // if not all of it fits after all, what stands next to the message stays
                         chosen.put(about.id, 0);
+                        if (!latest.contains(about.id)) {
+                            // the user has chosen another time
+                            addLatest(latest.size());
+                            request(getHistory(about.id, 0, -AROUND, AROUND * 2), around -> addAround(around, false));
+                            return;
+                        }
                         SearchPlan.spread(chosen, latest, false);
-                    } else {
-                        addLatest(latest.size(), 0);
                     }
                     deliver();
                 } else {
@@ -288,13 +317,56 @@ final class ChatSearch implements MessageSearch {
                 listener.onFailed(error, error.getLocalizedMessage());
                 return;
             }
+            var last = plan;
             plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, fallback == null ? question : fallback, names, words, TimeZone.getDefault());
+            if (anyTime) {
+                plan.ignoreTime();
+            }
+            if (last != null) {
+                plan.takeTime(last);
+            } else {
+                plan.limit(from, to, (int) now, TimeZone.getDefault());
+            }
             if (about != null && plan.words.isEmpty() && plan.people.isEmpty()) {
                 // with nothing to look for, what stands next to the message tells more than the newest messages of the chat
-                plan.latest = false;
+                plan.latest = plan.now = false;
             }
-            plan.limit(from, to);
             findPeople();
+        });
+    }
+
+    /** What goes on now is told by the last hours. @param dates of what there is about it */
+    private void narrow(List<Integer> dates) {
+        int now = ConnectionsManager.getInstance(account).getCurrentTime();
+        nowLength = SearchPlan.getNow(dates, now, nowLength);
+        plan.narrow(nowLength, now);
+    }
+
+    private boolean isAbout(int id) {
+        return about != null && about.id == id;
+    }
+
+    private void narrowHits() {
+        for (var hit : older.values()) {
+            hits.putIfAbsent(hit.id(), hit);
+        }
+        older.clear();
+        if (!plan.now) {
+            return;
+        }
+        var dates = new ArrayList<Integer>();
+        for (var hit : hits.values()) {
+            if (!isAbout(hit.id())) {
+                dates.add(hit.date());
+            }
+        }
+        narrow(dates);
+        hits.values().removeIf(hit -> {
+            boolean before = !plan.contains(hit.date()) && !isAbout(hit.id());
+            if (before) {
+                older.put(hit.id(), hit);
+            }
+            return before;
         });
     }
 
@@ -371,25 +443,42 @@ final class ChatSearch implements MessageSearch {
     private void addSearches() {
         answered = 0;
         lastError = null;
-        var searched = new ArrayList<>(plan.words.subList(0, Math.min(maxWords, plan.words.size())));
+        var searched = new ArrayList<>(plan.words.subList(0, Math.min(plan.getMaxWords(maxWords), plan.words.size())));
+        int withPerson = Math.min(plan.getTimes().size() > 1 ? 1 : WORDS_WITH_PERSON, searched.size());
         words.addAll(searched);
         if (about != null && round == 1) {
-            // no search can find it more times
-            hit(about, ABOUT_SCORE);
+            // no search can find it more times, and it is needed whatever the time is
+            SearchPlan.count(hits, about.id, about.date, ABOUT_SCORE);
         }
         for (var word : searched) {
             addSearch(word, 0, 2);
         }
         for (long person : people.keySet()) {
-            for (var word : searched.subList(0, Math.min(WORDS_WITH_PERSON, searched.size()))) {
+            for (var word : searched.subList(0, withPerson)) {
                 addSearch(word, person, 3);
             }
             if (round == 1) {
                 addSearch("", person, 1);
             }
         }
-        if (searched.isEmpty() && people.isEmpty() && (plan.after > 0 || plan.before > 0)) {
-            steps.add(() -> readPeriod(0));
+        if (searched.isEmpty() && people.isEmpty() && older.isEmpty()) {
+            if (plan.now) {
+                var dates = new ArrayList<Integer>();
+                for (int id : latest) {
+                    if (!given.contains(id)) {
+                        dates.add(messages.get(id).date);
+                    }
+                }
+                narrow(dates);
+            }
+            for (var time : plan.isTimed() ? plan.getTimes() : Collections.<SearchPlan.Range>emptyList()) {
+                steps.add(() -> readPeriod(time, 0, chosen.size() + maxPeriod / plan.getTimes().size()));
+            }
+        } else {
+            steps.add(() -> {
+                narrowHits();
+                next();
+            });
         }
         steps.add(this::judge);
         steps.add(() -> {
@@ -404,10 +493,10 @@ final class ChatSearch implements MessageSearch {
             next();
             return;
         }
-        var found = SearchPlan.choose(hits.values(), Math.max(maxHits, Decisions.getMaxItems()));
+        var found = SearchPlan.choose(hits.values(), Math.max(maxHits, Decisions.getMaxItems()), plan.getTimes());
         // the message itself is needed in any case
         var own = new ArrayList<SearchPlan.Hit>();
-        found.removeIf(hit -> about != null && hit.id() == about.id && own.add(hit));
+        found.removeIf(hit -> isAbout(hit.id()) && own.add(hit));
         String asked = DecisionPrompts.useful(question, describe(), about != null, !aboutPart.isEmpty());
         var items = new ArrayList<Decisions.Item>();
         // the positions of the items: what is said in a voice message can be unknown
@@ -452,9 +541,11 @@ final class ChatSearch implements MessageSearch {
                     int position = asks.get(i);
                     all[position] = unheard.contains(position) ? Math.max(probabilities[i], DecisionPrompts.UNKNOWN) : probabilities[i];
                 }
-                for (int i : DecisionPrompts.pick(all, found.size(), maxHits - own.size())) {
-                    judged.add(found.get(i));
+                var useful = new ArrayList<SearchPlan.Hit>();
+                for (int i : DecisionPrompts.pick(all, found.size(), found.size())) {
+                    useful.add(found.get(i));
                 }
+                judged.addAll(SearchPlan.share(useful, SearchPlan.Hit::date, plan.getTimes()).subList(0, Math.max(0, Math.min(useful.size(), maxHits - own.size()))));
             }
             next();
         });
@@ -467,22 +558,22 @@ final class ChatSearch implements MessageSearch {
         return message.voiceTranscriptionFinal && message.voiceTranscription != null ? message.voiceTranscription.trim() : "";
     }
 
-    /** Everything of the days that are asked about, the newest messages first. */
-    private void readPeriod(int offsetId) {
+    /** Everything of the days that are asked about, the newest messages first. @param max of the chosen messages together with these */
+    private void readPeriod(SearchPlan.Range time, int offsetId, int max) {
         listener.onProgress(LocaleController.getString(R.string.AiAskReading));
-        request(getHistory(offsetId, offsetId == 0 ? plan.before : 0, 0, PAGE), found -> {
+        request(getHistory(offsetId, offsetId == 0 ? time.before() : 0, 0, PAGE), found -> {
             int lowest = Integer.MAX_VALUE;
             boolean goesOn = !found.isEmpty();
             for (var message : found) {
                 lowest = Math.min(lowest, message.id);
-                if (message.date < plan.after || chosen.size() >= maxPeriod) {
+                if (message.date < time.after() || chosen.size() >= max) {
                     goesOn = false;
                 } else if (!given.contains(message.id)) {
                     chosen.put(message.id, LATEST_RANK + chosen.size());
                 }
             }
             if (goesOn && lowest != offsetId) {
-                readPeriod(lowest);
+                readPeriod(time, lowest, max);
             } else {
                 next();
             }
@@ -495,6 +586,13 @@ final class ChatSearch implements MessageSearch {
         if (from instanceof TLRPC.TL_inputPeerEmpty) {
             return;
         }
+        for (var time : plan.getTimes()) {
+            addSearch(word, person, from, time, score);
+        }
+    }
+
+    private void addSearch(String word, long person, TLRPC.InputPeer from, SearchPlan.Range time, int score) {
+        var controller = MessagesController.getInstance(account);
         steps.add(() -> {
             listener.onProgress(LocaleController.formatString(R.string.AiAskFinding, word.isEmpty() ? people.get(person) : word));
             var req = new TLRPC.TL_messages_search();
@@ -502,8 +600,8 @@ final class ChatSearch implements MessageSearch {
             req.q = word;
             req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
             req.limit = FOUND_BY_WORD;
-            req.min_date = plan.after;
-            req.max_date = plan.before;
+            req.min_date = time.after();
+            req.max_date = time.before();
             if (from != null) {
                 req.from_id = from;
                 req.flags |= 1;
@@ -522,14 +620,14 @@ final class ChatSearch implements MessageSearch {
     }
 
     private void hit(TLRPC.Message message, int score) {
-        if (!given.contains(message.id) && message.date >= plan.after && (plan.before == 0 || message.date < plan.before)) {
+        if (!given.contains(message.id) && plan.contains(message.date)) {
             SearchPlan.count(hits, message.id, message.date, score);
         }
     }
 
     /** The best of the found messages, what is written around them and what they reply to. */
     private void choose() {
-        var best = judged != null ? judged : SearchPlan.choose(hits.values(), maxHits);
+        var best = judged != null ? judged : SearchPlan.choose(hits.values(), maxHits, plan.getTimes());
         var replied = new LinkedHashMap<Integer, Integer>();
         for (int i = 0; i < best.size(); i++) {
             int id = best.get(i).id();
@@ -540,7 +638,7 @@ final class ChatSearch implements MessageSearch {
             }
         }
         if (plan.latest) {
-            addLatest(maxLatest, plan.after);
+            addLatest(maxLatest);
         }
         if (best.isEmpty()) {
             return;
@@ -605,13 +703,25 @@ final class ChatSearch implements MessageSearch {
         return message.date >= from && (to == 0 || message.date < to);
     }
 
-    private void addLatest(int count, int after) {
+    /** Only of the time that is asked about: the model is told that there is nothing else. */
+    private void addLatest(int count) {
         for (int i = 0; i < Math.min(count, latest.size()); i++) {
             int id = latest.get(i);
-            if (!given.contains(id) && messages.get(id).date >= after) {
+            if (!given.contains(id) && (plan == null || plan.contains(messages.get(id).date))) {
                 chosen.merge(id, LATEST_RANK + i, Math::min);
             }
         }
+    }
+
+    /** The message that the question is about and the ones around it are needed whatever time is chosen. */
+    private Set<Integer> getNear() {
+        if (about == null || !chosen.containsKey(about.id)) {
+            return Collections.emptySet();
+        }
+        var ids = new ArrayList<>(chosen.keySet());
+        Collections.sort(ids);
+        int place = ids.indexOf(about.id);
+        return new HashSet<>(ids.subList(Math.max(0, place - AROUND), Math.min(ids.size(), place + AROUND + 1)));
     }
 
     private void deliver() {
@@ -625,10 +735,11 @@ final class ChatSearch implements MessageSearch {
         }
         if (chosen.isEmpty() && given.isEmpty()) {
             // the last hope
-            addLatest(maxLatest, 0);
+            addLatest(maxLatest);
         }
         // also around a found one, and what it replies to
-        chosen.keySet().removeIf(id -> !isInTime(messages.get(id)));
+        var near = getNear();
+        chosen.keySet().removeIf(id -> !isInTime(messages.get(id)) && !near.contains(id));
         var result = new TLRPC.TL_messages_messages();
         var ids = new ArrayList<>(chosen.keySet());
         Collections.sort(ids);

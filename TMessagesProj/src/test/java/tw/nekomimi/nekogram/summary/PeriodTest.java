@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.List;
 import java.util.TimeZone;
 
 public class PeriodTest {
@@ -56,7 +57,7 @@ public class PeriodTest {
     @Test
     public void questionTellsItsTime() {
         var utc = TimeZone.getTimeZone("UTC");
-        assertTrue(AiPrompts.limited(NOW, 0, utc).contains("from Monday, 2026-12-28 00:00 to now"));
-        assertTrue(AiPrompts.limited(NOW, NOW + 3600, utc).contains("to Monday, 2026-12-28 01:00"));
+        assertTrue(AiPrompts.limited(new SearchPlan.Time(List.of(new SearchPlan.Range(NOW, 0)), false), false, utc).contains("from Monday, 2026-12-28 00:00 to now"));
+        assertTrue(AiPrompts.limited(new SearchPlan.Time(List.of(new SearchPlan.Range(NOW, NOW + 3600)), false), false, utc).contains("to Monday, 2026-12-28 01:00"));
     }
 }

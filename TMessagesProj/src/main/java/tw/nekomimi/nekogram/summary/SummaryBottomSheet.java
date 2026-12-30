@@ -23,6 +23,7 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.AbsoluteSizeSpan;
 import android.text.style.ClickableSpan;
 import android.text.style.URLSpan;
 import android.text.util.Linkify;
@@ -55,6 +56,7 @@ import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AlertsCreator;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.ItemOptions;
@@ -66,6 +68,7 @@ import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -87,6 +90,7 @@ public class SummaryBottomSheet extends BottomSheet {
     private final LinearLayout progressLayout;
     private final TextView statusView;
     private final NestedScrollView scrollView;
+    private final FrameLayout bulletinLayout;
     private final TextView textView;
     private final TextView noteView;
     // for the messages that are older than the summarized ones
@@ -105,6 +109,8 @@ public class SummaryBottomSheet extends BottomSheet {
     private Runnable againAction;
     private Runnable periodAction;
     private Runnable chatAction;
+    private Runnable clearAction;
+    private BooleanSupplier canClear = () -> false;
     private Runnable continueAction;
     private Runnable stopAction;
     private Runnable closeAction = this::dismiss;
@@ -259,6 +265,16 @@ public class SummaryBottomSheet extends BottomSheet {
     private static class AboutSpan {
     }
 
+    /** From here to the end it is about the window and not about the answer: it is left out when the text is copied. */
+    static void setNotCopied(SpannableStringBuilder text, int start) {
+        text.setSpan(new AboutSpan(), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** As with {@link #appendGray}, from here to the end. */
+    static void setSize(SpannableStringBuilder text, int start, int size) {
+        text.setSpan(new AbsoluteSizeSpan(dp(getTextSize(size))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
     /** Appends what is good to know about the text above. It scrolls with the text and is not copied with all of it. */
     static void appendAbout(SpannableStringBuilder text, CharSequence about, Theme.ResourcesProvider resourcesProvider) {
         if (TextUtils.isEmpty(about)) {
@@ -267,7 +283,7 @@ public class SummaryBottomSheet extends BottomSheet {
         int start = text.length();
         text.append(start == 0 ? "" : "\n\n");
         appendGray(text, about, 13, resourcesProvider);
-        text.setSpan(new AboutSpan(), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        setNotCopied(text, start);
     }
 
     /** Appends a line about the answer and not of it. */
@@ -413,6 +429,10 @@ public class SummaryBottomSheet extends BottomSheet {
         contentLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         layout.setScrollView(scrollView);
 
+        // above the window there is no room for it when the window is high
+        bulletinLayout = new FrameLayout(context);
+        contentLayout.addView(bulletinLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
+
         // everything between the header and what is at the bottom
         layout.addView(contentLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f, 0, 4, 0, 0));
 
@@ -508,7 +528,8 @@ public class SummaryBottomSheet extends BottomSheet {
                 .addIf(canCopy(), R.drawable.msg_copy, LocaleController.getString(R.string.Copy), this::copy)
                 .addIf(result && againAction != null, R.drawable.msg_retry, LocaleController.getString(R.string.AiSummaryAgain), this::again)
                 .addIf(periodAction != null, R.drawable.msg_calendar2, LocaleController.getString(R.string.AiPeriod), () -> run(periodAction))
-                .addIf(chatAction != null, R.drawable.msg_discussion, LocaleController.getString(R.string.AiWindowOpenChat), () -> run(chatAction));
+                .addIf(chatAction != null, R.drawable.msg_discussion, LocaleController.getString(R.string.AiWindowOpenChat), () -> run(chatAction))
+                .addIf(canClear(), R.drawable.msg_clear, LocaleController.getString(R.string.AiAskClear), () -> run(clearAction));
         // it goes together with the window
         setChild(options::dismiss);
         options.show();
@@ -518,8 +539,58 @@ public class SummaryBottomSheet extends BottomSheet {
         return result && copyable && !noforwards;
     }
 
+    private boolean canClear() {
+        return result && clearAction != null && canClear.getAsBoolean();
+    }
+
     private void updateMenuButton() {
-        menuButton.setVisibility(canCopy() || result && againAction != null || periodAction != null || chatAction != null ? View.VISIBLE : View.GONE);
+        menuButton.setVisibility(canCopy() || result && againAction != null || periodAction != null || chatAction != null || canClear() ? View.VISIBLE : View.GONE);
+    }
+
+    /** What can be done with a part of the text. Over the window: the text has no place for a menu that belongs to a line. */
+    void showMenu(CharSequence title, List<Integer> names, List<Integer> icons, List<Runnable> actions) {
+        var items = new CharSequence[names.size()];
+        var pictures = new int[names.size()];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = LocaleController.getString(names.get(i));
+            pictures[i] = icons.get(i);
+        }
+        int[] chosen = {-1};
+        var menu = new BottomSheet.Builder(getContext(), false, resourcesProvider)
+                .setTitle(title)
+                .setItems(items, pictures, (dialog, which) -> chosen[0] = which)
+                .create();
+        // not before: the keyboard opens only for the window on top
+        menu.setOnDismissListener(dialog -> {
+            if (chosen[0] >= 0) {
+                actions.get(chosen[0]).run();
+            }
+        });
+        showChild(menu);
+    }
+
+    /** Something is gone from the text, a tap brings it back. */
+    void showUndo(int text, Runnable undo) {
+        boolean[] done = {false};
+        // it stays also when a menu over this window is closed
+        getBulletinFactory().createUndoBulletin(LocaleController.getString(text), () -> {
+            // the button is still there while the bulletin leaves
+            if (!done[0]) {
+                done[0] = true;
+                undo.run();
+            }
+        }, () -> {
+        }).hideAfterBottomSheet(false).show();
+    }
+
+    /** Something else is being loaded or answered. */
+    void showWait() {
+        getBulletinFactory().createSimpleBulletin(R.raw.info, LocaleController.getString(R.string.AiAskWait)).show();
+    }
+
+    @Override
+    public BulletinFactory getBulletinFactory() {
+        return BulletinFactory.of(bulletinLayout, resourcesProvider);
     }
 
     private void ask() {
@@ -658,11 +729,7 @@ public class SummaryBottomSheet extends BottomSheet {
     }
 
     private void copy() {
-        var text = new SpannableStringBuilder(textView.getText());
-        for (var about : text.getSpans(0, text.length(), AboutSpan.class)) {
-            text.delete(text.getSpanStart(about), text.getSpanEnd(about));
-        }
-        copy(text);
+        copy(textView.getText());
     }
 
     /** What is under the finger, up to the end of the line. */
@@ -683,10 +750,15 @@ public class SummaryBottomSheet extends BottomSheet {
         copy(text.subSequence(start, end < 0 ? text.length() : end));
     }
 
-    private void copy(CharSequence text) {
+    private void copy(CharSequence part) {
+        var text = new SpannableStringBuilder(part);
+        for (var about : text.getSpans(0, text.length(), AboutSpan.class)) {
+            text.delete(text.getSpanStart(about), text.getSpanEnd(about));
+        }
+        if (text.toString().trim().isEmpty()) {
+            return;
+        }
         if (AndroidUtilities.addToClipboard(text.toString().trim())) {
-            // the bulletin container still has the position of the smaller sheet with the progress
-            containerView.setTranslationY(containerView.getTranslationY());
             getBulletinFactory().createCopyBulletin(LocaleController.getString(R.string.TextCopied)).show();
         }
     }
@@ -736,6 +808,16 @@ public class SummaryBottomSheet extends BottomSheet {
     /** @param action opens the chat that the window is about, null if it is the one on the screen or there are several */
     public void setOnOpenChat(Runnable action) {
         chatAction = action;
+        updateMenuButton();
+    }
+
+    /**
+     * @param action  forgets the questions and their answers
+     * @param isAsked whether there are any
+     */
+    void setOnClear(Runnable action, BooleanSupplier isAsked) {
+        clearAction = action;
+        canClear = isAsked;
         updateMenuButton();
     }
 
@@ -1015,6 +1097,10 @@ public class SummaryBottomSheet extends BottomSheet {
         askField.setSelection(words.length());
         askField.requestFocus();
         AndroidUtilities.showKeyboard(askField);
+        if (!askField.hasWindowFocus()) {
+            // from a menu that has just been closed
+            focusAsk();
+        }
     }
 
     /** The keyboard opens at once. */

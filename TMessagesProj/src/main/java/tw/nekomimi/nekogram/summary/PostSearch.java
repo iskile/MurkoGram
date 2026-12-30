@@ -48,6 +48,9 @@ final class PostSearch implements MessageSearch {
     private record Key(long dialogId, int id) {
     }
 
+    private record Step(String words, SearchPlan.Range time) {
+    }
+
     private static final class Found {
         final TLRPC.Message message;
         final long dialogId;
@@ -82,6 +85,7 @@ final class PostSearch implements MessageSearch {
     private int maxPosts;
     private int foundByWords = FOUND_BY_WORDS;
     private boolean digest;
+    private boolean anyTime;
     // the time that the user has chosen, 0 without a limit
     private final int from;
     private final int to;
@@ -89,15 +93,19 @@ final class PostSearch implements MessageSearch {
 
     // of this round
     private final LinkedHashMap<Key, Found> found = new LinkedHashMap<>();
+    // found before the time of "now", the next round goes further back
+    private final LinkedHashMap<Key, Found> older = new LinkedHashMap<>();
     private final HashSet<Key> given = new HashSet<>();
     private final LinkedHashMap<Long, TLRPC.User> users = new LinkedHashMap<>();
     private final HashMap<Long, TLRPC.Chat> chats = new HashMap<>();
     private final LinkedHashSet<String> words = new LinkedHashSet<>();
-    private final ArrayDeque<String> queue = new ArrayDeque<>();
+    private final ArrayDeque<Step> queue = new ArrayDeque<>();
     // of all the rounds, for the list
     private final ArrayList<Post> posts = new ArrayList<>();
     private final HashSet<Key> listed = new HashSet<>();
     private SearchPlan plan;
+    // how long "now" was in this round, see SearchPlan.getNow
+    private int nowLength;
     private int round;
     private int answered;
     private String lastError;
@@ -157,9 +165,25 @@ final class PostSearch implements MessageSearch {
     }
 
     @Override
+    public void ignoreTime() {
+        anyTime = true;
+    }
+
+    @Override
+    public SearchPlan.Time getTime() {
+        return plan == null ? null : plan.getTime();
+    }
+
+    @Override
+    public SearchPlan.Time getToldTime() {
+        return plan == null ? null : plan.getToldTime();
+    }
+
+    @Override
     public void release() {
         cancel();
         found.clear();
+        older.clear();
         given.clear();
         users.clear();
         chats.clear();
@@ -198,34 +222,47 @@ final class PostSearch implements MessageSearch {
                 listener.onFailed(error, error.getLocalizedMessage());
                 return;
             }
+            var last = plan;
             plan = SearchPlan.parse(answer == null ? "" : answer.getText(), question, Collections.emptyList(), words, TimeZone.getDefault());
-            plan.limit(from, to);
+            if (last != null) {
+                plan.takeTime(last);
+            } else {
+                if (anyTime) {
+                    plan.ignoreTime();
+                }
+                plan.limit(from, to, (int) now, TimeZone.getDefault());
+            }
             if (plan.words.isEmpty() && words.isEmpty()) {
                 plan.addWordsOf(question);
             }
-            for (var set : plan.words) {
-                if (queue.size() < maxWords) {
-                    queue.add(set);
-                    words.add(set);
+            for (var set : plan.words.subList(0, Math.min(plan.words.size(), plan.getMaxWords(maxWords)))) {
+                words.add(set);
+                for (var time : plan.getTimes()) {
+                    queue.add(new Step(set, time));
                 }
             }
             searchNext();
         });
     }
 
+    private int getPresent() {
+        return ConnectionsManager.getInstance(account).getCurrentTime();
+    }
+
     private void searchNext() {
-        var set = queue.poll();
-        if (set == null) {
+        var step = queue.poll();
+        if (step == null) {
+            narrow();
             merge();
             return;
         }
-        listener.onProgress(LocaleController.formatString(R.string.AiFindPostsFinding, set));
+        listener.onProgress(LocaleController.formatString(R.string.AiFindPostsFinding, step.words));
         var request = new TLRPC.TL_messages_searchGlobal();
         request.broadcasts_only = true;
-        request.q = set;
+        request.q = step.words;
         request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
-        request.min_date = plan.after;
-        request.max_date = plan.before;
+        request.min_date = step.time.after();
+        request.max_date = step.time.before();
         request.offset_peer = new TLRPC.TL_inputPeerEmpty();
         request.limit = foundByWords;
         requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -258,10 +295,34 @@ final class PostSearch implements MessageSearch {
             long dialogId = MessageObject.getDialogId(message);
             String text = UnreadSummaryHelper.getText(message);
             var key = new Key(dialogId, message.id);
-            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && message.date >= plan.after && (plan.before == 0 || message.date < plan.before) && wanted.test(message)) {
+            if (dialogId < 0 && !text.isEmpty() && !given.contains(key) && plan.contains(message.date) && wanted.test(message)) {
                 found.computeIfAbsent(key, k -> new Found(message, dialogId, text)).score++;
             }
         }
+    }
+
+    /** What goes on now is told by the last hours. */
+    private void narrow() {
+        if (!plan.now) {
+            return;
+        }
+        for (var post : older.entrySet()) {
+            found.putIfAbsent(post.getKey(), post.getValue());
+        }
+        older.clear();
+        var dates = new ArrayList<Integer>();
+        for (var post : found.values()) {
+            dates.add(post.message.date);
+        }
+        nowLength = SearchPlan.getNow(dates, getPresent(), nowLength);
+        plan.narrow(nowLength, getPresent());
+        found.entrySet().removeIf(post -> {
+            boolean before = !plan.contains(post.getValue().message.date);
+            if (before) {
+                older.put(post.getKey(), post.getValue());
+            }
+            return before;
+        });
     }
 
     /** The posts that the most searches have found, one of those that are the same. */
@@ -283,9 +344,12 @@ final class PostSearch implements MessageSearch {
             if (isNew != b.message.date >= newest) {
                 return isNew ? -1 : 1;
             }
+            if (isAboutNow() && a.message.date != b.message.date) {
+                return Integer.compare(b.message.date, a.message.date);
+            }
             return a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.message.date, a.message.date);
         });
-        var compared = new ArrayList<>(sorted.subList(0, Math.min(MAX_FOUND, sorted.size())));
+        var compared = new ArrayList<>(SearchPlan.share(sorted, post -> post.message.date, plan.getTimes()).subList(0, Math.min(MAX_FOUND, sorted.size())));
         var texts = new ArrayList<String>();
         for (var post : compared) {
             texts.add(post.text);
@@ -329,11 +393,16 @@ final class PostSearch implements MessageSearch {
                 sorted.add(groups.get(i));
             }
             int newest = getNewest();
-            Collections.sort(sorted, (a, b) -> Boolean.compare(compared.get(b.get(0)).message.date >= newest, compared.get(a.get(0)).message.date >= newest));
+            Collections.sort(sorted, (a, b) -> {
+                int first = compared.get(a.get(0)).message.date;
+                int second = compared.get(b.get(0)).message.date;
+                return isAboutNow() ? Integer.compare(second, first) : Boolean.compare(second >= newest, first >= newest);
+            });
             // of those that have not been judged the model reads as many as without the decisions
             int readable = sorted.size() + Math.max(0, Math.min(groups.size(), maxPosts) - items.size());
-            sorted.addAll(groups.subList(items.size(), groups.size()));
-            deliver(compared, sorted, readable);
+            var shared = new ArrayList<>(SearchPlan.share(sorted, group -> compared.get(group.get(0)).message.date, plan.getTimes()));
+            shared.addAll(groups.subList(items.size(), groups.size()));
+            deliver(compared, shared, readable);
         });
     }
 
@@ -341,9 +410,14 @@ final class PostSearch implements MessageSearch {
         return text.replaceAll("[^0-9]+", " ").trim();
     }
 
-    /** What is new is not older; 0 if the question is not about it. */
+    /** What is new is not older; 0 if the question is not about it, "the last Fridays" are not only the last one. */
     private int getNewest() {
-        return plan.latest ? ConnectionsManager.getInstance(account).getCurrentTime() - NEW_SECONDS : 0;
+        return plan.latest && plan.getTimes().size() == 1 ? getPresent() - NEW_SECONDS : 0;
+    }
+
+    /** Then only the time decides what goes first. */
+    private boolean isAboutNow() {
+        return plan.now && !digest;
     }
 
     /** @param readable that many of the first ones may be given to the model */

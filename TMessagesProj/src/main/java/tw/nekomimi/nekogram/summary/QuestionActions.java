@@ -25,9 +25,10 @@ import java.util.function.Consumer;
  * @param isFree    nothing else is being loaded or answered: only the text can be taken then
  * @param repeat    asks it once more, the answer that is there stays until the new one comes
  * @param otherTime the same for a time that the user chooses, null if nothing is searched for it
+ * @param channels  the same with a search in the other channels, null if they have been searched or may not be
  * @param edit      gives the text back, null if the user has not written it
  */
-record QuestionActions(BooleanSupplier isFree, Runnable repeat, Runnable otherTime, Runnable edit, Runnable remove) {
+record QuestionActions(BooleanSupplier isFree, Runnable repeat, Runnable otherTime, Runnable channels, Runnable edit, Runnable remove) {
 
     /** The question itself, with a mark that there is a menu behind it. */
     void appendQuestion(SpannableStringBuilder text, String question, SummaryBottomSheet view) {
@@ -51,6 +52,7 @@ record QuestionActions(BooleanSupplier isFree, Runnable repeat, Runnable otherTi
         for (var item : new Object[][]{
                 {R.string.AiAskAgain, R.drawable.msg_retry, repeat},
                 {R.string.AiAskOtherTime, R.drawable.msg_calendar2, otherTime},
+                {R.string.AiAskInChannels, R.drawable.msg_channel, channels},
                 {R.string.AiAskEdit, R.drawable.msg_edit, edit},
                 {R.string.AiAskRemove, R.drawable.msg_delete, remove}}) {
             if (item[2] != null && (item[2] == edit || isFree.getAsBoolean())) {
@@ -89,6 +91,10 @@ record QuestionActions(BooleanSupplier isFree, Runnable repeat, Runnable otherTi
         if (otherTime != null) {
             text.append("  ·  ");
             append(text, R.string.AiAskOtherTime, view, otherTime);
+        }
+        if (channels != null) {
+            text.append("  ·  ");
+            append(text, R.string.AiAskInChannels, view, channels);
         }
         text.append("\n");
         SummaryBottomSheet.appendGray(text, LocaleController.getString(R.string.AiAskContext) + "  ·  ", 13, view.getResourcesProvider());

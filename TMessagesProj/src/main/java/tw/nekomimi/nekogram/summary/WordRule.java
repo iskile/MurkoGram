@@ -270,7 +270,7 @@ final class WordRule {
             return true;
         }
         // all the forms begin with the same letter
-        if (word.length() < MIN_STEM || other.length() < MIN_STEM || word.charAt(0) != other.charAt(0) || SMALL.contains(word) || SMALL.contains(other) || word.chars().anyMatch(Character::isDigit) || other.chars().anyMatch(Character::isDigit)) {
+        if (word.length() < MIN_STEM || other.length() < MIN_STEM || word.charAt(0) != other.charAt(0) || SMALL.contains(word) || SMALL.contains(other) || Letters.any(word, Character::isDigit) || Letters.any(other, Character::isDigit)) {
             return false;
         }
         return isSameStem(word, other) || isSameStem(withoutReflexive(word), withoutReflexive(other)) || isSameStem(withoutDouble(word), withoutDouble(other)) || isSameStem(withoutGiven(word), withoutGiven(other))

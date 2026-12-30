@@ -50,7 +50,7 @@ final class ArticleText {
         }
         var one = new ArticleText(text, setter);
         for (var leaf : one.leaves) {
-            if (leaf.object == null && leaf.text.chars().anyMatch(Character::isLetter)) {
+            if (leaf.object == null && Letters.any(leaf.text, Character::isLetter)) {
                 texts.add(one);
                 return;
             }

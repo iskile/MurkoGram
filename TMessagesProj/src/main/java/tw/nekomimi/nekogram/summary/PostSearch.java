@@ -8,6 +8,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayDeque;
@@ -81,7 +82,6 @@ final class PostSearch implements MessageSearch {
     private final String question;
     private final String earlier;
     private final Listener listener;
-    private final int maxWords;
     private int maxPosts;
     private int foundByWords = FOUND_BY_WORDS;
     private boolean digest;
@@ -109,8 +109,10 @@ final class PostSearch implements MessageSearch {
     private int round;
     private int answered;
     private String lastError;
+    private boolean refused;
     private int requestToken;
     private AiClient.Task aiTask;
+    private boolean preparing;
     private boolean comparing;
     private boolean cancelled;
 
@@ -122,7 +124,6 @@ final class PostSearch implements MessageSearch {
         this.from = from;
         this.to = to;
         this.listener = listener;
-        maxWords = target.isDevice ? 5 : SearchPlan.MAX_WORDS;
         maxPosts = target.isDevice ? 10 : 40;
     }
 
@@ -144,12 +145,17 @@ final class PostSearch implements MessageSearch {
 
     @Override
     public boolean isBusy() {
-        return !cancelled && (requestToken != 0 || aiTask != null || comparing);
+        return !cancelled && (requestToken != 0 || aiTask != null || preparing || comparing);
     }
 
     @Override
     public boolean canGoOn() {
-        return round < MAX_ROUNDS;
+        return round < MAX_ROUNDS && !refused;
+    }
+
+    @Override
+    public boolean isCut() {
+        return refused;
     }
 
     @Override
@@ -211,8 +217,19 @@ final class PostSearch implements MessageSearch {
         answered = 0;
         lastError = null;
         listener.onProgress(LocaleController.getString(R.string.AiAskPlanning));
+        preparing = true;
+        ChannelLanguages.getNames(account, languages -> {
+            preparing = false;
+            if (!cancelled) {
+                makePlan(languages);
+            }
+        });
+    }
+
+    private void makePlan(List<String> languages) {
+        int maxWords = SearchPlan.getMaxWords(target.isDevice, languages.size());
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        aiTask = AiClient.complete(target, SearchPlan.systemForPosts(maxWords), SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, words), (answer, error) -> {
+        aiTask = AiClient.complete(target, SearchPlan.systemForPosts(maxWords, languages, false), SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, words), (answer, error) -> {
             if (cancelled) {
                 return;
             }
@@ -257,15 +274,7 @@ final class PostSearch implements MessageSearch {
             return;
         }
         listener.onProgress(LocaleController.formatString(R.string.AiFindPostsFinding, step.words));
-        var request = new TLRPC.TL_messages_searchGlobal();
-        request.broadcasts_only = true;
-        request.q = step.words;
-        request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
-        request.min_date = step.time.after();
-        request.max_date = step.time.before();
-        request.offset_peer = new TLRPC.TL_inputPeerEmpty();
-        request.limit = foundByWords;
-        requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+        requestToken = request(account, step.words, step.time, foundByWords, (response, error) -> {
             if (cancelled) {
                 return;
             }
@@ -275,10 +284,33 @@ final class PostSearch implements MessageSearch {
                 add(result);
             } else if (error != null) {
                 FileLog.e("cannot search in the channels: " + error.text);
-                lastError = LocaleController.getString(R.string.FindOriginalFailed);
+                lastError = LocaleController.getString(isRefused(error) ? R.string.AiFindPostsWait : R.string.FindOriginalFailed);
+                if (isRefused(error)) {
+                    // what is found already is better than minutes of waiting
+                    refused = true;
+                    queue.clear();
+                }
             }
             searchNext();
-        }));
+        });
+    }
+
+    /** One search in all the channels, the newest posts first. Telegram never makes it wait: too many of them fail at once. */
+    static int request(int account, String words, SearchPlan.Range time, int limit, RequestDelegate callback) {
+        var request = new TLRPC.TL_messages_searchGlobal();
+        request.broadcasts_only = true;
+        request.q = words;
+        request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+        request.min_date = time.after();
+        request.max_date = time.before();
+        request.offset_peer = new TLRPC.TL_inputPeerEmpty();
+        request.limit = limit;
+        return ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> callback.run(response, error)), ConnectionsManager.RequestFlagDoNotWaitFloodWait);
+    }
+
+    /** There have been too many searches: the next ones would fail too. */
+    static boolean isRefused(TLRPC.TL_error error) {
+        return error.code == 420 || error.text != null && error.text.startsWith("FLOOD_");
     }
 
     private void add(TLRPC.messages_Messages result) {
@@ -328,7 +360,7 @@ final class PostSearch implements MessageSearch {
     /** The posts that the most searches have found, one of those that are the same. */
     private void merge() {
         if (found.isEmpty()) {
-            if (answered == 0 && lastError != null) {
+            if (lastError != null && (answered == 0 || refused)) {
                 listener.onFailed(null, lastError);
             } else if (canGoOn()) {
                 find();
@@ -406,10 +438,6 @@ final class PostSearch implements MessageSearch {
         });
     }
 
-    private static String getNumbers(String text) {
-        return text.replaceAll("[^0-9]+", " ").trim();
-    }
-
     /** What is new is not older; 0 if the question is not about it, "the last Fridays" are not only the last one. */
     private int getNewest() {
         return plan.latest && plan.getTimes().size() == 1 ? getPresent() - NEW_SECONDS : 0;
@@ -457,7 +485,7 @@ final class PostSearch implements MessageSearch {
             tokens += SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
             if (result.messages.isEmpty() || canRead && result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens) {
                 result.messages.add(first.message);
-                if (!getNumbers(first.text).equals(getNumbers(last.text))) {
+                if (TextCopies.hasOtherNumbers(first.text, last.text)) {
                     // the same news with other numbers is newer
                     result.messages.add(last.message);
                     chars += Math.min(last.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS);

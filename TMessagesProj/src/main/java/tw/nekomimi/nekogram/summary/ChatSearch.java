@@ -107,6 +107,8 @@ final class ChatSearch implements MessageSearch {
     private TLRPC.Message about;
     private int aboutChars;
     private String fallback;
+    // see SearchPlan.system
+    private List<String> channelLanguages = Collections.emptyList();
 
     ChatSearch(int account, AiClient.Target target, long dialogId, long topicId, String title, String type, String selfName, String question, String earlier, int from, int to, Listener listener) {
         this.account = account;
@@ -144,6 +146,16 @@ final class ChatSearch implements MessageSearch {
         aboutChars = maxChars;
         messages.put(message.id, message);
         return this;
+    }
+
+    /** The plan names also what to look for in the other channels. @param languages in English */
+    void setChannelLanguages(List<String> languages) {
+        channelLanguages = languages;
+    }
+
+    /** Null if the chat was short enough to be read as a whole. */
+    SearchPlan getPlan() {
+        return plan;
     }
 
     @Override
@@ -305,7 +317,7 @@ final class ChatSearch implements MessageSearch {
         }
         Collections.reverse(examples);
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        var system = SearchPlan.system(selfName, maxWords, about != null);
+        var system = SearchPlan.system(selfName, maxWords, about != null, channelLanguages);
         var user = SearchPlan.user(title, type, now, TimeZone.getDefault(), names, examples, earlier, question, words);
         aiTask = AiClient.complete(target, system, user, (answer, error) -> {
             if (cancelled) {

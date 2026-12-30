@@ -39,6 +39,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int byTopicsRow = rowId++;
     private final int voicesRow = rowId++;
     private final int showButtonRow = rowId++;
+    private final int askChannelsRow = rowId++;
+    private final int searchLanguagesRow = rowId++;
     private final int webSearchRow = rowId++;
     private final int currencyRow = rowId++;
 
@@ -85,6 +87,11 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asCheck(voicesRow, LocaleController.getString(R.string.AiSummaryVoices)).slug("aiSummaryVoices").setChecked(NekoConfig.aiSummaryVoices));
         items.add(UItem.asCheck(showButtonRow, LocaleController.getString(R.string.AiSummaryButton)).slug("aiSummaryButton").setChecked(NekoConfig.aiSummaryButton));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiSummaryAbout)));
+
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiSearchChannels)));
+        items.add(TextSettingsCellFactory.of(searchLanguagesRow, LocaleController.getString(R.string.AiSearchLanguages), NekoLanguagesSelectActivity.getSearchNames(NekoConfig.aiSearchLanguages)).slug("aiSearchLanguages"));
+        items.add(UItem.asCheck(askChannelsRow, LocaleController.getString(R.string.AiAskChannels)).slug("aiAskChannels").setChecked(NekoConfig.aiAskChannels));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiAskChannelsAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiAskMessage)));
         items.add(UItem.asCheck(webSearchRow, LocaleController.getString(R.string.AiWebSearch)).slug("aiWebSearch").setChecked(NekoConfig.aiWebSearch));
@@ -175,6 +182,14 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
                 item.textValue = names.get(i);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
             });
+        } else if (id == searchLanguagesRow) {
+            presentFragment(new NekoLanguagesSelectActivity(NekoLanguagesSelectActivity.TYPE_SEARCH));
+        } else if (id == askChannelsRow) {
+            NekoConfig.toggleAiAskChannels();
+            item.checked = NekoConfig.aiAskChannels;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiAskChannels);
+            }
         } else if (id == webSearchRow) {
             NekoConfig.setAiWebSearch(!NekoConfig.aiWebSearch);
             item.checked = NekoConfig.aiWebSearch;

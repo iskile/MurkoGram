@@ -269,7 +269,7 @@ final class People {
     }
 
     private static boolean isAbbreviation(String word) {
-        return word.length() > 1 && word.codePoints().allMatch(Character::isUpperCase);
+        return word.length() > 1 && Letters.all(word, Character::isUpperCase);
     }
 
     /** Whether another word of the same name can stand after "end"; "next" has found it. */
@@ -418,7 +418,7 @@ final class People {
 
     /** There is something to call the person by: some names consist of blanks or signs only. */
     static boolean isReadable(String name) {
-        return name != null && name.codePoints().anyMatch(c -> Character.isLetterOrDigit(c) && !isBlank(c));
+        return name != null && Letters.any(name, c -> Character.isLetterOrDigit(c) && !isBlank(c));
     }
 
     /** Letters that look like nothing. */
@@ -428,9 +428,7 @@ final class People {
 
     /** What is left of a name without letters, for example an emoji; empty if nothing can be seen. */
     static String getSigns(String name) {
-        var result = new StringBuilder();
-        SummaryPrompt.withoutHidden(name).codePoints().filter(c -> !isBlank(c) && c != 0x2800 && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && !Character.isISOControl(c)).forEach(result::appendCodePoint);
-        return result.toString();
+        return Letters.filter(SummaryPrompt.withoutHidden(name), c -> !isBlank(c) && c != 0x2800 && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && !Character.isISOControl(c));
     }
 
     /** With usual letters instead of the ones that only look like them, without brackets and emoji. */

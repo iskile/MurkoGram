@@ -315,6 +315,13 @@ public class UnreadSummaryHelper {
         return locale == null ? "English" : locale.getDisplayLanguage(Locale.ENGLISH);
     }
 
+    /** Its code, without the country. */
+    static String getLanguageCode() {
+        String code = NekoConfig.aiSummaryLanguage.isEmpty() ? NekoConfig.translationTarget : NekoConfig.aiSummaryLanguage;
+        var locale = TextUtils.isEmpty(code) || "app".equals(code) ? LocaleController.getInstance().getCurrentLocale() : Locale.forLanguageTag(code.replace('_', '-'));
+        return locale == null || locale.getLanguage().isEmpty() ? "en" : locale.getLanguage();
+    }
+
     private static String getChatKey(long dialogId, long topicId) {
         return "chat|" + dialogId + "|" + topicId;
     }
@@ -1162,6 +1169,7 @@ public class UnreadSummaryHelper {
     }
 
     static void forgetUser(long user) {
+        ChannelLanguages.forgetUser(user);
         AiTabs.close(window -> window.user == user);
         kept.keySet().removeIf(key -> key.startsWith(user + "|"));
         cache.clear();
@@ -1334,6 +1342,11 @@ public class UnreadSummaryHelper {
      * @param label the name of the chat of a message when the points are about several chats, null for the time alone
      */
     static void appendTimes(SpannableStringBuilder text, List<SummaryPrompt.Entry> messages, int now, Function<SummaryPrompt.Entry, String> label, Consumer<SummaryPrompt.Entry> open) {
+        appendTimes(text, messages, now, label, false, open);
+    }
+
+    /** @param timed every message has its time, also when they are from several chats: a label can be null for one of the chats then */
+    static void appendTimes(SpannableStringBuilder text, List<SummaryPrompt.Entry> messages, int now, Function<SummaryPrompt.Entry, String> label, boolean timed, Consumer<SummaryPrompt.Entry> open) {
         var seen = new HashSet<String>();
         var chats = new HashSet<String>();
         for (var entry : messages) {
@@ -1343,7 +1356,7 @@ public class UnreadSummaryHelper {
         for (var entry : messages) {
             String time = formatClock(entry.date);
             String day = LocaleController.formatSmallDateChat(entry.date);
-            if (!seen.add(label != null ? Digest.getKey(entry.dialogId, entry.topicId) : entry.dialogId + day + time)) {
+            if (!seen.add(label != null && !timed ? Digest.getKey(entry.dialogId, entry.topicId) : entry.dialogId + day + time)) {
                 continue;
             }
             if (seen.size() > MAX_SHOWN_SOURCES) {
@@ -1354,9 +1367,10 @@ public class UnreadSummaryHelper {
             // it does not break across lines
             time = day.equals(lastDay) ? time : day + " " + time;
             lastDay = day;
-            if (label != null) {
+            String name = label == null ? null : label.apply(entry);
+            if (name != null) {
                 // several chats write about it at different times
-                time = chats.size() == 1 ? label.apply(entry) + " " + time : label.apply(entry);
+                time = timed ? name + ", " + time : chats.size() == 1 ? name + " " + time : name;
             }
             time = time.replace(' ', '\u00A0');
             text.append(seen.size() == 1 ? "  " : ", ");
@@ -1387,6 +1401,15 @@ public class UnreadSummaryHelper {
     static String formatTime(int date, int now) {
         String day = LocaleController.formatSmallDateChat(date);
         return day.equals(LocaleController.formatSmallDateChat(now)) ? formatClock(date) : day + " " + formatClock(date);
+    }
+
+    /** The name of a chat for a link in the text. */
+    static String getShortName(String title) {
+        String name = SummaryPrompt.singleLine(title, 200).trim();
+        if (name.codePointCount(0, name.length()) > MAX_LABEL_CHARS) {
+            name = name.substring(0, name.offsetByCodePoints(0, MAX_LABEL_CHARS - 1)).trim() + "…";
+        }
+        return name;
     }
 
     /** The hour and the minute, without the seconds that the settings of the app can add. */
@@ -3079,6 +3102,9 @@ public class UnreadSummaryHelper {
             if (notReady != null) {
                 addWarning(LocaleController.formatString(R.string.AiSummaryPartFailed, notReady));
             }
+            if (found && search != null && search.isCut()) {
+                addWarning(LocaleController.getString(R.string.AiAskChannelsWait));
+            }
             if (lostVoices > 0) {
                 addNote(LocaleController.formatString(R.string.AiVoicesLost, lostVoices));
             }
@@ -3635,7 +3661,7 @@ public class UnreadSummaryHelper {
                 if (canAsk()) {
                     QuestionActions.pickTime(fragment, window.getView(), question.period, chosen -> repeat(question, chosen));
                 }
-            }, () -> {
+            }, null, () -> {
                 if (window != null && window.getView() != null) {
                     window.getView().suggest(question.text);
                 }
@@ -4013,6 +4039,9 @@ public class UnreadSummaryHelper {
                 if (!searched.isEmpty()) {
                     addNote(LocaleController.formatString(R.string.AiAskSearched, searched));
                 }
+                if (question.search.isCut()) {
+                    addNote(LocaleController.getString(R.string.AiAskChannelsWait));
+                }
                 if (lostVoices > 0) {
                     addNote(LocaleController.formatString(R.string.AiVoicesLost, lostVoices));
                 }
@@ -4295,14 +4324,8 @@ public class UnreadSummaryHelper {
 
         /** The name of the chat, short enough for a link. */
         private String getLabel(SummaryPrompt.Entry entry) {
-            String name = SummaryPrompt.singleLine(getChatTitle(entry), 200).trim();
-            if (name.isEmpty()) {
-                return formatClock(entry.date);
-            }
-            if (name.codePointCount(0, name.length()) > MAX_LABEL_CHARS) {
-                name = name.substring(0, name.offsetByCodePoints(0, MAX_LABEL_CHARS - 1)).trim() + "…";
-            }
-            return name;
+            String name = getShortName(getChatTitle(entry));
+            return name.isEmpty() ? formatClock(entry.date) : name;
         }
 
         private String getChatTitle(SummaryPrompt.Entry entry) {

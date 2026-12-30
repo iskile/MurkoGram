@@ -26,6 +26,7 @@ import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.summary.Digest;
+import tw.nekomimi.nekogram.summary.SearchLanguages;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
 
@@ -214,6 +215,8 @@ public class NekoConfig {
     public static String aiCurrency = "UAH";
     /** A language code, "app", or empty: the target language of the translator. */
     public static String aiSummaryLanguage = "";
+    /** In which languages the channels are searched, see SearchLanguages. */
+    public static String aiSearchLanguages = SearchLanguages.BY_CHANNELS;
     /** An index of SummaryPrompt.VOLUME_CHARS. */
     public static int aiSummaryVolume = 1;
     /** Tokens, 0 if the server tells itself that a question is too long. */
@@ -227,6 +230,8 @@ public class NekoConfig {
     public static boolean aiWebSearch = false;
     /** The user has answered whether it may: the question is asked once. */
     public static boolean aiWebSearchAsked = false;
+    /** A question about a post looks into the other channels too. */
+    public static boolean aiAskChannels = true;
     public static boolean showFindOriginal = true;
     /** The daily digests, see Digest. */
     public static String aiDigests = "";
@@ -370,6 +375,7 @@ public class NekoConfig {
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
             aiCurrency = preferences.getString("aiCurrency", "UAH");
             aiSummaryLanguage = preferences.getString("aiSummaryLanguage", "");
+            aiSearchLanguages = preferences.getString("aiSearchLanguages", SearchLanguages.BY_CHANNELS);
             // before the volume there was a number of messages, 100 was the smallest one
             aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
             aiOpenAiContext = Math.max(0, preferences.getInt("aiOpenAiContext", 0));
@@ -378,6 +384,7 @@ public class NekoConfig {
             aiExplain = preferences.getBoolean("aiExplain", true);
             aiWebSearch = preferences.getBoolean("aiWebSearch", false);
             aiWebSearchAsked = preferences.getBoolean("aiWebSearchAsked", false);
+            aiAskChannels = preferences.getBoolean("aiAskChannels", true);
             showFindOriginal = preferences.getBoolean("showFindOriginal", true);
             aiDigests = preferences.getString("aiDigests", "");
             aiWatches = preferences.getString("aiWatches", "");
@@ -1476,6 +1483,11 @@ public class NekoConfig {
         preferences.edit().putString("aiSummaryLanguage", value).apply();
     }
 
+    public static void setAiSearchLanguages(String value) {
+        aiSearchLanguages = value;
+        preferences.edit().putString("aiSearchLanguages", value).apply();
+    }
+
     public static void setAiSummaryVolume(int value) {
         aiSummaryVolume = value;
         preferences.edit().putInt("aiSummaryVolume", value).apply();
@@ -1559,6 +1571,11 @@ public class NekoConfig {
         aiWebSearch = allowed;
         aiWebSearchAsked = true;
         preferences.edit().putBoolean("aiWebSearch", allowed).putBoolean("aiWebSearchAsked", true).apply();
+    }
+
+    public static void toggleAiAskChannels() {
+        aiAskChannels = !aiAskChannels;
+        preferences.edit().putBoolean("aiAskChannels", aiAskChannels).apply();
     }
 
     public static void toggleShowFindOriginal() {

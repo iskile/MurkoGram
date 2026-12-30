@@ -32,6 +32,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.TimeZone;
 import java.util.Map;
 import java.util.Set;
@@ -66,6 +67,12 @@ public final class MessageExplainer implements AiWindow.Owner {
     private static final int MIN_FOUND_TOKENS = 300;
     // of the found messages: a question about one message is asked often, and what stands next to it matters most
     private static final int MAX_FOUND_CHARS = 40000;
+    // the same for the posts of the other channels, and of each of them
+    private static final int MAX_POSTS_CHARS = 20000;
+    private static final int MAX_POST_CHARS = 1200;
+    // the title and the day that a post of another channel stands under
+    private static final int POST_HEADING_CHARS = 90;
+    private static final int POST_HEADING_TOKENS = 45;
     // models whose provider has refused the search since the app started: they are not asked for it again and again
     private static final Set<String> webRefused = Collections.synchronizedSet(new HashSet<>());
     private static final int MAX_REFUSAL_CHARS = 200;
@@ -88,6 +95,8 @@ public final class MessageExplainer implements AiWindow.Owner {
         // the one of the button: what the message means
         final boolean explain;
         String answer;
+        // the key of the model
+        String answeredBy;
         String error;
         // what is being done for it, null when nothing is
         String status;
@@ -97,6 +106,20 @@ public final class MessageExplainer implements AiWindow.Owner {
         List<SummaryPrompt.Entry> found;
         // of the found messages by their ids, see SummaryPrompt.keepBest
         Map<Integer, Integer> ranks = Collections.emptyMap();
+        // the other channels are searched for it too, see PostsAbout
+        boolean channels;
+        // what they write, null while it has not been looked for
+        List<SummaryPrompt.Entry> posts;
+        // where it was looked for, null if it was not
+        PostsAbout.Found looked;
+        // how many of them there were, whether there was room for them or not
+        int foundPosts;
+        // the window cannot be copied since one of them has got to the model
+        boolean locks;
+        // the ones that may not be copied
+        final HashSet<Integer> secured = new HashSet<>();
+        // what the search in the chat has made of the question
+        SearchPlan plan;
         // what was looked for
         String searched = "";
         // whether that has worked, and in which time it was, null for all of it
@@ -131,6 +154,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             var copy = new Question(text, explain);
             copy.timed = timed;
             copy.period = period;
+            copy.channels = channels;
             copy.previous = error == null && answer != null ? this : null;
             return copy;
         }
@@ -213,6 +237,7 @@ public final class MessageExplainer implements AiWindow.Owner {
     private VoiceReader voiceReader;
     private PictureLoader pictureLoader;
     private ChatSearch search;
+    private PostsAbout postsSearch;
 
     static void forgetUser(long user) {
         // the windows are closed by UnreadSummaryHelper.forgetUser
@@ -633,6 +658,10 @@ public final class MessageExplainer implements AiWindow.Owner {
             search.release();
             search = null;
         }
+        if (postsSearch != null) {
+            postsSearch.cancel();
+            postsSearch = null;
+        }
     }
 
     private void again() {
@@ -660,7 +689,9 @@ public final class MessageExplainer implements AiWindow.Owner {
         } else if (files == null && !pictures.isEmpty() && !isBlind()) {
             loadPictures();
         } else if (asking != null && asking.found == null && about != null && canSearch()) {
-            search(asking);
+            prepareSearch(asking);
+        } else if (asking != null && asking.found != null && asking.posts == null && asking.channels && canSearchChannels() && canSearch()) {
+            findPosts(asking);
         } else if (asking != null && asking.found == null && about != null && asking.needsChat() && isOffline()) {
             showError(LocaleController.getString(R.string.AiDigestNoConnection));
         } else {
@@ -794,6 +825,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             return;
         }
         var question = new Question(text);
+        question.channels = isPost() && NekoConfig.aiAskChannels;
         questions.add(question);
         ask(question);
     }
@@ -808,8 +840,19 @@ public final class MessageExplainer implements AiWindow.Owner {
             return;
         }
         var question = new Question(LocaleController.getString(R.string.AiExplain), true);
+        question.channels = isPost() && NekoConfig.aiAskChannels;
         questions.add(question);
         ask(question);
+    }
+
+    /** News, which other channels write about too: in a channel, or forwarded from one. */
+    private boolean isPost() {
+        return about != null && (dialogId < 0 && ChatObject.isChannelAndNotMegaGroup(MessagesController.getInstance(account).getChat(-dialogId)) || about.fwd_from != null && about.fwd_from.channel_post != 0);
+    }
+
+    /** Every model gets only the chats that the settings give to it, or it is on the phone. */
+    private boolean canSearchChannels() {
+        return about != null && (target.isDevice || target.key.equals(AiClient.getTarget(NekoConfig.AI_CHATS_CHANNELS).key));
     }
 
     /** A message is asked about, and the model has a search of the web that the user has allowed. */
@@ -878,6 +921,13 @@ public final class MessageExplainer implements AiWindow.Owner {
             // a search that has failed or found nothing is tried again
             question.found = null;
             question.isSearched = false;
+            question.plan = null;
+        }
+        if (question.posts != null && (question.posts.isEmpty() || !canSearchChannels())) {
+            // the same, and another model may not get them
+            question.posts = null;
+            question.looked = null;
+            question.foundPosts = 0;
         }
         question.status = getStatus(R.string.AiExplainAnswering);
         // if it has not worked before
@@ -939,6 +989,10 @@ public final class MessageExplainer implements AiWindow.Owner {
             if (canAsk()) {
                 QuestionActions.pickTime(fragment, window.getView(), question.period, chosen -> repeat(question, chosen));
             }
+        }, question.channels || !canSearchChannels() ? null : () -> {
+            var again = question.copy();
+            again.channels = true;
+            replace(question, again);
         }, question.explain ? null : () -> {
             if (window != null && window.getView() != null) {
                 window.getView().suggest(question.text);
@@ -982,7 +1036,10 @@ public final class MessageExplainer implements AiWindow.Owner {
         });
     }
 
-    /** The answers have the numbers of messages that the next question does not get. */
+    /**
+     * The answers have the numbers of messages that the next question does not get. The answer of another model can be
+     * about channels that this one must not get.
+     */
     private ArrayList<AiPrompts.Asked> getAsked(Question last) {
         var asked = new ArrayList<AiPrompts.Asked>();
         if (explanation.answer != null) {
@@ -992,16 +1049,40 @@ public final class MessageExplainer implements AiWindow.Owner {
             if (question == last) {
                 break;
             }
-            if (question.answer != null) {
+            if (question.answer != null && (target.isDevice || target.key.equals(question.answeredBy))) {
                 asked.add(new AiPrompts.Asked(question.explain ? EXPLAIN : question.text, MessageMarks.plain(question.answer), AiPrompts.getAskedTime(question.told, TimeZone.getDefault())));
             }
         }
         return asked;
     }
 
-    /** What the rest of the chat says about it. Without it the question is answered from the message alone. */
-    private void search(Question question) {
-        String earlier = AiPrompts.aboutMessage(message, MAX_PLAN_CHARS) + (question.explain ? "" : AiPrompts.earlier(getAsked(question), AiPrompts.MAX_EARLIER_CHARS / 5));
+    /** One request names what to look for in the chat and in the other channels. A model on the phone does better with two. */
+    private void prepareSearch(Question question) {
+        if (!question.channels || !canSearchChannels() || target.isDevice) {
+            search(question, Collections.emptyList());
+            return;
+        }
+        showProgress(LocaleController.getString(R.string.AiAskPlanning));
+        int current = generation;
+        ChannelLanguages.getNames(account, languages -> {
+            if (current == generation && asking == question) {
+                search(question, languages);
+            }
+        });
+    }
+
+    /** The message and the earlier questions, for the model that says what to look for. */
+    private String getEarlier(Question question) {
+        return AiPrompts.aboutMessage(message, MAX_PLAN_CHARS) + (question.explain ? "" : AiPrompts.earlier(getAsked(question), AiPrompts.MAX_EARLIER_CHARS / 5));
+    }
+
+    /**
+     * What the rest of the chat says about it. Without it the question is answered from the message alone.
+     *
+     * @param languages see SearchPlan.system
+     */
+    private void search(Question question, List<String> languages) {
+        String earlier = getEarlier(question);
         question.from = question.period == null ? 0 : question.period.getStart(ConnectionsManager.getInstance(account).getCurrentTime());
         int to = question.period == null ? 0 : question.period.to();
         var created = new ChatSearch(account, target, dialogId, topicId, message.chat, message.type, selfName, question.explain ? EXPLAIN : question.text, earlier, question.from, to, new MessageSearch.Listener() {
@@ -1024,6 +1105,9 @@ public final class MessageExplainer implements AiWindow.Owner {
                 }
                 // what is wrong with the model is told by the answer itself
                 question.found = new ArrayList<>();
+                if (error != null) {
+                    question.posts = new ArrayList<>();
+                }
                 start();
             }
         });
@@ -1032,13 +1116,91 @@ public final class MessageExplainer implements AiWindow.Owner {
         if (question.timed) {
             created.ignoreTime();
         }
+        created.setChannelLanguages(languages);
         created.find();
+    }
+
+    /** What the other channels write about it. */
+    private void findPosts(Question question) {
+        var from = about.fwd_from;
+        long source = from == null || from.channel_post == 0 || from.from_id == null ? 0 : MessageObject.getPeerId(from.from_id);
+        var post = new PostsAbout.About(dialogId, date, message.text, message.selected, source, from == null ? 0 : from.channel_post);
+        showProgress(LocaleController.getString(R.string.AiAskPlanning));
+        postsSearch = new PostsAbout(account, target, post, question.explain ? EXPLAIN : question.text, getEarlier(question), question.plan,
+                question.from, question.period == null ? 0 : question.period.to(), question.timed, this::showProgress, found -> readPosts(question, found));
+        postsSearch.find();
+    }
+
+    private void readPosts(Question question, PostsAbout.Found found) {
+        var controller = MessagesController.getInstance(account);
+        int current = generation;
+        Utilities.globalQueue.postRunnable(() -> {
+            var entries = new ArrayList<SummaryPrompt.Entry>();
+            var secured = new HashSet<Integer>();
+            try {
+                var users = new HashMap<Long, TLRPC.User>();
+                for (var user : found.users) {
+                    users.put(user.id, user);
+                }
+                var chats = new HashMap<Long, TLRPC.Chat>();
+                for (var chat : found.chats) {
+                    chats.put(chat.id, chat);
+                }
+                for (var one : found.messages) {
+                    long channel = MessageObject.getDialogId(one);
+                    var object = new MessageObject(account, one, users, chats, false, false);
+                    var entry = object.shouldBlockMessage() ? null : UnreadSummaryHelper.createEntry(account, channel, 0, object, users, chats);
+                    if (entry != null) {
+                        entry.context = false;
+                        entry.body = SummaryPrompt.shorten(entry.body, MAX_POST_CHARS);
+                        entries.add(entry);
+                        if (one.noforwards || controller.isPeerNoForwards(channel)) {
+                            secured.add(getPostKey(entry));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (current != generation || asking != question) {
+                    return;
+                }
+                question.secured.clear();
+                question.secured.addAll(secured);
+                question.foundPosts = entries.size();
+                // only where it was looked for is needed later
+                found.messages.clear();
+                found.users.clear();
+                found.chats.clear();
+                question.posts = entries;
+                question.looked = found;
+                start();
+            });
+        });
+    }
+
+    private static int getPostKey(SummaryPrompt.Entry entry) {
+        return Objects.hash(entry.dialogId, entry.id);
+    }
+
+    /** The answer tells what a protected message says. @return whether that is new */
+    private boolean protect() {
+        if (noforwards) {
+            return false;
+        }
+        noforwards = true;
+        if (window != null) {
+            window.setNoforwards();
+        }
+        return true;
     }
 
     private void read(Question question, TLRPC.messages_Messages found, Map<Integer, Integer> ranks) {
         String searched = search == null ? "" : search.describe();
         var time = search == null ? null : search.getTime();
         var told = search == null ? null : search.getToldTime();
+        var plan = search == null ? null : search.getPlan();
         // every message of a forum has a topic of its own
         boolean forum = topicId == 0 && dialogId < 0 && ChatObject.isForum(MessagesController.getInstance(account).getChat(-dialogId));
         int current = generation;
@@ -1077,13 +1239,10 @@ public final class MessageExplainer implements AiWindow.Owner {
                 if (current != generation || asking != question) {
                     return;
                 }
-                if (protect && !noforwards) {
-                    // the answer tells what they say
-                    noforwards = true;
-                    if (window != null) {
-                        window.setNoforwards();
-                    }
+                if (protect) {
+                    protect();
                 }
+                question.plan = plan;
                 question.found = merged;
                 question.ranks = ranks;
                 question.searched = searched;
@@ -1097,7 +1256,7 @@ public final class MessageExplainer implements AiWindow.Owner {
 
     /** The message itself among the found ones: the model is told which of them it is. */
     private boolean isAbout(SummaryPrompt.Entry entry) {
-        return entry.id == about.id || about.grouped_id != 0 && entry.albumId == about.grouped_id;
+        return entry.dialogId == dialogId && (entry.id == about.id || about.grouped_id != 0 && entry.albumId == about.grouped_id);
     }
 
     /** The input begins with it. @param texts all that the answer can be made of */
@@ -1128,9 +1287,10 @@ public final class MessageExplainer implements AiWindow.Owner {
             return;
         }
         int seen = attached.size();
-        boolean searched = question.found != null && !question.found.isEmpty();
+        boolean hasPosts = question.posts != null && !question.posts.isEmpty();
+        boolean searched = hasPosts || question.found != null && !question.found.isEmpty();
         boolean web = canUseWeb();
-        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched, web);
+        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched, hasPosts, web);
         String more = question == explanation || question.explain ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         var timeZone = TimeZone.getDefault();
         var texts = new ArrayList<TimeZones.Text>();
@@ -1156,6 +1316,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             chars = Math.max(MIN_CHARS, Math.min(chars, message.text.length() + message.article.length()) * 4 / 5);
         }
         question.read = Collections.emptyMap();
+        boolean locked = false;
         if (searched) {
             // the messages of the chat get the room that the message itself leaves
             int room = maxTokens == 0 ? 0 : maxTokens - SummaryPrompt.estimateTokens(system) - SummaryPrompt.estimateTokens(prompt) - PROMPT_TEMPLATE_TOKENS - attached.size() * PICTURE_TOKENS - FOUND_TEMPLATE_TOKENS - MAX_ADDED_TOKENS;
@@ -1163,8 +1324,13 @@ public final class MessageExplainer implements AiWindow.Owner {
             int own = 0;
             var read = new HashMap<Integer, SummaryPrompt.Entry>();
             var given = new HashSet<Integer>();
+            boolean posts = false;
             for (var entry : lines == null ? Collections.<SummaryPrompt.Entry>emptyList() : lines.included) {
-                given.add(entry.id);
+                if (entry.dialogId == dialogId) {
+                    given.add(entry.id);
+                } else {
+                    posts = true;
+                }
                 if (entry.number > 0 && isAbout(entry)) {
                     own = entry.number;
                 } else if (entry.number > 0) {
@@ -1176,6 +1342,15 @@ public final class MessageExplainer implements AiWindow.Owner {
                 system = AiPrompts.explain(language, selfName, false, web);
             } else {
                 question.read = read;
+                for (var entry : read.values()) {
+                    // one that there was no room for changes nothing
+                    if (entry.dialogId != dialogId && question.secured.contains(getPostKey(entry))) {
+                        locked |= protect();
+                    }
+                }
+                if (hasPosts && !posts) {
+                    system = AiPrompts.explain(language, selfName, true, false, web);
+                }
                 // the lines before the message that are among the found ones are not told twice
                 var context = new ArrayList<String>();
                 for (int i = 0; i < beforeIds.size(); i++) {
@@ -1188,7 +1363,8 @@ public final class MessageExplainer implements AiWindow.Owner {
                     texts.add(new TimeZones.Text(entry.body, entry.date));
                 }
                 message.time = getTime(timeZone, question.text, texts);
-                prompt = AiPrompts.explained(message, context, chars, true) + AiPrompts.found(lines.text, own) + (question.isSearched ? AiPrompts.limitedAround(question.time, question.timed, timeZone) : "") + more;
+                prompt = AiPrompts.explained(message, context, chars, true) + AiPrompts.found(lines.text, own, posts) + (question.isSearched ? AiPrompts.limitedAround(question.time, question.timed, timeZone) : "")
+                        + (posts ? AiPrompts.postsFrom(SearchPlan.join(question.looked.times), !question.looked.past.isEmpty(), timeZone) : "") + more;
                 if (target.isDevice) {
                     prompt = SummaryPrompt.basicPlane(prompt);
                 }
@@ -1198,6 +1374,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         int tokens = SummaryPrompt.estimateTokens(system) + SummaryPrompt.estimateTokens(prompt);
         String asks = system;
         var asked = target;
+        question.locks |= locked;
         int current = generation;
         aiTask = AiClient.complete(asked, asks, prompt, attached, web, (answer, error) -> {
             if (current != generation) {
@@ -1244,6 +1421,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                     text = SummaryPrompt.nameUser(asked.isDevice ? SummaryPrompt.nameSigns(text, new ArrayList<>(question.read.values())) : text, selfName);
                 }
                 question.answer = text;
+                question.answeredBy = asked.key;
                 // about the last answer
                 note = "";
                 warning = "";
@@ -1257,6 +1435,8 @@ public final class MessageExplainer implements AiWindow.Owner {
                 }
                 addNote(asked.isDevice ? LocaleController.formatString(R.string.AiExplainByDevice, asked.getDestination()) : null);
                 addNote(question.searched.isEmpty() ? null : LocaleController.formatString(R.string.AiAskSearched, question.searched));
+                addNote(question.looked == null || question.looked.words.isEmpty() ? null : LocaleController.formatString(R.string.AiAskChannelsSearched, TextUtils.join(", ", question.looked.words)));
+                addNote(question.locks ? LocaleController.getString(R.string.AiAskChannelsLocked) : null);
                 question.sources = answer.sources.size() > MAX_SOURCES ? new ArrayList<>(answer.sources.subList(0, MAX_SOURCES)) : answer.sources;
                 // what the model has written to the search, as it is
                 addNote(answer.queries.isEmpty() ? null : LocaleController.formatString(R.string.AiWebSearched, "«" + TextUtils.join("», «", answer.queries) + "»"));
@@ -1266,8 +1446,9 @@ public final class MessageExplainer implements AiWindow.Owner {
                     warning = (LocaleController.formatString(R.string.AiWebRefused, asked.getDestination()) + " " + reason).trim();
                 }
                 // the ones that the answer can name are kept
-                question.found = Collections.emptyList();
+                question.found = question.posts = Collections.emptyList();
                 question.ranks = Collections.emptyMap();
+                question.plan = null;
             }
             if (question == explanation) {
                 if (question.error == null) {
@@ -1294,9 +1475,37 @@ public final class MessageExplainer implements AiWindow.Owner {
      * @param room in tokens, 0 if the model tells no limit
      */
     private SummaryPrompt.Result buildFound(Question question, int room, TimeZone timeZone) {
-        var limits = new SummaryPrompt.Limits(Math.min(MAX_FOUND_CHARS, SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume]), room, 1, 1, target.isDevice);
-        var chat = new SummaryPrompt.Chat(message.chat, message.type, SummaryPrompt.keepBest(question.found, question.ranks, limits), selfName);
-        var prompts = SummaryPrompt.buildAll(Collections.singletonList(chat), timeZone, limits);
+        int volume = SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume];
+        var chats = new ArrayList<SummaryPrompt.Chat>();
+        if (question.posts == null || question.posts.isEmpty()) {
+            var limits = new SummaryPrompt.Limits(Math.min(MAX_FOUND_CHARS, volume), room, 1, 1, target.isDevice);
+            chats.add(new SummaryPrompt.Chat(message.chat, message.type, SummaryPrompt.keepBest(question.found, question.ranks, limits), selfName));
+            return buildFound(chats, limits, timeZone);
+        }
+        // a search in the chat that has failed is not tried again without a network
+        var found = question.found == null ? Collections.<SummaryPrompt.Entry>emptyList() : question.found;
+        // what one of them does not need is for the other, a third is for the posts in any case, and half of the little room on the phone
+        double most = target.isDevice ? 0.5 : 2.0 / 3;
+        int maxChars = Math.min(MAX_FOUND_CHARS + MAX_POSTS_CHARS, volume);
+        var posts = SummaryPrompt.fit(question.posts, maxChars - (int) Math.min(SummaryPrompt.getSize(found, false), maxChars * most),
+                room == 0 ? 0 : room - (int) Math.min(SummaryPrompt.getSize(found, true), room * most), POST_HEADING_CHARS, POST_HEADING_TOKENS);
+        var chatLimits = new SummaryPrompt.Limits(maxChars - SummaryPrompt.getSize(posts, false) - posts.size() * POST_HEADING_CHARS,
+                // 0 would be no limit
+                room == 0 ? 0 : Math.max(1, room - SummaryPrompt.getSize(posts, true) - posts.size() * POST_HEADING_TOKENS), 1, 1, target.isDevice);
+        chats.add(new SummaryPrompt.Chat(message.chat, message.type, SummaryPrompt.keepBest(found, question.ranks, chatLimits), selfName));
+        var channels = new LinkedHashMap<Long, List<SummaryPrompt.Entry>>();
+        for (var post : posts) {
+            channels.computeIfAbsent(post.dialogId, id -> new ArrayList<>()).add(post);
+        }
+        var controller = MessagesController.getInstance(account);
+        for (var channel : channels.entrySet()) {
+            chats.add(new SummaryPrompt.Chat(UnreadSummaryHelper.getDialogTitle(controller, channel.getKey()), UnreadSummaryHelper.getDialogType(controller, channel.getKey()), channel.getValue(), selfName));
+        }
+        return buildFound(chats, new SummaryPrompt.Limits(maxChars, room, chats.size(), 1, target.isDevice), timeZone);
+    }
+
+    private static SummaryPrompt.Result buildFound(List<SummaryPrompt.Chat> chats, SummaryPrompt.Limits limits, TimeZone timeZone) {
+        var prompts = SummaryPrompt.buildAll(chats, timeZone, limits);
         return prompts.isEmpty() || prompts.get(0).messages == 0 ? null : prompts.get(0);
     }
 
@@ -1335,7 +1544,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         }
         if (!article && questions.isEmpty()) {
             text.append(text.length() == 0 ? "" : "\n\n");
-            SummaryBottomSheet.appendGray(text, LocaleController.getString(R.string.AiAskMessageInfo), 14, fragment.getResourceProvider());
+            SummaryBottomSheet.appendGray(text, LocaleController.getString(isPost() && NekoConfig.aiAskChannels && canSearchChannels() ? R.string.AiAskPostInfo : R.string.AiAskMessageInfo), 14, fragment.getResourceProvider());
         }
         if (explanation.answer != null) {
             text.append(text.length() == 0 ? "" : "\n\n");
@@ -1358,6 +1567,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                     text.append("\n");
                     appendAnswer(text, question.previous);
                     appendTime(text, question.previous);
+                    appendChannels(text, question.previous);
                 }
             } else if (question.error != null) {
                 text.append(question.error).append("  ");
@@ -1370,6 +1580,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                 }
                 appendAnswer(text, question);
                 appendTime(text, question);
+                appendChannels(text, question);
                 appendNote(text, question);
                 if (asking == null && question == questions.get(questions.size() - 1)) {
                     actions.appendLast(text, this::clearQuestions, view);
@@ -1394,6 +1605,37 @@ public final class MessageExplainer implements AiWindow.Owner {
         if (question.time != null && question.read.values().stream().noneMatch(entry -> question.time.ranges().stream().anyMatch(range -> range.contains(entry.date)))) {
             getActions(question).appendAllTime(text, window.getView(), () -> repeat(question, null));
         }
+    }
+
+    /** Where the other channels were searched, or why they were not: without it nothing tells why a post is not in the answer. */
+    private void appendChannels(SpannableStringBuilder text, Question question) {
+        if (!question.channels) {
+            return;
+        }
+        String told;
+        var looked = question.looked;
+        if (looked == null) {
+            told = LocaleController.getString(canSearchChannels() ? R.string.AiAskChannelsFailed : R.string.AiAskChannelsOther);
+        } else if (looked.error != null) {
+            told = looked.error;
+        } else if (looked.words.isEmpty() && looked.past.isEmpty()) {
+            told = LocaleController.getString(R.string.AiAskChannelsNoWords);
+        } else {
+            told = PeriodPicker.describe(SearchPlan.join(looked.times));
+            if (!looked.past.isEmpty()) {
+                told += "; " + LocaleController.formatString(R.string.AiAskChannelsPast, "«" + TextUtils.join("», «", looked.past) + "»");
+            }
+            long count = question.read.values().stream().filter(entry -> entry.dialogId != dialogId).count();
+            told = count > 0 ? LocaleController.formatString(R.string.AiAskChannelsFound, told, (int) count)
+                    : question.foundPosts > 0 ? LocaleController.formatString(R.string.AiAskChannelsNoRoom, told, question.foundPosts) : LocaleController.formatString(R.string.AiAskChannelsNothing, told);
+            if (looked.refused) {
+                told += ". " + LocaleController.getString(R.string.AiAskChannelsWait);
+            }
+        }
+        int start = text.length();
+        text.append("\n");
+        SummaryBottomSheet.appendGray(text, told, 13, fragment.getResourceProvider());
+        SummaryBottomSheet.setNotCopied(text, start);
     }
 
     private void appendNote(SpannableStringBuilder text, Question question) {
@@ -1422,7 +1664,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             }
             SummaryBottomSheet.appendNamed(text, line.text, getPeople(question, messages), marked, fragment, this::openPerson);
             if (!messages.isEmpty()) {
-                UnreadSummaryHelper.appendTimes(text, messages, now, null, this::openMessage);
+                UnreadSummaryHelper.appendTimes(text, messages, now, this::getLabel, true, this::openMessage);
                 text.setSpan(new SummaryBottomSheet.ActionSpan(false, () -> {
                     if (fragment != null) {
                         UnreadSummaryHelper.showSources(fragment, window.getView(), line.text, messages, noforwards, now, this::getSenderName, this::openMessage);
@@ -1476,6 +1718,11 @@ public final class MessageExplainer implements AiWindow.Owner {
         return all;
     }
 
+    /** The channel of a post, null for a message of the chat that the window is about. */
+    private String getLabel(SummaryPrompt.Entry entry) {
+        return entry.dialogId == dialogId ? null : UnreadSummaryHelper.getShortName(UnreadSummaryHelper.getDialogTitle(MessagesController.getInstance(account), entry.dialogId));
+    }
+
     private String getSenderName(SummaryPrompt.Entry entry) {
         return entry.own ? LocaleController.getString(R.string.FromYou) : entry.sender;
     }
@@ -1499,14 +1746,14 @@ public final class MessageExplainer implements AiWindow.Owner {
         if (from == null) {
             return;
         }
-        if (UnreadSummaryHelper.isChat(from, dialogId, entry.topicId)) {
+        if (entry.dialogId == dialogId && UnreadSummaryHelper.isChat(from, dialogId, entry.topicId)) {
             window.hide();
             ((ChatActivity) from).scrollToMessageId(entry.id, about.id, true, 0, true, 0);
             return;
         }
         leaves = true;
         window.hide();
-        UnreadSummaryHelper.openMessage(from, dialogId, entry.topicId, entry.id);
+        UnreadSummaryHelper.openMessage(from, entry.dialogId, entry.topicId, entry.id);
     }
 
     private void appendPlanUsage(SpannableStringBuilder text, Question question) {

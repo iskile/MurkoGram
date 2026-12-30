@@ -18,6 +18,8 @@ final class DecisionPrompts {
     private static final double MIN_USEFUL = 0.2;
     // nobody knows
     static final double UNKNOWN = 0.5;
+    /** An old post is there only for this subject, and none of them is needed as a chance find would be misleading. */
+    private static final double MIN_SAME = 0.5;
     /** That many stay, whatever is thought of them. */
     static final int MIN_KEPT = 5;
 
@@ -69,7 +71,7 @@ final class DecisionPrompts {
             text.append("The user has selected a part of the first message, it is given after it. Only this part matters.\n");
         }
         if (!lookedFor.isEmpty()) {
-            text.append("What is looked for: ").append(SummaryPrompt.singleLine(lookedFor, MAX_WORDS_CHARS)).append('\n');
+            text.append("What is looked for: ").append(clean(SummaryPrompt.singleLine(lookedFor, MAX_WORDS_CHARS))).append('\n');
         }
         return text.append(about ? "The second message of the input was found by words. Does it help to answer, or is it about the same subject?"
                 : "The input is one message, found by words. Does it help to answer, or is it about the same subject?")
@@ -126,7 +128,12 @@ final class DecisionPrompts {
         return new ArrayList<>(picked.subList(0, Math.min(Math.max(0, max), picked.size())));
     }
 
-    private static double get(double[] probabilities, int i) {
+    /** Whether an old post is about the same subject. */
+    static boolean isSame(double probability) {
+        return Double.isNaN(probability) || probability >= MIN_SAME;
+    }
+
+    static double get(double[] probabilities, int i) {
         return Double.isNaN(probabilities[i]) ? UNKNOWN : probabilities[i];
     }
 }

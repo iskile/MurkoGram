@@ -44,6 +44,11 @@ interface MessageSearch {
 
     void cancel();
 
+    /** Telegram has stopped it before the end, see {@link PostSearch#isRefused}. */
+    default boolean isCut() {
+        return false;
+    }
+
     /** Only {@link #describe} and the times are needed after the answer. */
     void release();
 }

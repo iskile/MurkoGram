@@ -22,6 +22,9 @@ public class SummaryPrompt {
     public static final int MAX_MESSAGE_CHARS = 1500;
     /** The usual limit: a post can hold several news items. */
     public static final int LONG_MESSAGE_CHARS = 4000;
+    // see fit
+    private static final int[] FIT_CHARS = {LONG_MESSAGE_CHARS, 600, 300, 150};
+    private static final int ENOUGH_FITTING = 4;
     /** How much text a summary takes, by NekoConfig.aiSummaryVolume: small, medium, large. */
     public static final int[] VOLUME_CHARS = {50000, 150000, 400000};
     /** Only keeps the loading short: a chat of one-word messages reaches it before the volume. */
@@ -322,6 +325,66 @@ public class SummaryPrompt {
             }
         }
         return best;
+    }
+
+    /**
+     * The best ones that there is room for. If that would be hardly any, all of them become shorter: the beginnings of
+     * several posts tell more than a whole one.
+     *
+     * @param sorted       the best ones first, they stay as they are
+     * @param maxTokens    0 without a limit
+     * @param headingChars each of them can get a heading of its own
+     */
+    static List<Entry> fit(List<Entry> sorted, int maxChars, int maxTokens, int headingChars, int headingTokens) {
+        List<Entry> best = new ArrayList<>();
+        for (int length : FIT_CHARS) {
+            var fitting = new ArrayList<Entry>();
+            int chars = 0;
+            int tokens = 0;
+            for (var entry : sorted) {
+                var one = entry;
+                if (entry.body.length() > length) {
+                    one = entry.copy();
+                    one.body = shorten(entry.body, length);
+                }
+                var single = Collections.singletonList(one);
+                int moreChars = getSize(single, false) + headingChars;
+                int moreTokens = getSize(single, true) + headingTokens;
+                if (chars + moreChars <= maxChars && (maxTokens == 0 || tokens + moreTokens <= maxTokens)) {
+                    chars += moreChars;
+                    tokens += moreTokens;
+                    fitting.add(one);
+                }
+            }
+            best = fitting.size() > best.size() ? fitting : best;
+            if (best.size() >= Math.min(ENOUGH_FITTING, sorted.size())) {
+                break;
+            }
+        }
+        return best;
+    }
+
+    /** Not inside of a word: a part of a link would be another link. */
+    static String shorten(String text, int maxChars) {
+        if (text.length() <= maxChars) {
+            return text;
+        }
+        int end = maxChars;
+        while (end > maxChars / 2 && !Character.isWhitespace(text.charAt(end))) {
+            end--;
+        }
+        return text.substring(0, end > maxChars / 2 ? end : maxChars).trim() + "…";
+    }
+
+    /** About how much room the messages take. @param inTokens and not in chars */
+    static int getSize(List<Entry> entries, boolean inTokens) {
+        double size = 0;
+        for (var entry : entries) {
+            var line = entry.sender + entry.body.substring(0, Math.min(entry.body.length(), LONG_MESSAGE_CHARS));
+            size += inTokens ? estimateTokens(line) + LINE_TOKENS : line.length() + LINE_CHARS;
+        }
+        // see keepBest
+        return (int) Math.ceil(size / 0.9);
     }
 
     /**
@@ -694,7 +757,7 @@ public class SummaryPrompt {
     /** Also not with digits that {@link #basicPlane} makes usual ones later. */
     static String withoutMarks(String text) {
         text = MessageMarks.withoutMarks(text);
-        if ((text.indexOf('{') >= 0 || text.indexOf('[') >= 0) && text.codePoints().anyMatch(c -> c >= 0x10000)) {
+        if ((text.indexOf('{') >= 0 || text.indexOf('[') >= 0) && Letters.any(text, c -> c >= 0x10000)) {
             var plane = basicPlane(text);
             var safe = MessageMarks.withoutMarks(plane);
             return safe.equals(plane) ? text : safe;

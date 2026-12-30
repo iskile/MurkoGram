@@ -722,4 +722,42 @@ public class SummaryPromptTest {
         assertEquals("taras #2", SummaryPrompt.getName("taras", 5, names));
         assertEquals("Ann #2", SummaryPrompt.getName("Ann", 7, names));
     }
+
+    @Test
+    public void postsGetShorterWhenThereIsLittleRoom() {
+        var posts = new ArrayList<Entry>();
+        for (int i = 1; i <= 9; i++) {
+            posts.add(entry(i, T0 + i, "News", "Суд продовжив арешт підозрюваного у справі. ".repeat(20).trim()));
+        }
+        // all of them as they are
+        var all = SummaryPrompt.fit(posts, 50000, 0, 90, 45);
+        assertEquals(posts, all);
+        // the room that a small model on the phone leaves for them
+        var few = SummaryPrompt.fit(posts, 60000, 400, 90, 45);
+        assertTrue(few.toString(), few.size() >= 2);
+        assertEquals(1, few.get(0).id);
+        assertTrue(few.get(0).body, few.get(0).body.endsWith("…") && few.get(0).body.length() <= 151);
+        assertTrue(SummaryPrompt.getSize(few, true) + few.size() * 45 <= 400);
+        // the ones that were given stay as they are: the question can be asked again
+        assertTrue(posts.get(0).body.length() > 800);
+        // both limits count
+        assertTrue(SummaryPrompt.getSize(SummaryPrompt.fit(posts, 3000, 100000, 90, 45), false) <= 3000);
+        assertTrue(SummaryPrompt.fit(posts, 60000, 20, 90, 45).isEmpty());
+        assertTrue(SummaryPrompt.fit(posts, 0, 0, 90, 45).isEmpty());
+    }
+
+    @Test
+    public void aLongPostLeavesRoomForTheOthers() {
+        var posts = List.of(entry(1, T0, "News", "слово ".repeat(190).trim()), entry(2, T0, "News", "коротко"), entry(3, T0, "News", "ще коротше"));
+        var fitting = SummaryPrompt.fit(posts, 60000, 250, 90, 45);
+        assertTrue(fitting.toString(), fitting.size() >= 2);
+    }
+
+    @Test
+    public void aLinkIsNotCut() {
+        var text = "a".repeat(20) + " https://bank.example.com/promo/123456789 more";
+        assertEquals("a".repeat(20) + "…", SummaryPrompt.shorten(text, 35));
+        assertEquals(text, SummaryPrompt.shorten(text, text.length()));
+        assertEquals("a".repeat(10) + "…", SummaryPrompt.shorten("a".repeat(30), 10));
+    }
 }

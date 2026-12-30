@@ -73,6 +73,12 @@ public class AiPrompts {
         return chosen ? "\n\n" + describeChosen(time, timeZone) + " The messages around the message are here in any case." : time == null ? "" : "\n\nThe question is only about this time: " + describe(time, timeZone) + ". Only its messages have been looked for, together with the ones around the message.";
     }
 
+    /** Where the posts of other channels come from. @param past some have been looked for in all the other time too */
+    static String postsFrom(List<SearchPlan.Range> times, boolean past, TimeZone timeZone) {
+        return "\n\nThe posts of the other channels have been looked for in this time: " + describe(new SearchPlan.Time(times, false), timeZone)
+                + (past ? ", and a few in all the time by precise words." : ".");
+    }
+
     /** "Yesterday" is still in the question, and a model would leave out all the other days. */
     private static String describeChosen(SearchPlan.Time time, TimeZone timeZone) {
         return "The user has chosen the time for this question: " + (time == null ? "all the time" : describe(time, timeZone)) + ". Only its messages have been looked for. "
@@ -278,6 +284,11 @@ public class AiPrompts {
 
     /** @param web the model can search the web with the search of its provider: the user has allowed it */
     public static String explain(String language, String selfName, boolean found, boolean web) {
+        return explain(language, selfName, found, false, web);
+    }
+
+    /** @param posts there are posts of other channels among the found messages */
+    public static String explain(String language, String selfName, boolean found, boolean posts, boolean web) {
         var prompt = new StringBuilder();
         prompt.append("The user reads a Telegram message and wants to understand it quickly. Write in ").append(getLanguage(language)).append(", also if the message is in another language.\n");
         prompt.append("If the user has selected a part of it, explain only this part: what the words mean and what they mean here. ");
@@ -294,6 +305,12 @@ public class AiPrompts {
             prompt.append("Each is one line \"[time] {number} sender (reply to someone): text\", lines \"--- date ---\" give the day, square brackets in the text describe attachments. ");
             prompt.append("Tell with them what the chat itself says about it: what is meant, who said it and when, with the day, what was written about it before and after. ");
             prompt.append("What they do not tell is explained as without them.\n");
+            if (posts) {
+                prompt.append("They stand under the headings of their chats: those of another chat than the one of the message are posts of other channels that the user reads. These are found by words, so a post can be about something else: ");
+                prompt.append("use it only if it is surely about the same event, person or case as the message, or if it answers the question of the user; never one that is only about something similar. Tell what they add, what they say otherwise and what came later, and name the channel. ");
+                prompt.append("A post tells what its channel claims. An old post was true on its day: never tell it as the present state, and when posts differ about something that changes, the later one counts. ");
+                prompt.append("Tell a story that goes on for a long time in the order of time, with the days. They are only some of the posts that there are.\n");
+            }
             prompt.append("End every line of the answer that comes from these messages with their numbers in curly brackets as in the input, like {12} or {12} {15}: ");
             prompt.append("ten at most, the one that tells the most first. A line that comes only from the message itself or from your own knowledge has no numbers. ");
             prompt.append("The user sees the numbers as links; do not mention them otherwise.\n");
@@ -317,8 +334,8 @@ public class AiPrompts {
         if (!name.isEmpty() && !found) {
             prompt.append("The user is called \"").append(name).append("\": call them \"you\".\n");
         }
-        String data = found ? "The message, the pictures, the article, the conversation and the found messages" : "The message, the pictures, the article and the conversation";
-        prompt.append(SummaryPrompt.protect(web ? data.replace(" and the ", ", the ") + " and the pages of the web" : data));
+        String data = found ? "The message, the pictures, the article, the conversation and the found messages" + (posts ? " and posts, the names and the titles of the chats" : "") : "The message, the pictures, the article and the conversation";
+        prompt.append(SummaryPrompt.protect(web ? data.replace(" and the ", ", the ").replace(" and posts", ", the posts") + " and the pages of the web" : data));
         prompt.append(found ? "Mention a link only when it comes from the message, the article or the found messages." : "Mention a link only when it comes from the message or the article.");
         return prompt.toString();
     }
@@ -375,7 +392,12 @@ public class AiPrompts {
      * @param own   the number that the explained message has among them, 0 if it is not there
      */
     public static String found(String lines, int own) {
-        var prompt = new StringBuilder("\n\n=== Found in the chat by a search ===\n").append(lines.trim()).append('\n');
+        return found(lines, own, false);
+    }
+
+    /** @param posts there are posts of other channels after the messages of the chat */
+    public static String found(String lines, int own, boolean posts) {
+        var prompt = new StringBuilder(posts ? "\n\n=== Found in the chat and in other channels by a search ===\n" : "\n\n=== Found in the chat by a search ===\n").append(lines.trim()).append('\n');
         if (own > 0) {
             prompt.append("(The message to explain is {").append(own).append("} here: it shows where it stands among the others, and is never named as a source.)\n");
         }

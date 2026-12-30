@@ -61,4 +61,10 @@ public class TextCopiesTest {
         // the second one says more
         assertEquals(2, TextCopies.group(List.of(POST, POST + " " + "Рух відкрили після двох років ремонту, на урочистостях були будівельники й мешканці району, а перший автобус пройшов уже опівдні. Вантажівкам поки що їхати не можна, про це попереджають знаки з обох боків річки. ".repeat(2))).size());
     }
+
+    @Test
+    public void newerNumbersMakeItAnotherNews() {
+        assertTrue(TextCopies.hasOtherNumbers("Поранено 5 людей, 2 дітей", "Поранено 23 людини, 2 дітей"));
+        assertFalse(TextCopies.hasOtherNumbers("Поранено 5 людей", "Вже 5 людей поранено!"));
+    }
 }

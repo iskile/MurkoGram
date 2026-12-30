@@ -23,7 +23,13 @@ import java.util.regex.Pattern;
 final class SearchPlan {
 
     static final int MAX_WORDS = 8;
+    /** More of them find more of the same, and every one is a search of its own. */
+    static final int MAX_LANGUAGES = 3;
     private static final int MAX_PEOPLE = 3;
+    // for the days around a message, with one language and with several
+    private static final int MAX_CHANNEL_WORDS = 4;
+    private static final int MAX_CHANNEL_WORDS_LANGUAGES = 6;
+    private static final int MAX_PAST = 2;
     private static final int MAX_WORD_CHARS = 48;
     private static final int MAX_NAMES = 40;
     private static final int MAX_LINE_CHARS = 160;
@@ -32,18 +38,23 @@ final class SearchPlan {
     // each of them is a search of its own for every word
     private static final int MAX_TIMES = 4;
     // with several times as many searches as this, whatever the words are
-    private static final int MAX_SEARCHES = 12;
+    static final int MAX_SEARCHES = 12;
     private static final int CALENDAR_WEEKS = 5;
     // what goes on now is in the shortest of them that has enough messages
     private static final int[] NOW = {3 * HOUR, 12 * HOUR, DAY, 7 * DAY};
     private static final int ENOUGH_NOW = 5;
+    // news is told by the others at about the same time
+    private static final int DAYS_AROUND = 3;
+    private static final int SOON = 6 * HOUR;
     // messages of one conversation
     private static final int GAP_IDS = 8;
     private static final int GAP_SECONDS = 10 * 60;
     // a message next to a found one matters as much as the third one after it
     private static final int FURTHER = 3;
 
-    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
+    private static final String NOTHING_TO_FIND = "If there is nothing that news channels would write about, such as a joke, a greeting or something that only the people of this chat know: -\n";
+
+    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|CHANNELS|PAST|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
     private static final Pattern TIME = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})(?:[ T]+(\\d{1,2}:\\d{2}))?");
     private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
     private static final Pattern RIGHT_NOW = Pattern.compile("(?iu)(?<!\\p{L})(now|currently|at the moment|зараз|щойно|наразі|цієї миті|сейчас|только что|в данный момент)(?!\\p{L})");
@@ -53,6 +64,10 @@ final class SearchPlan {
 
     /** One or two words each, the most telling ones first. */
     final List<String> words = new ArrayList<>();
+    /** What to look for in the other channels, see {@link PostsAbout}; null if the model has not said anything about it. */
+    List<String> channels;
+    /** Finds nothing but the subject among the posts of many years: for a story that goes on for a long time. */
+    final List<String> past = new ArrayList<>();
     /** Whose messages are asked about. */
     final List<String> people = new ArrayList<>();
     /** The question is about what is new. */
@@ -126,12 +141,25 @@ final class SearchPlan {
         return Math.min(max, MAX_SEARCHES / getTimes().size());
     }
 
+    /** For all the channels: every language needs some. @param languages how many of them there are */
+    static int getMaxWords(boolean isDevice, int languages) {
+        return isDevice ? (languages > 1 ? 6 : 5) : Math.min(MAX_SEARCHES, MAX_WORDS + 2 * (languages - 1));
+    }
+
     static String system(String selfName, int maxWords) {
         return system(selfName, maxWords, false);
     }
 
-    /** @param aboutMessage the question is about one message of the chat, {@link AiPrompts#aboutMessage} gives it */
     static String system(String selfName, int maxWords, boolean aboutMessage) {
+        return system(selfName, maxWords, aboutMessage, Collections.emptyList());
+    }
+
+    /**
+     * @param aboutMessage the question is about one message of the chat, {@link AiPrompts#aboutMessage} gives it
+     * @param languages    in which the other channels are searched for the subject of this message, see {@link PostsAbout};
+     *                     none if they are not
+     */
+    static String system(String selfName, int maxWords, boolean aboutMessage, List<String> languages) {
         var prompt = new StringBuilder();
         prompt.append("The user asks a question about a Telegram chat. The chat is long, so its messages are found with a search by words. ");
         if (aboutMessage) {
@@ -139,10 +167,17 @@ final class SearchPlan {
             prompt.append("Look for what the chat tells in other places about the things that the question asks. When the question only points at them, like \"what is it\" or \"who is that\", ");
             prompt.append("take their names from the message, from the part that the user has selected at first. Never search for the whole message. ");
         }
-        prompt.append("You do not answer the question: you only say what to look for. Reply with these six lines and nothing else:\n");
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these ").append(languages.isEmpty() ? "six" : "eight").append(" lines and nothing else:\n");
         prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is one word, or two that stand together, as people would write them in this chat: ");
         prompt.append("the subject of the question, its synonyms and short forms, in every language of the chat, never the words that only ask. ");
         prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: проєкт; проєкту; project\n");
+        if (!languages.isEmpty()) {
+            prompt.append("CHANNELS: the subject is looked for in the news channels that the user reads too. Up to ").append(getMaxChannelWords(languages.size())).append(" searches for them, separated by \";\", ");
+            appendPosts(prompt, languages);
+            prompt.append("Look for the event or the subject itself, also when the message has other words for it, never for the name, the number or the address of a private person. ");
+            prompt.append(NOTHING_TO_FIND);
+            appendPast(prompt);
+        }
         prompt.append("FROM: the names of the people whose own messages are needed, separated by \";\", only if the question names them; otherwise -\n");
         appendTime(prompt);
         appendLatest(prompt);
@@ -170,19 +205,54 @@ final class SearchPlan {
         prompt.append("If the question only goes on with an earlier one, like \"and in Kyiv?\", take the subject and the time from there; a question about something else has nothing to do with them.\n");
     }
 
-    /** As {@link #system}, for the posts of all the channels of the user. */
-    static String systemForPosts(int maxWords) {
+    static int getMaxChannelWords(int languages) {
+        return languages > 1 ? MAX_CHANNEL_WORDS_LANGUAGES : MAX_CHANNEL_WORDS;
+    }
+
+    /** What a search in many channels consists of. */
+    private static void appendPosts(StringBuilder prompt, List<String> languages) {
+        prompt.append("the most telling ones first. Each is two or three words that all have to be in a post, or one word if it is rare, such as a name. ");
+        prompt.append("Write them as an author of such a post would, not as the question does: other names of the subject, synonyms, short and official forms, the place, the people. ");
+        if (languages.size() == 1) {
+            prompt.append("Write them in ").append(languages.get(0)).append(", only names that are usually written in other letters stay so. ");
+        } else {
+            // whatever is cut off, every language is there
+            prompt.append("Write them in these languages by turns: ").append(String.join(", ", languages)).append(", then ").append(languages.get(0)).append(" again and so on. ");
+            prompt.append("Each as those who write in this language would put it, with their spelling of the names. ");
+        }
+        prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example in Ukrainian: новий міст; моста відкрили; міст Поділ; рух мостом\n");
+    }
+
+    private static void appendPast(StringBuilder prompt) {
+        prompt.append("PAST: only if the subject goes on for months or years, like a court case, an investigation, a law or a building: one or two searches that find nothing but it ");
+        prompt.append("among the posts of many years, each with at least two words or a number, one word alone is not searched for: a surname with a second word, the number of a case, the name of a firm or of a law with a word about the case; never a subject that is in the news every day; otherwise -\n");
+    }
+
+    /**
+     * As {@link #system}, for the posts of all the channels of the user.
+     *
+     * @param languages    of the words, in English
+     * @param aboutMessage see {@link #system}
+     */
+    static String systemForPosts(int maxWords, List<String> languages, boolean aboutMessage) {
         var prompt = new StringBuilder();
         prompt.append("The user looks for posts in the Telegram channels that they read, there are many of them. The posts are found with a search by words. ");
-        prompt.append("You do not answer the question: you only say what to look for. Reply with these five lines and nothing else:\n");
-        prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", the most telling ones first. Each is two or three words that all have to be in a post, or one word if it is rare, such as a name. ");
-        prompt.append("Write them as an author of such a post would, not as the question does: other names of the subject, synonyms, short and official forms, the place, the people. ");
-        prompt.append("Most of them in the language of the question, one or two in another language that the news about it is written in. ");
-        prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example: новий міст; моста відкрили; міст Поділ; рух мостом\n");
+        if (aboutMessage) {
+            prompt.append("The question is about one Telegram message, it is given before the question: what other channels write about the things that the question asks is needed for the answer. ");
+            prompt.append("When the question only points at the message, like \"what is it\", look for the event or the subject of the message, from the part that the user has selected at first. ");
+            prompt.append("Never search for the whole message, nor for the name, the number or the address of a private person. ");
+        }
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these ").append(aboutMessage ? "six" : "five").append(" lines and nothing else:\n");
+        prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", ");
+        appendPosts(prompt, languages);
+        if (aboutMessage) {
+            prompt.append(NOTHING_TO_FIND);
+            appendPast(prompt);
+        }
         appendTime(prompt);
         appendLatest(prompt);
         appendGoingOn(prompt);
-        return prompt.toString().trim();
+        return (aboutMessage ? prompt.append(SummaryPrompt.protect("The message and the names")) : prompt).toString().trim();
     }
 
     /** As {@link #user}. */
@@ -272,7 +342,16 @@ final class SearchPlan {
             plan.readUnnamed(answer.trim(), question, fallback, names, tried);
             return plan;
         }
-        addAll(plan.words, get(answer, "WORDS"), tried, MAX_WORDS);
+        // the caller takes as many as it needs
+        addAll(plan.words, get(answer, "WORDS"), tried, MAX_SEARCHES);
+        String channels = get(answer, "CHANNELS");
+        if (!channels.isEmpty()) {
+            plan.channels = new ArrayList<>();
+            addAll(plan.channels, channels, Collections.emptyList(), MAX_CHANNEL_WORDS_LANGUAGES);
+        }
+        addAll(plan.past, get(answer, "PAST"), Collections.emptyList(), MAX_PAST);
+        // one usual word would find the posts of years about anything
+        plan.past.removeIf(words -> words.indexOf(' ') < 0 && !words.matches(".*\\d.*"));
         addAll(plan.people, People.plain(get(answer, "FROM")), Collections.emptyList(), MAX_PEOPLE);
         int after = getTime(get(answer, "AFTER"), timeZone, false);
         int before = getTime(get(answer, "BEFORE"), timeZone, true);
@@ -427,6 +506,12 @@ final class SearchPlan {
         told = last.told;
         latest = last.latest;
         now = last.now;
+        // the chat has been searched in vain, and the other channels not yet
+        if (last.channels != null) {
+            channels = last.channels;
+            past.clear();
+            past.addAll(last.past);
+        }
     }
 
     /**
@@ -458,6 +543,84 @@ final class SearchPlan {
     /** @param length see {@link #getNow} */
     void narrow(int length, int present) {
         times = length <= 0 ? asked : Collections.singletonList(new Range(Math.max(asked.isEmpty() ? 0 : asked.get(0).after, present - length), 0));
+    }
+
+    // --- the posts of other channels about a message ---
+
+    /**
+     * When the others write about the same news: some days before the message and after it. Two parts, because the
+     * newest posts are found first: the ones right after the message would be lost among those of the next days.
+     *
+     * @param latest the question is about what is new: up to this moment then
+     */
+    static List<Range> getDaysAround(int date, int present, boolean latest, TimeZone timeZone) {
+        int first = getDay(date, timeZone, -DAYS_AROUND);
+        int middle = date + SOON;
+        int last = getDay(date, timeZone, DAYS_AROUND + 1);
+        if (middle >= present) {
+            return Collections.singletonList(new Range(first, 0));
+        }
+        return List.of(new Range(first, middle), new Range(middle, latest || last > present ? 0 : last));
+    }
+
+    /** All the other time. @param around see {@link #getDaysAround} */
+    static List<Range> getOtherTime(List<Range> around) {
+        var ranges = new ArrayList<Range>();
+        ranges.add(new Range(0, around.get(0).after));
+        int last = around.get(around.size() - 1).before;
+        if (last > 0) {
+            ranges.add(new Range(last, 0));
+        }
+        return ranges;
+    }
+
+    /** To tell them: parts that follow each other are one. */
+    static List<Range> join(List<Range> ranges) {
+        var joined = new ArrayList<Range>();
+        for (var range : ranges) {
+            var last = joined.isEmpty() ? null : joined.get(joined.size() - 1);
+            if (last != null && last.before > 0 && last.before == range.after) {
+                joined.set(joined.size() - 1, new Range(last.after, range.before));
+            } else {
+                joined.add(range);
+            }
+        }
+        return joined;
+    }
+
+    /**
+     * Some of a long story: its beginning, its end and the best one of each part between them, so that no time is without
+     * any if there is something.
+     *
+     * @param sorted the best ones first
+     * @return the oldest first
+     */
+    static <T> List<T> acrossTime(List<T> sorted, ToIntFunction<T> date, int count) {
+        if (sorted.size() > count && count < 3) {
+            return new ArrayList<>(sorted.subList(0, Math.max(0, count)));
+        }
+        // the places in the list, by the time
+        var places = new ArrayList<Integer>();
+        for (int i = 0; i < sorted.size(); i++) {
+            places.add(i);
+        }
+        Collections.sort(places, (a, b) -> Integer.compare(date.applyAsInt(sorted.get(a)), date.applyAsInt(sorted.get(b))));
+        var chosen = new ArrayList<T>();
+        if (sorted.size() <= count) {
+            for (int place : places) {
+                chosen.add(sorted.get(place));
+            }
+            return chosen;
+        }
+        chosen.add(sorted.get(places.get(0)));
+        var between = places.subList(1, places.size() - 1);
+        int parts = count - 2;
+        for (int part = 0; part < parts; part++) {
+            // a lower place is a better one
+            chosen.add(sorted.get(Collections.min(between.subList(part * between.size() / parts, (part + 1) * between.size() / parts))));
+        }
+        chosen.add(sorted.get(places.get(places.size() - 1)));
+        return chosen;
     }
 
     /** The first second of a day. */

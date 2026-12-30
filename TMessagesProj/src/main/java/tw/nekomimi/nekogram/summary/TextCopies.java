@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Finds the same post in other words of a search: what to look for, and whether a message is a copy. */
 final class TextCopies {
@@ -17,17 +18,28 @@ final class TextCopies {
     private static final int SHINGLE = 3;
     private static final float SAME = 0.5f;
 
+    // Android takes about as long to read such an expression as to go through a whole post
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+    private static final Pattern SIGNS = Pattern.compile("[^\\p{L}\\p{N}\\p{M}'’ʼ]+");
+
+    private static final Pattern NUMBERS = Pattern.compile("[^0-9]+");
+
     private TextCopies() {
+    }
+
+    /** The same news, but later: "23 are injured" and not five. */
+    static boolean hasOtherNumbers(String text, String other) {
+        return !NUMBERS.matcher(text).replaceAll(" ").trim().equals(NUMBERS.matcher(other).replaceAll(" ").trim());
     }
 
     /** The words of a text without links, names of accounts and signs. */
     static List<String> getWords(String text) {
         var words = new ArrayList<String>();
-        for (var part : text.toLowerCase(Locale.ROOT).split("\\s+")) {
+        for (var part : SPACES.split(text.toLowerCase(Locale.ROOT))) {
             if (part.contains("://") || part.contains("t.me/") || part.startsWith("@") || part.startsWith("#")) {
                 continue;
             }
-            for (var word : part.split("[^\\p{L}\\p{N}\\p{M}'’ʼ]+")) {
+            for (var word : SIGNS.split(part)) {
                 if (!word.isEmpty()) {
                     words.add(word);
                 }

@@ -59,8 +59,52 @@ object AiProtocol {
     /** [system] has promised the search of the web to the model, and the provider has refused it: the question goes once more. */
     internal fun withoutWeb(system: String) = "$system\nThe search of the web does not work now: answer without it and name nothing as found in the web."
 
-    /** The server answers with an error. */
-    class HttpException(message: String, @JvmField val code: Int) : IOException(message)
+    /** An answer without a text. [refused]: because of what the messages say, so it would be the same again. */
+    class NoTextException(message: String, @JvmField val refused: Boolean) : IOException(message)
+
+    /** The server answers with an error. [retry]: see [getRetryDelay]. */
+    class HttpException(message: String, @JvmField val code: Int, @JvmField val retry: Int = -1) : IOException(message) {
+
+        /** [header]: Retry-After, which can say it better than the text. */
+        fun with(header: String?): HttpException {
+            val seconds = header?.trim()?.toIntOrNull()
+            return if (seconds == null || retry <= 0) this else HttpException(message.orEmpty(), code, seconds.coerceIn(0, 1_000_000) + 1)
+        }
+    }
+
+    private val retryIn = Regex("""try(?: again)? in (?:about )?((?:\d+(?:\.\d+)?\s*(?:hours?|h|minutes?|min|ms|m|seconds?|sec|s)(?![a-z])[\s,]*)+)""", RegexOption.IGNORE_CASE)
+    private val retryTime = Regex("""(\d+(?:\.\d+)?)\s*(h|ms|m|s)""", RegexOption.IGNORE_CASE)
+    private val busyCodes = setOf(429, 503, 529)
+
+    private val failedCodes = setOf(408, 409, 425, 500, 502, 504, 520, 522, 524)
+    private const val BUSY_SECONDS = 20
+
+    /**
+     * When the same request can go through: in so many seconds, 0 for at once, -1 for never. The providers write it in
+     * the text of the error: "Please retry in 43.2s", "Please try again in 1m2s".
+     */
+    @JvmStatic
+    fun getRetryDelay(code: Int, body: String): Int {
+        if (code in failedCodes) {
+            return 0
+        }
+        // there is nothing to wait for: no money on the account, or all of a day is used up
+        if (code !in busyCodes || body.contains("insufficient_quota") || body.contains("PerDay")) {
+            return -1
+        }
+        val told = retryIn.find(body)?.groupValues?.get(1) ?: return BUSY_SECONDS
+        val seconds = retryTime.findAll(told).sumOf {
+            val unit = when (it.groupValues[2].lowercase()) {
+                "h" -> 3600.0
+                "m" -> 60.0
+                "ms" -> 0.001
+                else -> 1.0
+            }
+            it.groupValues[1].toDouble() * unit
+        }
+        // a second more: the clocks differ
+        return kotlin.math.ceil(seconds).coerceAtMost(1e6).toInt() + 1
+    }
 
     /** The model, or the server, does not take pictures: the question can be asked again without them. */
     class PicturesException(cause: IOException?) : IOException(cause?.message, cause)
@@ -366,7 +410,7 @@ object AiProtocol {
         if (code !in 200..299) {
             val details = extractError(json) ?: body.trim().ifEmpty { null }
             val message = if (details == null) "HTTP $code" else "HTTP $code: ${details.take(MAX_ERROR_CHARS)}"
-            throw tooLong(code, json, details, message) ?: HttpException(message, code)
+            throw tooLong(code, json, details, message) ?: HttpException(message, code, getRetryDelay(code, body))
         }
         if (json == null) {
             throw IOException("Unexpected response: ${body.trim().take(MAX_ERROR_CHARS)}")
@@ -504,7 +548,8 @@ object AiProtocol {
             else -> ""
         }.replaceFirst(thinkBlock, "")
         if (text.isBlank()) {
-            throw IOException(message.text("refusal") ?: "Empty response")
+            val refusal = message.text("refusal")
+            throw NoTextException(refusal ?: "Empty response", refusal != null)
         }
         return text
     }
@@ -512,7 +557,7 @@ object AiProtocol {
     private fun parseAnthropic(json: JSONObject, cut: Boolean): Answer {
         val stopReason = json.text("stop_reason")
         if (stopReason == "refusal") {
-            throw IOException(json.optJSONObject("stop_details")?.text("explanation") ?: "The model declined this request")
+            throw NoTextException(json.optJSONObject("stop_details")?.text("explanation") ?: "The model declined this request", true)
         }
         val content = json.optJSONArray("content")
         val blocks = content.objects()
@@ -533,7 +578,7 @@ object AiProtocol {
             return Answer(text.trim(), false, sources.list, asked, paused = content)
         }
         if (text.isBlank()) {
-            throw IOException(if (stopReason == null) "Empty response" else "Empty response (stop reason: $stopReason)")
+            throw NoTextException(if (stopReason == null) "Empty response" else "Empty response (stop reason: $stopReason)", false)
         }
         return Answer(text.trim(), cut, sources.list, asked)
     }
@@ -553,7 +598,7 @@ object AiProtocol {
         }
         if (text.isBlank()) {
             val reason = json.optJSONObject("promptFeedback")?.text("blockReason") ?: candidate?.text("finishReason")
-            throw IOException(if (reason == null) "Empty response" else "Empty response ($reason)")
+            throw NoTextException(if (reason == null) "Empty response" else "Empty response ($reason)", reason != null && reason !in setOf("STOP", "MAX_TOKENS", "OTHER"))
         }
         return text
     }

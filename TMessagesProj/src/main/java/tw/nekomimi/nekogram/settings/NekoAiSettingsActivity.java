@@ -17,6 +17,7 @@ import java.util.List;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.ExchangeRates;
+import tw.nekomimi.nekogram.summary.MessageGroups;
 import tw.nekomimi.nekogram.summary.SummaryPrompt;
 import tw.nekomimi.nekogram.summary.Watcher;
 
@@ -36,6 +37,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int skipMutedRow = rowId++;
     private final int skipPostsRow = rowId++;
     private final int skipAdsRow = rowId++;
+    private final int groupsRow = rowId++;
     private final int byTopicsRow = rowId++;
     private final int voicesRow = rowId++;
     private final int showButtonRow = rowId++;
@@ -76,6 +78,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiSummary)));
         items.add(TextSettingsCellFactory.of(volumeRow, LocaleController.getString(R.string.AiSummaryVolume), LocaleController.getString(VOLUMES[NekoConfig.aiSummaryVolume])).slug("aiSummaryVolume"));
+        items.add(UItem.asCheck(groupsRow, LocaleController.getString(R.string.AiSummaryGroups), LocaleController.getString(R.string.AiSummaryGroupsAbout)).slug("aiSummaryGroups").setChecked(NekoConfig.aiSummaryGroups));
         items.add(TextSettingsCellFactory.of(languageRow, LocaleController.getString(R.string.AiSummaryLanguage), NekoLanguagesSelectActivity.getName(NekoConfig.aiSummaryLanguage)).slug("aiSummaryLanguage"));
         items.add(TextSettingsCellFactory.of(instructionsRow, LocaleController.getString(R.string.AiSummaryInstructions), getInstructionsValue()).slug("aiSummaryInstructions"));
         if (DailyDigest.canGoByTopics(DailyDigest.getTargets())) {
@@ -92,7 +95,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextSettingsCellFactory.of(searchLanguagesRow, LocaleController.getString(R.string.AiSearchLanguages), NekoLanguagesSelectActivity.getSearchNames(NekoConfig.aiSearchLanguages)).slug("aiSearchLanguages"));
         items.add(UItem.asCheck(askChannelsRow, LocaleController.getString(R.string.AiAskChannels)).slug("aiAskChannels").setChecked(NekoConfig.aiAskChannels));
         int volume = NekoConfig.aiSummaryVolume;
-        items.add(UItem.asShadow(LocaleController.formatString(R.string.AiAskChannelsAbout, SummaryPrompt.VOLUME_POSTS[volume], SummaryPrompt.VOLUME_DIGEST_POSTS[volume], SummaryPrompt.VOLUME_POSTS_ABOUT[volume])));
+        int groups = NekoConfig.aiSummaryGroups ? MessageGroups.MAX : 1;
+        items.add(UItem.asShadow(LocaleController.formatString(R.string.AiAskChannelsAbout, SummaryPrompt.VOLUME_POSTS[volume] * groups, SummaryPrompt.VOLUME_DIGEST_POSTS[volume] * groups, SummaryPrompt.VOLUME_POSTS_ABOUT[volume])));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiAskMessage)));
         items.add(UItem.asCheck(webSearchRow, LocaleController.getString(R.string.AiWebSearch)).slug("aiWebSearch").setChecked(NekoConfig.aiWebSearch));
@@ -149,6 +153,14 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipAds);
             }
+        } else if (id == groupsRow) {
+            NekoConfig.toggleAiSummaryGroups();
+            item.checked = NekoConfig.aiSummaryGroups;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiSummaryGroups);
+            }
+            // the numbers of posts are told below
+            listView.adapter.update(true);
         } else if (id == byTopicsRow) {
             NekoConfig.toggleAiSummaryByTopics();
             item.checked = NekoConfig.aiSummaryByTopics;

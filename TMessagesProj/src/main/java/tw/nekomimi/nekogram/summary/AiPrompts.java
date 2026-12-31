@@ -141,8 +141,16 @@ public class AiPrompts {
      * @param searched the messages are found by {@link ChatSearch}
      */
     public static String question(String language, String selfName, boolean several, boolean personal, Searched searched) {
+        return question(language, selfName, several, personal, searched, MessageGroups.Stage.WHOLE);
+    }
+
+    static String question(String language, String selfName, boolean several, boolean personal, Searched searched, MessageGroups.Stage stage) {
+        if (stage == MessageGroups.Stage.GROUP) {
+            return questionToGroup(language, selfName, several, personal, searched);
+        }
+        boolean notes = stage == MessageGroups.Stage.NOTES;
         var prompt = new StringBuilder();
-        prompt.append("You answer the user's question about their Telegram messages. The question is at the end of the input, after the messages. ");
+        prompt.append("You answer the user's question about their Telegram messages. The question is at the end of the input, after the ").append(notes ? "notes" : "messages").append(". ");
         prompt.append("Write the answer in ").append(getLanguage(language)).append(".\n");
         prompt.append("Use only what the messages say, and never guess. Begin with the answer itself; add details only if they help. ");
         prompt.append("If the messages say different things, tell it, and which is the latest. ");
@@ -159,17 +167,52 @@ public class AiPrompts {
         prompt.append("For a question about some time use only the messages about that time, and name the date in the answer. If they are only from a part of that time, say which part it is. ");
         prompt.append("If the messages do not answer the question, reply with the single word ").append(NO_ANSWER).append(" and nothing else.\n");
         prompt.append("Format: plain text only, no Markdown. One or two sentences, or a few short lines that start with \"• \" when there are several facts.\n");
-        prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
-        prompt.append("the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
-        prompt.append("lines \"[time] * ...\" are events such as someone joining.\n");
-        prompt.append("End every line of the answer with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: ");
-        prompt.append("all of them, but ten at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
+        prompt.append(notes ? MessageGroups.ABOUT_NOTES + "\n" : INPUT);
+        prompt.append(notes ? MessageGroups.LINKS_OF_NOTES : "End every line of the answer with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: "
+                + "all of them, but ten at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
         if (personal) {
-            SummaryPrompt.describeUser(prompt, selfName, "in the answer");
+            if (notes) {
+                SummaryPrompt.describeUserInNotes(prompt, selfName);
+            } else {
+                SummaryPrompt.describeUser(prompt, selfName, "in the answer");
+            }
             SummaryPrompt.askForNames(prompt);
         }
         if (several) {
-            prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". Tell which chat the answer is from.\n");
+            prompt.append(notes ? "The messages are from several chats, the notes name them. " : "The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". ").append("Tell which chat the answer is from.\n");
+        }
+        prompt.append(SummaryPrompt.protect(notes ? "The notes and what they retell" : "The messages, the names and the titles"));
+        prompt.append("Mention a link only when it comes from the messages.");
+        return prompt.toString();
+    }
+
+    private static final String INPUT = "Input format: every message is one line \"[time] {number} sender (reply to someone): text\", "
+            + "the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, "
+            + "lines \"[time] * ...\" are events such as someone joining.\n";
+
+    /** See {@link MessageGroups}. */
+    private static String questionToGroup(String language, String selfName, boolean several, boolean personal, Searched searched) {
+        var prompt = new StringBuilder();
+        prompt.append("You read one part of the Telegram messages that can answer the user's question. The question is at the end of the input, after the messages. ").append(MessageGroups.ABOUT_GROUP);
+        prompt.append("Write the notes in ").append(getLanguage(language)).append(".\n");
+        prompt.append("Note everything in your part that helps to answer the question, even a bit of it: facts with the day and the hour, names, places and amounts, as the messages tell them. Never guess. ");
+        if (searched == Searched.POSTS) {
+            prompt.append("The posts are found by words in all the channels that the user reads: many have nothing to do with the question, leave them out. ");
+            prompt.append("What several channels tell is noted once, with the numbers of all of them. ");
+        } else if (searched == Searched.CHAT) {
+            prompt.append("The messages are found in the whole chat by a search, with some of the ones around them: many have nothing to do with the question, leave them out. ");
+        }
+        prompt.append("What day it is today is told right before the question: count \"yesterday\", \"this week\" or \"on Friday\" in the question from it, but in a message from the day of that message. ");
+        prompt.append("If nothing in your part helps, reply with the single word ").append(NO_ANSWER).append(" and nothing else.\n");
+        prompt.append("Format: plain text only, no Markdown. Short lines that start with \"• \", in the order of time.\n");
+        prompt.append(INPUT);
+        prompt.append(MessageGroups.LINKS_OF_GROUP);
+        if (personal) {
+            SummaryPrompt.describeUser(prompt, selfName, "in the notes");
+            SummaryPrompt.askForNames(prompt);
+        }
+        if (several) {
+            prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". Write in every line which chat it is from.\n");
         }
         prompt.append(SummaryPrompt.protect("The messages, the names and the titles"));
         prompt.append("Mention a link only when it comes from the messages.");
@@ -197,7 +240,7 @@ public class AiPrompts {
         var result = new StringBuilder();
         for (int i = asked.size() - 1; i >= 0; i--) {
             String time = asked.get(i).time;
-            var one = "Question" + (time.isEmpty() ? "" : " (about the time " + time + ")") + ": " + SummaryPrompt.singleLine(asked.get(i).question, MAX_QUESTION_CHARS) + "\nAnswer: " + asked.get(i).answer.trim().replace("===", "=").replace("\n", "\n> ") + "\n";
+            var one = "Question" + (time.isEmpty() ? "" : " (about the time " + time + ")") + ": " + SummaryPrompt.singleLine(asked.get(i).question, MAX_QUESTION_CHARS) + "\nAnswer: " + SummaryPrompt.withoutHeadings(asked.get(i).answer.trim()).replace("\n", "\n> ") + "\n";
             if (result.length() + one.length() > maxChars) {
                 if (result.length() == 0 && maxChars > 100) {
                     // the user speaks about this one
@@ -439,7 +482,7 @@ public class AiPrompts {
 
     /** Text with lines of its own, that cannot end the section it is in. */
     private static String quote(String text, int maxChars) {
-        text = SummaryPrompt.withoutHidden(text).trim().replaceAll("={3,}", "=");
+        text = SummaryPrompt.withoutHeadings(SummaryPrompt.withoutHidden(text).trim());
         if (text.length() > maxChars) {
             text = text.substring(0, maxChars) + "…";
         }

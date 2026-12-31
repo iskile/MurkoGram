@@ -89,6 +89,7 @@ public class VoiceReader {
 
     private final int account;
     private final List<Voice> voices;
+    private final int portions;
     private final Progress progress;
     private final IntConsumer onDone;
     private final ArrayList<Attempt> running = new ArrayList<>();
@@ -100,9 +101,11 @@ public class VoiceReader {
     private boolean finished;
 
     /** @param onDone gets the number of recordings without a text */
-    VoiceReader(int account, List<Voice> voices, Progress progress, IntConsumer onDone) {
+    /** @param portions of messages, each may have {@link #MAX_VOICES} */
+    VoiceReader(int account, List<Voice> voices, int portions, Progress progress, IntConsumer onDone) {
         this.account = account;
         this.voices = voices;
+        this.portions = portions;
         this.progress = progress;
         this.onDone = onDone;
     }
@@ -143,7 +146,7 @@ public class VoiceReader {
         double seconds = 0;
         for (var voice : unknown) {
             double duration = voice.message.getDuration();
-            if (queue.size() < MAX_VOICES && duration <= MAX_SECONDS && seconds + duration <= MAX_TOTAL_SECONDS && !getWays(voice).isEmpty()) {
+            if (queue.size() < portions * MAX_VOICES && duration <= MAX_SECONDS && seconds + duration <= MAX_TOTAL_SECONDS && !getWays(voice).isEmpty()) {
                 queue.add(voice);
                 seconds += duration;
             } else {

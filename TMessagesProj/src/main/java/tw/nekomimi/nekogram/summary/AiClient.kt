@@ -288,6 +288,28 @@ object AiClient {
         return handle
     }
 
+    /** Several requests at the same time: a server at home has one model, and it takes them one by one. */
+    @JvmStatic
+    fun canReadAtOnce(target: Target): Boolean {
+        val config = target.config ?: return !target.isDevice
+        return config.provider != AiProtocol.Provider.OPENAI || !AiProtocol.isLocalHost(AiProtocol.destination(config))
+    }
+
+    /** When the same request can go through, see [AiProtocol.getRetryDelay]; [GroupQueue.OFFLINE] without a connection. */
+    @JvmStatic
+    fun getRetryDelay(error: Throwable): Int {
+        val api = error.cause as? ChatGptProtocol.ApiException
+        val noText = error as? AiProtocol.NoTextException ?: error.cause as? AiProtocol.NoTextException
+        return when {
+            error is AiProtocol.HttpException -> error.retry
+            error is AiProtocol.TooLongException || error is AiProtocol.PicturesException || error is ChatGptClient.LimitException -> -1
+            error is AiCoreClient.RefusedException || error is AiCoreClient.BlockedException -> -1
+            api != null -> AiProtocol.getRetryDelay(api.httpStatus, "${api.code} ${api.message}")
+            noText != null -> if (noText.refused) -1 else 0
+            else -> if (error is IOException) GroupQueue.OFFLINE else -1
+        }
+    }
+
     /** What writes down voice messages. [provider]: AI_PROVIDER_OPENAI, with a model of its own for that, or AI_PROVIDER_GEMINI. */
     @JvmStatic
     fun getVoiceTarget(provider: Int): Target {
@@ -356,7 +378,12 @@ object AiClient {
                 throw IOException("HTTP ${response.code}: the server redirects to $location. Set the final address as the base URL.")
             }
             // a longer body is cut here and then reported as an unexpected response
-            return parse(response.code, response.peekBody(MAX_RESPONSE_BYTES).string())
+            val body = response.peekBody(MAX_RESPONSE_BYTES).string()
+            try {
+                return parse(response.code, body)
+            } catch (e: AiProtocol.HttpException) {
+                throw e.with(response.header("Retry-After"))
+            }
         }
     }
 }

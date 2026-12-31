@@ -537,4 +537,31 @@ public class AiProtocolTest {
             assertFalse(String.valueOf(code), AiProtocol.canBeAboutSearch(code));
         }
     }
+
+    @Test
+    public void providerTellsWhenToAskAgain() {
+        assertEquals(45, AiProtocol.getRetryDelay(429, "{\"error\":{\"message\":\"You exceeded your current quota.\\nPlease retry in 43.284123s.\",\"status\":\"RESOURCE_EXHAUSTED\"}}"));
+        assertEquals(3, AiProtocol.getRetryDelay(429, "Rate limit reached for gpt on tokens per min (TPM). Please try again in 1.2s. Visit the site"));
+        assertEquals(434, AiProtocol.getRetryDelay(429, "Please try again in 7m12.5s."));
+        assertEquals(2, AiProtocol.getRetryDelay(429, "Please try again in 684ms"));
+        assertEquals(52327, AiProtocol.getRetryDelay(429, "Please retry in 14h32m5.1s."));
+        assertEquals(20, AiProtocol.getRetryDelay(503, "The model is overloaded. Please try again later."));
+        assertEquals(20, AiProtocol.getRetryDelay(529, "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}"));
+        // nothing to wait for
+        assertEquals(-1, AiProtocol.getRetryDelay(429, "{\"error\":{\"code\":\"insufficient_quota\"}}"));
+        assertEquals(-1, AiProtocol.getRetryDelay(429, "GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 12s."));
+        assertEquals(-1, AiProtocol.getRetryDelay(401, "wrong key"));
+        assertEquals(-1, AiProtocol.getRetryDelay(400, "try again in 5s"));
+        assertEquals(0, AiProtocol.getRetryDelay(500, ""));
+        assertEquals(0, AiProtocol.getRetryDelay(504, "Gateway timeout"));
+    }
+
+    @Test
+    public void headerTellsItBetter() {
+        var busy = new AiProtocol.HttpException("HTTP 429", 429, 20);
+        assertEquals(8, busy.with("7").retry);
+        assertEquals(20, busy.with(null).retry);
+        assertEquals(20, busy.with("Wed, 21 Oct 2026 07:28:00 GMT").retry);
+        assertEquals(-1, new AiProtocol.HttpException("HTTP 429", 429, -1).with("7").retry);
+    }
 }

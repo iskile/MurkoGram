@@ -2,6 +2,7 @@ package tw.nekomimi.nekogram.summary;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -21,7 +22,8 @@ public class MessageMarks {
 
     // small models write the letter in the language of the chat and put several numbers into one mark
     // "{4-7}" of some models means all of these
-    private static final String NUMBERS = "[PpРрПп]?\\s*\\d{1,5}(?:\\s*[,;\\-–]\\s*[PpРрПп]?\\s*\\d{1,5}){0,30}";
+    // every space can be matched in one way only: with two ways a long list without an end takes forever
+    private static final String NUMBERS = "(?:[PpРрПп]\\s*)?\\d{1,5}(?:\\s*[,;\\-–]\\s*(?:[PpРрПп]\\s*)?\\d{1,5}){0,30}";
     // or change the brackets: a number in square ones is taken for a mark only with the letter. Double ones are a name
     private static final Pattern MARK = Pattern.compile("\\{\\s*(" + NUMBERS + ")\\s*\\}|(?<!\\[)\\[\\s*((?=[PpРрПп])" + NUMBERS + ")\\s*\\](?!\\])");
     // or give the time of a message
@@ -76,6 +78,52 @@ public class MessageMarks {
 
     private static String getNumbers(Matcher matcher) {
         return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+    }
+
+    /** All the numbers of one mark. */
+    private static List<Integer> read(String mark) {
+        var numbers = new ArrayList<Integer>();
+        var matches = NUMBER.matcher(mark);
+        while (matches.find()) {
+            int first = Integer.parseInt(matches.group(1));
+            int last = matches.group(2) == null ? first : Integer.parseInt(matches.group(2));
+            for (int number = first; number <= Math.max(first, last); number++) {
+                // a range over half of the chat tells nothing, only its ends are taken
+                if (number == first || number == last || last - first < MAX_SOURCES) {
+                    numbers.add(number);
+                }
+            }
+        }
+        return numbers;
+    }
+
+    /** The messages that a text names. */
+    static Set<Integer> find(String text) {
+        var numbers = new HashSet<Integer>();
+        var matcher = MARK.matcher(text);
+        while (matcher.find()) {
+            numbers.addAll(read(getNumbers(matcher)));
+        }
+        return numbers;
+    }
+
+    /** The same text without the numbers that are not among these. */
+    static String keep(String text, Set<Integer> numbers) {
+        var matcher = MARK.matcher(text);
+        var result = new StringBuffer();
+        while (matcher.find()) {
+            var known = new StringBuilder();
+            int count = 0;
+            for (int number : read(getNumbers(matcher))) {
+                // no more than a line has, a longer list is not a mark
+                if (numbers.contains(number) && count++ < MAX_SOURCES) {
+                    known.append(known.length() == 0 ? "" : ", ").append(number);
+                }
+            }
+            // there is no such message, and the mark is removed as any other
+            matcher.appendReplacement(result, "{" + (known.length() == 0 ? "0" : known) + "}");
+        }
+        return matcher.appendTail(result).toString();
     }
 
     private static String remove(String line) {
@@ -142,18 +190,9 @@ public class MessageMarks {
             boolean marked = false;
             while (matcher.find()) {
                 marked = true;
-                var matches = NUMBER.matcher(getNumbers(matcher));
-                while (matches.find()) {
-                    int first = Integer.parseInt(matches.group(1));
-                    int last = matches.group(2) == null ? first : Integer.parseInt(matches.group(2));
-                    for (int number = first; number <= Math.max(first, last); number++) {
-                        // a range over half of the chat tells nothing, only its ends are taken
-                        if (number > first && number < last && last - first >= MAX_SOURCES) {
-                            continue;
-                        }
-                        if (numbers.contains(number) && !sources.contains(number)) {
-                            sources.add(number);
-                        }
+                for (int number : read(getNumbers(matcher))) {
+                    if (numbers.contains(number) && !sources.contains(number)) {
+                        sources.add(number);
                     }
                 }
             }

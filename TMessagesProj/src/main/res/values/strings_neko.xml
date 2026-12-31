@@ -482,7 +482,7 @@
     <string name="AiContext">Context size, tokens</string>
     <string name="AiContextHint">Empty: automatic</string>
     <string name="AiContextAuto">Automatic</string>
-    <string name="AiSummaryVolume">Text volume per summary</string>
+    <string name="AiSummaryVolume">Text volume per request</string>
     <string name="AiSummaryVolumeSmall">Small</string>
     <string name="AiSummaryVolumeMedium">Medium</string>
     <string name="AiSummaryVolumeLarge">Large</string>
@@ -694,6 +694,12 @@
     <string name="AiSummaryMessagesInfo">%1$s · messages: %2$d</string>
     <string name="AiSummaryConfirmPeriod">Chats to look through: %1$d. The text of their messages from this time, chat titles, sender names and your name will be sent to %2$s.</string>
     <string name="AiSummarySkippedChatsPeriod">Only the first %1$d chats are included, others have messages from this time too.</string>
+    <string name="AiSummaryGroups">Read in groups when there is a lot</string>
+    <string name="AiSummaryGroupsAbout">A long chat, questions under its summary, a search in the channels and a digest about one topic. Up to four groups are read at the same time, and one answer is made of them. That is up to four times more text and up to five requests instead of one, so the limit of the provider is used up faster.</string>
+    <string name="AiGroupsReading">Reading in groups: %1$d of %2$d done</string>
+    <string name="AiGroupsJoining">Writing one answer…</string>
+    <string name="AiGroupsNotRead">Messages of %1$s have not been read: %2$s</string>
+    <string name="AiGroupsWaiting">The provider asks to wait, going on in %1$d s</string>
     <string name="AiSummarySkipAds">Leave out advertising</string>
     <string name="AiSummarySkipAdsAbout">In all summaries and digests</string>
     <string name="AiSummaryByTopics">Group by topics</string>

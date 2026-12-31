@@ -782,7 +782,7 @@ public final class MessageExplainer implements AiWindow.Owner {
     private void readVoice() {
         showProgress(LocaleController.formatString(R.string.AiVoicesProgress, 0, 1));
         var one = new VoiceReader.Voice(voice, target.isDevice);
-        voiceReader = new VoiceReader(account, Collections.singletonList(one), (done, total) -> {
+        voiceReader = new VoiceReader(account, Collections.singletonList(one), 1, (done, total) -> {
         }, lost -> {
             voiceReader = null;
             if (TextUtils.isEmpty(one.text)) {

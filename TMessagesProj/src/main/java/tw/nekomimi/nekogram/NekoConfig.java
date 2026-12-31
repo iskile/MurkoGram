@@ -240,6 +240,7 @@ public class NekoConfig {
     // the posts of the channel in its discussion group
     public static boolean aiSummarySkipPosts = true;
     public static boolean aiSummarySkipAds = true;
+    public static boolean aiSummaryGroups = true;
     // of several chats; a daily digest has a setting of its own
     public static boolean aiSummaryByTopics = true;
     /** Voice messages get into summaries as text, see VoiceReader. */
@@ -399,6 +400,7 @@ public class NekoConfig {
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             aiSummarySkipPosts = preferences.getBoolean("aiSummarySkipPosts", true);
             aiSummarySkipAds = preferences.getBoolean("aiSummarySkipAds", true);
+            aiSummaryGroups = preferences.getBoolean("aiSummaryGroups", true);
             aiSummaryByTopics = preferences.getBoolean("aiSummaryByTopics", true);
             aiSummaryVoices = preferences.getBoolean("aiSummaryVoices", true);
             autoCheckUpdates = preferences.getBoolean("autoCheckUpdates", true);
@@ -1515,6 +1517,11 @@ public class NekoConfig {
     public static void toggleAiSummarySkipAds() {
         aiSummarySkipAds = !aiSummarySkipAds;
         preferences.edit().putBoolean("aiSummarySkipAds", aiSummarySkipAds).apply();
+    }
+
+    public static void toggleAiSummaryGroups() {
+        aiSummaryGroups = !aiSummaryGroups;
+        preferences.edit().putBoolean("aiSummaryGroups", aiSummaryGroups).apply();
     }
 
     public static void toggleAiSummaryByTopics() {

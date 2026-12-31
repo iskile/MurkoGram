@@ -475,7 +475,7 @@
     <string name="AiContext">Розмір контексту, токени</string>
     <string name="AiContextHint">Порожньо — автоматично</string>
     <string name="AiContextAuto">Автоматично</string>
-    <string name="AiSummaryVolume">Обсяг тексту за раз</string>
+    <string name="AiSummaryVolume">Обсяг тексту на запит</string>
     <string name="AiSummaryVolumeSmall">Малий</string>
     <string name="AiSummaryVolumeMedium">Середній</string>
     <string name="AiSummaryVolumeLarge">Великий</string>
@@ -695,6 +695,12 @@
     <string name="AiSummaryMessagesInfo">%1$s · повідомлень: %2$d</string>
     <string name="AiSummaryConfirmPeriod">Чатів для перегляду: %1$d. Текст повідомлень за цей час, назви чатів, імена відправників і ваше ім’я отримає %2$s.</string>
     <string name="AiSummarySkippedChatsPeriod">Враховано лише перші чати (%1$d), в інших теж є повідомлення за цей час.</string>
+    <string name="AiSummaryGroups">Читати групами, коли багато</string>
+    <string name="AiSummaryGroupsAbout">Довгий чат, питання під його підсумком, пошук у каналах і дайджест за темою. До чотирьох груп читаються одночасно, і з них складається одна відповідь. Це до чотирьох разів більше тексту й до п’яти запитів замість одного, тож ліміт провайдера витрачається швидше.</string>
+    <string name="AiGroupsReading">Читаю групами: готово %1$d з %2$d</string>
+    <string name="AiGroupsJoining">Складаю одну відповідь…</string>
+    <string name="AiGroupsNotRead">Не прочитано повідомлення за %1$s: %2$s</string>
+    <string name="AiGroupsWaiting">Провайдер просить зачекати, продовжу за %1$d с</string>
     <string name="AiSummarySkipAds">Пропускати рекламу</string>
     <string name="AiSummarySkipAdsAbout">В усіх підсумках і дайджестах</string>
     <string name="AiSummaryByTopics">Групувати за темами</string>

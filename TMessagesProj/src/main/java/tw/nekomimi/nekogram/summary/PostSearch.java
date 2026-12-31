@@ -95,7 +95,10 @@ final class PostSearch implements MessageSearch {
     private final String question;
     private final String earlier;
     private final Listener listener;
+    // in one request to the model
     private int maxPosts;
+    // that many requests can read the posts, see GroupReader
+    private int requests;
     private boolean digest;
     private boolean anyTime;
     // the time that the user has chosen, 0 without a limit
@@ -156,10 +159,15 @@ final class PostSearch implements MessageSearch {
         this.to = to;
         this.listener = listener;
         maxPosts = target.isDevice ? DEVICE_POSTS : SummaryPrompt.VOLUME_POSTS[NekoConfig.aiSummaryVolume];
+        requests = GroupReader.getMax(target);
     }
 
-    /** @param wanted leaves out the posts that the digest is not about */
-    PostSearch forDigest(Predicate<TLRPC.Message> wanted) {
+    /**
+     * @param requests to the model, see {@link GroupReader#getMax}
+     * @param wanted   leaves out the posts that the digest is not about
+     */
+    PostSearch forDigest(int requests, Predicate<TLRPC.Message> wanted) {
+        this.requests = requests;
         this.wanted = wanted;
         digest = true;
         if (!target.isDevice) {
@@ -673,7 +681,7 @@ final class PostSearch implements MessageSearch {
                 copied.removeIf(group -> getScore(compared, group) == 0 && last.add(group));
                 Collections.sort(last, (a, b) -> Integer.compare(others.indexOf(compared.get(a.get(0))), others.indexOf(compared.get(b.get(0)))));
             }
-            var groups = parts == null ? copied : TimeParts.share(copied, group -> getDate(compared, group), group -> countChannels(compared, group) + getScore(compared, group), group -> getScore(compared, group), maxPosts / 3, plan.getTimes(), parts);
+            var groups = parts == null ? copied : TimeParts.share(copied, group -> getDate(compared, group), group -> countChannels(compared, group) + getScore(compared, group), group -> getScore(compared, group), maxPosts * requests / 3, plan.getTimes(), parts);
             for (int i = start; i < compared.size(); i++) {
                 groups.add(Collections.singletonList(i));
             }
@@ -806,18 +814,18 @@ final class PostSearch implements MessageSearch {
             int kept = sorted.size() + others.size();
             int readable = kept + Math.max(0, countReadable(groups, group -> getFirst(compared, group)) - items.size());
             var shared = new ArrayList<>(parts == null ? SearchPlan.share(sorted, group -> getDate(compared, group), plan.getTimes())
-                    : TimeParts.share(sorted, group -> getDate(compared, group), weights::get, weights::get, maxPosts / 3, plan.getTimes(), parts));
+                    : TimeParts.share(sorted, group -> getDate(compared, group), weights::get, weights::get, maxPosts * requests / 3, plan.getTimes(), parts));
             shared.addAll(SearchPlan.share(others, group -> getDate(compared, group), plan.getTimes()));
             shared.addAll(groups.subList(items.size(), groups.size()));
             deliver(compared, shared, readable);
         });
     }
 
-    /** What one question can hold. */
+    /** What can be read for one question. */
     private final class Room {
-        private final int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8);
-        private final int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6);
-        private final PostPlaces places = new PostPlaces(maxPosts);
+        private final int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8 * requests);
+        private final int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6 * requests);
+        private final PostPlaces places = new PostPlaces(maxPosts * requests);
         private final HashSet<Long> channels = new HashSet<>();
         private int chars;
         private int tokens;

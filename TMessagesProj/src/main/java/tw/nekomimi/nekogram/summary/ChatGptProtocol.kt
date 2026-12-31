@@ -54,6 +54,7 @@ object ChatGptProtocol {
     private const val CLOCK_SKEW_SECONDS = 24 * 60 * 60L
 
     // a refresh token that cannot be used any more, whatever the reason
+    private val busyCodes = setOf("rate_limit_exceeded", "slow_down", "server_is_overloaded")
     private val signedOutCodes = setOf(
         "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused",
     )
@@ -63,6 +64,15 @@ object ChatGptProtocol {
 
     /** [code]: the name of the error, empty if the server gives none. */
     class ApiException(message: String, @JvmField val status: Int, @JvmField val code: String) : IOException(message) {
+
+        /** The code that HTTP has for it: what goes wrong in the middle of an answer comes after the code 200. */
+        val httpStatus: Int
+            get() = when {
+                status != 200 -> status
+                code in busyCodes -> 429
+                code == "server_error" -> 500
+                else -> status
+            }
 
         /** Of a refresh only: the user has to sign in again. */
         val isSignedOut: Boolean
@@ -383,7 +393,7 @@ object ChatGptProtocol {
                 "response.output_item.done" -> readItem(event.optJSONObject("item"))
                 "response.completed" -> {
                     if (text.isBlank()) {
-                        throw IOException(refusal.toString().ifBlank { "Empty response" })
+                        throw AiProtocol.NoTextException(refusal.toString().ifBlank { "Empty response" }, refusal.isNotBlank())
                     }
                     val output = event.optJSONObject("response")?.optJSONArray("output")
                     (0 until (output?.length() ?: 0)).forEach { readItem(output?.optJSONObject(it)) }
@@ -393,7 +403,7 @@ object ChatGptProtocol {
                 "response.incomplete" -> {
                     val reason = event.optJSONObject("response")?.optJSONObject("incomplete_details")?.text("reason")
                     if (reason != "max_output_tokens" || text.isBlank()) {
-                        throw IOException("The answer is incomplete (${reason ?: "unknown reason"})")
+                        throw AiProtocol.NoTextException("The answer is incomplete (${reason ?: "unknown reason"})", reason == "content_filter")
                     }
                     return finish(true)
                 }

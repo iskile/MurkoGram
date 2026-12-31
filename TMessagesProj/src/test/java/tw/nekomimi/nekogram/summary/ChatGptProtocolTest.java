@@ -469,6 +469,12 @@ public class ChatGptProtocolTest {
         limit = (ApiException) error(() -> answer("{\"type\":\"error\",\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"Limit\"}"));
         assertEquals("subscription_sharing_usage_limit_exceeded", limit.code);
 
+        // what goes wrong in the middle of an answer can be asked again as after an error of HTTP
+        for (var code : new String[]{"rate_limit_exceeded", "slow_down", "server_is_overloaded"}) {
+            assertEquals(code, 429, ((ApiException) error(() -> answer("{\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"" + code + "\",\"message\":\"Wait\"}}}"))).getHttpStatus());
+        }
+        assertEquals(500, ((ApiException) error(() -> answer("{\"type\":\"error\",\"code\":\"server_error\",\"message\":\"Oops\"}"))).getHttpStatus());
+        assertEquals(200, limit.getHttpStatus());
         var error = (ApiException) PROTOCOL.apiError(403, "{\"error\":{\"code\":\"subscription_sharing_user_not_eligible\",\"message\":\"No\"}}");
         assertEquals("subscription_sharing_user_not_eligible", error.code);
         assertEquals("HTTP 403: No", error.getMessage());

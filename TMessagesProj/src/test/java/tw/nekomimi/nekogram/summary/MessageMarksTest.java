@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -183,6 +184,22 @@ public class MessageMarksTest {
         assertEquals("• Реліз завтра", line.text);
         assertEquals(List.of(2), line.sources);
         assertEquals("a {16:15} b", MessageMarks.withoutMarks("a {16:15} b"));
+    }
+
+    @Test(timeout = 5000)
+    public void longListsOfNumbersAreReadAtOnce() {
+        // a list without an end is not a mark, and nobody waits until that is clear
+        var list = IntStream.rangeClosed(1, 40).mapToObj(String::valueOf).collect(Collectors.joining(", "));
+        var code = "int[] a = {" + list + ", ...};";
+        assertEquals(code, MessageMarks.parseAnswer(code, Set.of(1)).get(0).text);
+        // ranges become numbers, but not more of them than a line has
+        var numbers = IntStream.rangeClosed(1, 40).boxed().collect(Collectors.toSet());
+        var kept = MessageMarks.keep("• Alerts {1-12, 14-25, 27-38}.", numbers);
+        assertEquals("• Alerts {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}.", kept);
+        assertEquals("• Alerts.", MessageMarks.parseAnswer(kept, numbers).get(0).text);
+        for (var mark : new String[]{"{12}", "{P12}", "{ П 12 }", "[P12]", "{12; P12}"}) {
+            assertEquals(mark, List.of(12), MessageMarks.parseAnswer("• Rain " + mark, numbers).get(0).sources);
+        }
     }
 
     @Test

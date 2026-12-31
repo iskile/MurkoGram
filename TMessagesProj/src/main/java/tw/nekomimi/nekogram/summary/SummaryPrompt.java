@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.regex.Pattern;
 
 /**
  * Turns the loaded messages into the prompts for the AI provider.
@@ -36,11 +37,13 @@ public class SummaryPrompt {
     public static final int MIN_CHAT_CHARS = 2000;
 
     /** Of a post that is there only to understand the comments. */
-    private static final int CONTEXT_CHARS = 400;
+    static final int CONTEXT_CHARS = 400;
     private static final int MAX_NAME_CHARS = 64;
     private static final int MAX_TITLE_CHARS = 100;
     private static final int MAX_INSTRUCTIONS_CHARS = 2000;
     private static final int MAX_TOLD_CHARS = 6000;
+
+    private static final Pattern HEADING = Pattern.compile("={3,}");
 
     // the time, the number and the signs between them
     private static final int LINE_CHARS = 18;
@@ -133,6 +136,11 @@ public class SummaryPrompt {
         public Limits(int maxChars, int maxTokens, int maxChats, int maxParts, boolean basicPlane) {
             this(maxChars, maxTokens, maxTokens, maxChats, maxParts, basicPlane);
         }
+
+        /** For that many prompts instead of one. */
+        Limits times(int prompts) {
+            return maxTokens > 0 ? new Limits(maxChars, maxTokens, partTokens, maxChats, maxParts * prompts, basicPlane) : new Limits(maxChars * prompts, 0, partTokens, maxChats, maxParts, basicPlane);
+        }
     }
 
     public static class Chat {
@@ -143,6 +151,7 @@ public class SummaryPrompt {
         public final List<Entry> entries;
         /** The user's own name, to tell apart the other people who have it. */
         public final String selfName;
+        private Map<String, ArrayList<Long>> names;
 
         public Chat(String title, String type, List<Entry> entries) {
             this(title, type, entries, "");
@@ -153,6 +162,28 @@ public class SummaryPrompt {
             this.type = type;
             this.entries = entries;
             this.selfName = selfName == null ? "" : selfName;
+        }
+
+        /** A part of the chat: people are called the same in all of them. */
+        Chat(Chat whole, List<Entry> entries) {
+            this(whole.title, whole.type, entries, whole.selfName);
+            names = whole.getNames();
+        }
+
+        /** Who has which name, see {@link #getName}. */
+        private Map<String, ArrayList<Long>> getNames() {
+            if (names == null) {
+                names = createNames(selfName);
+                var sorted = new ArrayList<>(entries);
+                Collections.sort(sorted, (a, b) -> Integer.compare(a.id, b.id));
+                var cleaned = new HashMap<String, String>();
+                for (var entry : sorted) {
+                    if (!entry.own) {
+                        getName(cleaned.computeIfAbsent(entry.sender, SummaryPrompt::cleanName), entry.senderId, names);
+                    }
+                }
+            }
+            return names;
         }
     }
 
@@ -384,11 +415,15 @@ public class SummaryPrompt {
     static int getSize(List<Entry> entries, boolean inTokens) {
         double size = 0;
         for (var entry : entries) {
-            var line = entry.sender + entry.body.substring(0, Math.min(entry.body.length(), LONG_MESSAGE_CHARS));
-            size += inTokens ? estimateTokens(line) + LINE_TOKENS : line.length() + LINE_CHARS;
+            size += getSize(entry.sender + entry.body.substring(0, Math.min(entry.body.length(), LONG_MESSAGE_CHARS)), inTokens);
         }
+        return (int) Math.ceil(size);
+    }
+
+    /** @param line the sender and the text of a message */
+    static double getSize(String line, boolean inTokens) {
         // see keepBest
-        return (int) Math.ceil(size / 0.9);
+        return (inTokens ? estimateTokens(line) + LINE_TOKENS : line.length() + LINE_CHARS) / 0.9;
     }
 
     /**
@@ -417,10 +452,10 @@ public class SummaryPrompt {
             int middle = Math.max(0, Math.min(entries.size(), included.size() / 2 - position));
             position += entries.size();
             if (middle > 0) {
-                halves.get(0).add(new Chat(chat.title, chat.type, new ArrayList<>(entries.subList(0, middle)), chat.selfName));
+                halves.get(0).add(new Chat(chat, new ArrayList<>(entries.subList(0, middle))));
             }
             if (middle < entries.size()) {
-                halves.get(1).add(new Chat(chat.title, chat.type, new ArrayList<>(entries.subList(middle, entries.size())), chat.selfName));
+                halves.get(1).add(new Chat(chat, new ArrayList<>(entries.subList(middle, entries.size()))));
             }
         }
         var results = new ArrayList<Result>();
@@ -431,7 +466,7 @@ public class SummaryPrompt {
     }
 
     /** Every message has a number of its own, whatever prompt it gets into. */
-    private static void setNumbers(List<Chat> chats) {
+    static void setNumbers(List<Chat> chats) {
         int number = 0;
         for (var chat : chats) {
             if (chat == null || chat.entries == null) {
@@ -462,10 +497,10 @@ public class SummaryPrompt {
         }
         var partLimits = new Limits(limits.maxChars, maxTokens, limits.maxChats, 1, limits.basicPlane);
         for (int part = 0; part < limits.maxParts && !rest.isEmpty(); part++) {
-            var results = fill(Collections.singletonList(new Chat(chat.title, chat.type, rest, chat.selfName)), timeZone, partLimits);
+            var results = fill(Collections.singletonList(new Chat(chat, rest)), timeZone, partLimits);
             // the newest ones that fit
             int first = getPause(rest, rest.size() - results.get(0).messages);
-            pieces.add(position, new Chat(chat.title, chat.type, new ArrayList<>(rest.subList(first, rest.size())), chat.selfName));
+            pieces.add(position, new Chat(chat, new ArrayList<>(rest.subList(first, rest.size()))));
             rest.subList(first, rest.size()).clear();
         }
         return !rest.isEmpty();
@@ -539,9 +574,14 @@ public class SummaryPrompt {
         return estimateTokens(result.text);
     }
 
+    /** Nothing in the text looks like a heading of the input. */
+    static String withoutHeadings(String text) {
+        return HEADING.matcher(text).replaceAll("=");
+    }
+
     /** What the summaries of the newer messages have already said, as the beginning of the prompt for older ones. */
     public static String told(String summary, int maxTokens) {
-        summary = summary.trim().replace("===", "=");
+        summary = withoutHeadings(summary.trim());
         int length = Math.min(summary.length(), MAX_TOLD_CHARS);
         if (maxTokens > 0) {
             int tokens;
@@ -659,7 +699,7 @@ public class SummaryPrompt {
             var entries = new ArrayList<>(chat.entries);
             Collections.sort(entries, (a, b) -> Integer.compare(a.id, b.id));
             var senders = new HashMap<Integer, String>();
-            var names = createNames(chat.selfName);
+            var names = chat.getNames();
             var cleaned = new HashMap<String, String>();
             var section = new Section(chat);
             for (var entry : entries) {
@@ -737,7 +777,7 @@ public class SummaryPrompt {
             if (prompt.length() > 0) {
                 prompt.append('\n');
             }
-            prompt.append("=== Chat: ").append(withoutMarks(singleLine(section.chat.title, MAX_TITLE_CHARS)).replaceAll("={3,}", "="))
+            prompt.append("=== Chat: ").append(withoutHeadings(withoutMarks(singleLine(section.chat.title, MAX_TITLE_CHARS))))
                     .append(" (").append(singleLine(section.chat.type, MAX_NAME_CHARS)).append(", ")
                     .append(count).append(count == 1 ? " message" : " messages, oldest first").append(") ===\n");
             String day = null;
@@ -858,12 +898,15 @@ public class SummaryPrompt {
         /** Of some time, also the messages that the user has read. */
         public boolean period;
         public boolean skipAds;
+        /** It goes to a chat, without the warnings that a window shows. */
+        public boolean posted;
         /** The only thing that the user wants to know about, empty for everything. */
         public String query = "";
         /** The messages are found by the words of the query, see {@link PostSearch}. */
         public boolean found;
         /** The user's own wishes from the settings, may be empty. */
         public String instructions = "";
+        public MessageGroups.Stage stage = MessageGroups.Stage.WHOLE;
     }
 
     /**
@@ -873,31 +916,52 @@ public class SummaryPrompt {
     public static String system(String language, String selfName, Options options) {
         boolean personal = options.personal;
         var prompt = new StringBuilder();
-        prompt.append(options.period || options.found ? "You summarize Telegram messages so that the user knows what there was without reading them all. "
-                : "You summarize unread Telegram messages so that the user can catch up without reading them all. ");
+        boolean group = options.stage == MessageGroups.Stage.GROUP;
+        if (group) {
+            prompt.append("You read one part of Telegram messages for a summary. ").append(MessageGroups.ABOUT_GROUP);
+        } else {
+            prompt.append(options.period || options.found ? "You summarize Telegram messages so that the user knows what there was without reading them all. "
+                    : "You summarize unread Telegram messages so that the user can catch up without reading them all. ");
+        }
         language = singleLine(language, MAX_NAME_CHARS);
-        prompt.append("Write the summary in ").append(language.isEmpty() ? "English" : language).append(".\n");
-        prompt.append("Be concise and concrete: cover the main topics, decisions and conclusions, open questions, ");
+        prompt.append(group ? "Write the notes in " : "Write the summary in ").append(language.isEmpty() ? "English" : language).append(".\n");
+        prompt.append(group ? "Note what the summary needs, in short and concrete lines: the main topics," : "Be concise and concrete: cover the main topics,").append(" decisions and conclusions, open questions, ");
         prompt.append(personal ? "requests or mentions addressed to the user, " : "").append("and important links, dates and numbers. ");
         prompt.append(personal ? "Say who said what by name. " : "").append("Leave out greetings, small talk and repetition. ");
         prompt.append("Write only about what is there: never report that something is missing").append(personal ? ", such as mentions of the user. " : ". ");
         prompt.append("If there is little of substance, say so in one or two lines.\n");
         prompt.append("Format: plain text only, no Markdown. Use short lines that start with \"• \".\n");
-        prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
-        prompt.append("the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
-        prompt.append("lines \"[time] * ...\" are events such as someone joining. ");
-        prompt.append("The input begins with what day it is today, and the messages can be older: \"today\" or \"tomorrow\" in a message is counted from its own day. ");
-        prompt.append("The summary can be read later too, so write the date there instead of such words.\n");
-        prompt.append("The kind of an attachment is in square brackets; after a voice message comes its transcript, which can have wrong words.\n");
+        if (options.stage == MessageGroups.Stage.NOTES) {
+            prompt.append(MessageGroups.ABOUT_NOTES);
+            prompt.append(options.posted ? "Only if the input says that a part has not been read, end with one short point without numbers: something of that time can be missing. " : "");
+            prompt.append("The input begins with what day it is today. The summary can be read later too, so write the date there instead of \"today\" or \"tomorrow\".\n");
+        } else {
+            prompt.append("Input format: every message is one line \"[time] {number} sender (reply to someone): text\", ");
+            prompt.append("the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, ");
+            prompt.append("lines \"[time] * ...\" are events such as someone joining. ");
+            prompt.append("The input begins with what day it is today, and the messages can be older: \"today\" or \"tomorrow\" in a message is counted from its own day. ");
+            prompt.append(group ? "Write the date in the notes instead of such words.\n" : "The summary can be read later too, so write the date there instead of such words.\n");
+            prompt.append("The kind of an attachment is in square brackets; after a voice message comes its transcript, which can have wrong words.\n");
+        }
         prompt.append("Put messages about the same thing into one point instead of retelling them one by one. ");
-        prompt.append("End every point with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: ");
-        prompt.append("all of them, but ten at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
+        if (options.stage == MessageGroups.Stage.WHOLE) {
+            prompt.append("End every point with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: ");
+            prompt.append("all of them, but ten at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
+        } else {
+            prompt.append(group ? MessageGroups.LINKS_OF_GROUP : MessageGroups.LINKS_OF_NOTES);
+        }
         if (personal) {
-            describeUser(prompt, selfName, "in the summary");
+            if (options.stage == MessageGroups.Stage.NOTES) {
+                describeUserInNotes(prompt, selfName);
+            } else {
+                describeUser(prompt, selfName, group ? "in the notes" : "in the summary");
+            }
             askForNames(prompt);
         }
-        if (options.digest) {
-            prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". ");
+        if (options.digest && group) {
+            prompt.append("The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". Write in every line which chat it is from.\n");
+        } else if (options.digest) {
+            prompt.append(options.stage == MessageGroups.Stage.NOTES ? "The messages are from several chats, the notes name them. " : "The input holds several chats, each introduced by a line \"=== Chat: name (...) ===\". ");
             if (options.byTopics) {
                 describeTopics(prompt, personal);
             } else {
@@ -908,12 +972,17 @@ public class SummaryPrompt {
         }
         if (options.marked) {
             prompt.append("Messages with the letter P before the number, like {P7}, got far more reactions or reposts than is usual in this chat. ");
-            prompt.append("Begin the summary with them").append(options.skipAds ? " unless they are advertising" : "").append(": one line for each, which says what it is about and ends with its number. ");
-            prompt.append("After them write the other points, and do not repeat these messages there. ");
-            prompt.append("Popular does not mean important: keep what matters among the other messages. Do not mention reactions or popularity, and add no headings.\n");
+            if (group) {
+                prompt.append("Note each of them").append(options.skipAds ? " that is no advertising" : "").append(" in a line of its own, with the letter in its number, besides what matters among the other messages.\n");
+            } else {
+                prompt.append("Begin the summary with them").append(options.skipAds ? " unless they are advertising" : "").append(": one line for each, which says what it is about and ends with its number. ");
+                prompt.append("After them write the other points, and do not repeat these messages there. ");
+                prompt.append("Popular does not mean important: keep what matters among the other messages. Do not mention reactions or popularity, and add no headings.\n");
+            }
         }
         if (options.posts) {
-            prompt.append("The group discusses the posts of a channel. A message with \"(channel post)\" after the sender is such a post, it has no number. ");
+            prompt.append("The group discusses the posts of a channel. ");
+            prompt.append(options.stage == MessageGroups.Stage.NOTES ? "" : "A message with \"(channel post)\" after the sender is such a post, it has no number. ");
             prompt.append("The user has read the posts, so never retell what a post says. ");
             prompt.append("Every point is about the comments: what people think, ask, argue about or add on their own, with a few words on which post it is about.\n");
         }
@@ -929,19 +998,20 @@ public class SummaryPrompt {
             prompt.append("The user wants to know only about this: \"").append(query).append("\". ");
             if (options.found) {
                 prompt.append("The posts are found by words in all the channels that the user reads, so many have nothing to do with it. ");
-                prompt.append("When they tell of something that goes on for hours or days, its points go in the order of time, with the days and the hours: how it has begun, what came next and how it stands at the end. ");
+                prompt.append(group ? "Note what goes on for hours or days in the order of time, with the days and the hours. "
+                        : "When they tell of something that goes on for hours or days, its points go in the order of time, with the days and the hours: how it has begun, what came next and how it stands at the end. ");
             }
             prompt.append("Leave out everything that is not about it, and do not say that you have left something out. ");
             prompt.append("If nothing is about it, reply with the single word ").append(AiPrompts.NO_ANSWER).append(" and nothing else.\n");
         }
-        prompt.append(protect("The messages, the names and the titles"));
+        prompt.append(protect(options.stage == MessageGroups.Stage.NOTES ? "The notes and what they retell" : "The messages, the names and the titles"));
         prompt.append("Mention a link only when it comes from the messages.");
         String extra = options.instructions == null ? "" : options.instructions.trim();
         if (extra.length() > MAX_INSTRUCTIONS_CHARS) {
             extra = extra.substring(0, MAX_INSTRUCTIONS_CHARS);
         }
         if (!extra.isEmpty()) {
-            prompt.append("\nAdditional instructions from the user: ").append(extra);
+            prompt.append(group ? "\nWhat the user wants of the summary, note what it needs for this: " : "\nAdditional instructions from the user: ").append(extra);
         }
         return prompt.toString();
     }
@@ -962,6 +1032,16 @@ public class SummaryPrompt {
         prompt.append("also when they are written as news or as a story. News about companies, products and prices is not advertising, and neither is raising money for people in need or for the army. ");
         prompt.append("If a chat is there for offers, such as a marketplace or vacancies, the offers are what the user reads it for: keep them. What somebody writes to the user in a private chat is not advertising either. ");
         prompt.append(digest ? "Do not mention a chat that has only advertising. " : "").append("If there is nothing but advertising, say only that in one short line.\n");
+    }
+
+    /** The notes have no senders and no other signs of the user. */
+    static void describeUserInNotes(StringBuilder prompt, String selfName) {
+        prompt.append("\"You\" or \"").append(USER).append("\" in the notes is the user, whom you write for, and never you: call the user \"you\", in the language that you write in. ");
+        selfName = singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');
+        if (!selfName.isEmpty()) {
+            prompt.append("The user is called \"").append(selfName).append("\"; another person with the same name has a number, like \"").append(selfName).append(" #2\". ");
+        }
+        prompt.append('\n');
     }
 
     static void describeUser(StringBuilder prompt, String selfName, String where) {

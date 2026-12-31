@@ -572,7 +572,7 @@
     <string name="AiAskInChannels">Search channels</string>
     <string name="AiAskPostInfo">Ask anything about this post or tap “Explain”. The answer also takes in what was written about it in other places of the chat and in your other channels.</string>
     <string name="AiAskChannels">Search my other channels too</string>
-    <string name="AiAskChannelsAbout">A question about a post of a channel also takes in what your other channels write about it: three days before and after it, and about a long story in all the time. For other messages “Search channels” below an answer does the same. The model chooses the words, Telegram searches for them.\n\nThe text volume above also sets how many of the found posts are read: up to %1$d for a question, %2$d for a digest about one topic and %3$d for a question about a post.</string>
+    <string name="AiAskChannelsAbout">A question about a post of a channel also takes in what your other channels write about it: three days before and after it, and about a long story in all the time. For other messages “Search channels” below an answer does the same. The model chooses the words, Telegram searches for them.\n\nThe text volume above also sets how many of the found posts are read: up to %1$d for a question, %2$d for a digest about one topic and %3$d for a question about a post. Four short posts, up to 350 characters each, count as one.</string>
     <string name="AiAskChannelsFound">Other channels: %1$s</string>
     <string name="AiAskChannelsRead">posts read:&#160;%1$d</string>
     <string name="AiAskChannelsReadTitle">Posts that the AI has read</string>

@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.TimeZone;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import tw.nekomimi.nekogram.NekoConfig;
@@ -77,10 +78,10 @@ final class PostSearch implements MessageSearch {
     // Telegram gives no more at once
     private static final int FOUND_BY_WORDS = 100;
     private static final int DEVICE_POSTS = 10;
-    // of the ones that are compared with each other: some are copies, but it takes longer the more there are
-    private static final int MIN_COMPARED = 200;
-    private static final int MAX_COMPARED = 600;
-    private static final int MAX_COMPARED_IN_PART = 150;
+    // the posts of every channel are a chat of their own, and a small model gets only a few chats at once
+    private static final int DEVICE_CHANNELS = 16;
+    // with each other, the rest is only for the list
+    private static final int MAX_COMPARED = 2000;
     private static final int LINE_TOKENS = 25;
     // what is new is not older, if there is something
     private static final int DAY = 24 * 60 * 60;
@@ -611,19 +612,19 @@ final class PostSearch implements MessageSearch {
             }
             return;
         }
-        if (parts == null && sorted.size() > maxPosts && canSplit() && plan.getTimes().get(0).after() > 0) {
-            // all of it is found, but there is no room for all
+        boolean fits = countReadable(sorted, post -> post) == sorted.size() && (!canJudge(sorted.size()) || sorted.size() <= Decisions.getMaxItems());
+        if (parts == null && canSplit() && !fits && plan.getTimes().get(0).after() > 0) {
+            // all of it is found, but not all of it can be read or judged
             parts = TimeParts.split(plan.getTimes(), plan.getTimes(), getPresent());
         }
         var compared = new ArrayList<Found>();
-        // how many of them are compared with each other, the rest is only for the list
+        // how many of them are compared with each other
         var sizes = new ArrayList<Integer>();
         var rest = new ArrayList<Found>();
         if (parts == null) {
-            int max = Math.max(MIN_COMPARED, Math.min(MAX_COMPARED, 4 * maxPosts));
             var shared = new ArrayList<>(SearchPlan.share(sorted, post -> post.message.date, plan.getTimes()));
             shared.addAll(others);
-            compared.addAll(shared.subList(0, Math.min(max, shared.size())));
+            compared.addAll(shared.subList(0, Math.min(MAX_COMPARED, shared.size())));
             sizes.add(compared.size());
             rest.addAll(shared.subList(compared.size(), shared.size()));
         } else {
@@ -633,7 +634,9 @@ final class PostSearch implements MessageSearch {
             for (int i = 0; i < sortedParts.size(); i++) {
                 var part = sortedParts.get(i);
                 var time = parts.get(i);
-                var first = new ArrayList<>(part.subList(0, Math.min(MAX_COMPARED_IN_PART, part.size())));
+                // what the parts before it have left, but always a share
+                int most = Math.max(MAX_COMPARED / sortedParts.size(), MAX_COMPARED - compared.size());
+                var first = new ArrayList<>(part.subList(0, Math.min(most, part.size())));
                 rest.addAll(part.subList(first.size(), part.size()));
                 for (var post : others) {
                     if (time.contains(post.message.date) && left.remove(post)) {
@@ -651,11 +654,11 @@ final class PostSearch implements MessageSearch {
             var copied = new ArrayList<List<Integer>>();
             int start = 0;
             for (int size : sizes) {
-                var texts = new ArrayList<String>();
+                var some = new ArrayList<TextCopies.Post>();
                 for (var post : compared.subList(start, start + size)) {
-                    texts.add(post.text);
+                    some.add(new TextCopies.Post(post.text, post.dialogId, post.message.date));
                 }
-                for (var group : TextCopies.group(texts)) {
+                for (var group : TextCopies.group(some)) {
                     var indexes = new ArrayList<Integer>();
                     for (int index : group) {
                         indexes.add(start + index);
@@ -753,10 +756,14 @@ final class PostSearch implements MessageSearch {
         return channels.size();
     }
 
+    /** A digest tells about all that is found. */
+    private boolean canJudge(int count) {
+        return !digest && count > DecisionPrompts.MIN_KEPT && Decisions.isAllowed(target, 0);
+    }
+
     /** Fast decisions leave out what the words have found by chance. Without them the number of the searches decides. */
     private void judge(List<Found> compared, List<List<Integer>> groups) {
-        // a digest tells about all that is found
-        if (digest || groups.size() <= DecisionPrompts.MIN_KEPT || !Decisions.isAllowed(target, 0)) {
+        if (!canJudge(groups.size())) {
             deliver(compared, groups, groups.size());
             return;
         }
@@ -795,14 +802,51 @@ final class PostSearch implements MessageSearch {
             };
             Collections.sort(sorted, order);
             Collections.sort(others, order);
-            // of those that have not been judged the model reads as many as without the decisions
-            int readable = sorted.size() + others.size() + Math.max(0, Math.min(groups.size(), maxPosts) - items.size());
+            // of those that there was no judge for as many are read as without the decisions
+            int kept = sorted.size() + others.size();
+            int readable = kept + Math.max(0, countReadable(groups, group -> getFirst(compared, group)) - items.size());
             var shared = new ArrayList<>(parts == null ? SearchPlan.share(sorted, group -> getDate(compared, group), plan.getTimes())
                     : TimeParts.share(sorted, group -> getDate(compared, group), weights::get, weights::get, maxPosts / 3, plan.getTimes(), parts));
             shared.addAll(SearchPlan.share(others, group -> getDate(compared, group), plan.getTimes()));
             shared.addAll(groups.subList(items.size(), groups.size()));
             deliver(compared, shared, readable);
         });
+    }
+
+    /** What one question can hold. */
+    private final class Room {
+        private final int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8);
+        private final int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6);
+        private final PostPlaces places = new PostPlaces(maxPosts);
+        private final HashSet<Long> channels = new HashSet<>();
+        private int chars;
+        private int tokens;
+
+        boolean take(Found post) {
+            boolean isNew = !channels.contains(post.dialogId);
+            // the first one is read however long it is
+            boolean isFirst = channels.isEmpty();
+            var read = post.text.substring(0, Math.min(post.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS));
+            int moreTokens = SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
+            if (!isFirst && (chars + read.length() > maxChars || tokens + moreTokens > maxTokens || target.isDevice && isNew && channels.size() >= DEVICE_CHANNELS)
+                    || !places.take(post.text)) {
+                return false;
+            }
+            channels.add(post.dialogId);
+            chars += read.length();
+            tokens += moreTokens;
+            return true;
+        }
+    }
+
+    /** How many of them get in, one after another. */
+    private <T> int countReadable(List<T> all, Function<T, Found> post) {
+        var room = new Room();
+        int count = 0;
+        for (var one : all) {
+            count += room.take(post.apply(one)) ? 1 : 0;
+        }
+        return count;
     }
 
     /** What is new is not older; 0 if the question is not about it, "the last Fridays" are not only the last one. */
@@ -815,16 +859,13 @@ final class PostSearch implements MessageSearch {
         return plan.now && !digest;
     }
 
-    /** @param readable that many of the first ones may be given to the model */
+    /** @param readable that many of them may be given to the model */
     private void deliver(List<Found> compared, List<List<Integer>> groups, int readable) {
         var result = new TLRPC.TL_messages_messages();
-        int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8);
-        int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6);
-        int chars = 0;
-        int tokens = 0;
-        int number = 0;
+        int read = 0;
+        var room = new Room();
         for (var group : groups) {
-            boolean canRead = number++ < readable;
+            boolean canRead = read < readable || result.messages.isEmpty();
             var first = getFirst(compared, group);
             var last = getLast(compared, group);
             // the same news with other numbers is newer, so it is read and listed too
@@ -836,10 +877,7 @@ final class PostSearch implements MessageSearch {
                     post.others.add(copy.dialogId);
                 }
             }
-            String read = first.text.substring(0, Math.min(first.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS));
-            chars += read.length();
-            tokens += SummaryPrompt.estimateTokens(read) + LINE_TOKENS;
-            boolean isRead = result.messages.isEmpty() || canRead && result.messages.size() < maxPosts && chars < maxChars && tokens < maxTokens;
+            boolean isRead = canRead && room.take(first);
             if (!isRead && getScore(compared, group) == 0) {
                 // only fewer words have found it
                 continue;
@@ -856,11 +894,10 @@ final class PostSearch implements MessageSearch {
             }
             if (isRead) {
                 result.messages.add(first.message);
-                if (isOther && result.messages.size() < maxPosts) {
-                    result.messages.add(last.message);
-                    chars += Math.min(last.text.length(), SummaryPrompt.MAX_MESSAGE_CHARS);
-                    tokens += SummaryPrompt.estimateTokens(last.text) + LINE_TOKENS;
-                }
+                read++;
+            }
+            if (canRead && isOther && room.take(last)) {
+                result.messages.add(last.message);
             }
         }
         result.users.addAll(users.values());

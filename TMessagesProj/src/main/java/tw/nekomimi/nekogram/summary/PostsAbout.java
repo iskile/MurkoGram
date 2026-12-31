@@ -406,22 +406,25 @@ final class PostsAbout {
      * @param byCopies what many have written matters more
      */
     private List<Post> group(List<Post> posts, boolean byCopies) {
-        var texts = new ArrayList<String>();
-        texts.add(about.text);
+        var compared = new ArrayList<TextCopies.Post>();
+        compared.add(new TextCopies.Post(about.text, about.sourceId != 0 ? about.sourceId : about.dialogId, about.date));
         for (var post : posts) {
-            texts.add(post.text);
+            compared.add(new TextCopies.Post(post.text, post.dialogId, post.getDate()));
         }
-        var groups = TextCopies.group(texts);
+        var groups = TextCopies.group(compared);
+        groups.remove(0);
         var firsts = new ArrayList<Post>();
-        var copies = groups.remove(0);
-        if (copies.size() > 1) {
-            var same = copies.subList(1, copies.size());
+        var same = TextCopies.findSame(about.text, compared);
+        same.remove(Integer.valueOf(0));
+        if (!same.isEmpty()) {
             for (var some : List.of(getOwn(posts, same), getAll(posts, same))) {
                 var last = getLast(some);
                 if (last.getDate() > about.date && TextCopies.hasOtherNumbers(about.text, last.text)) {
                     // it goes first, whatever has found it
                     last.score = Math.max(1, last.score);
                     firsts.add(last);
+                    int index = posts.indexOf(last) + 1;
+                    groups.removeIf(group -> group.contains(index));
                     break;
                 }
             }
@@ -498,7 +501,7 @@ final class PostsAbout {
             while (own < news.size() && news.get(own).score > 0) {
                 own++;
             }
-            for (int i : DecisionPrompts.pick(Arrays.copyOf(probabilities, count), own, news.size(), news.size())) {
+            for (int i : DecisionPrompts.pick(Arrays.copyOf(probabilities, count), own, count, count)) {
                 (i < own ? usefulNews : others).add(news.get(i));
             }
             var same = new ArrayList<Integer>();
@@ -514,6 +517,8 @@ final class PostsAbout {
             }
             var useful = new ArrayList<>(SearchPlan.share(usefulNews, Post::getDate, result.times));
             useful.addAll(SearchPlan.share(others, Post::getDate, result.times));
+            // those without a judge take what is left, one a place even if they are short: nothing speaks for them
+            useful.addAll(news.subList(count, Math.min(news.size(), count + Math.max(0, getMaxPosts() - useful.size()))));
             deliver(useful, usefulPast);
         });
     }
@@ -524,8 +529,9 @@ final class PostsAbout {
 
     private void deliver(List<Post> news, List<Post> past) {
         int max = getMaxPosts();
-        var chosenPast = SearchPlan.acrossTime(past, Post::getDate, max / 3);
-        var chosen = new ArrayDeque<>(news.subList(0, Math.min(news.size(), max - chosenPast.size())));
+        var places = new PostPlaces(max);
+        var chosenPast = places.take(SearchPlan.acrossTime(past, Post::getDate, max / 3), post -> post.text);
+        var chosen = new ArrayDeque<>(places.take(news, post -> post.text));
         // the last ones are left out if there is no room for all of them
         for (var post : chosenPast) {
             for (int i = 0; i < 2 && !chosen.isEmpty(); i++) {

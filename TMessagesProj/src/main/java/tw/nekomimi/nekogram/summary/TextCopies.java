@@ -1,10 +1,13 @@
 package tw.nekomimi.nekogram.summary;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -17,6 +20,10 @@ final class TextCopies {
     private static final int RARE_WORDS = 4;
     private static final int SHINGLE = 3;
     private static final float SAME = 0.5f;
+    // one word makes such a post another news: the name of a town, "began" and "is over"
+    private static final int SHORT_WORDS = 12;
+    // what has the same few words later is told once more: an alert, the traffic
+    private static final int SOON_SECONDS = 60 * 60;
 
     // Android takes about as long to read such an expression as to go through a whole post
     private static final Pattern SPACES = Pattern.compile("\\s+");
@@ -90,27 +97,137 @@ final class TextCopies {
         return getLikeness(words, others) >= SAME;
     }
 
+    /** A post that is compared with others. */
+    record Post(String text, long channel, int date) {
+    }
+
     /**
-     * Puts the copies together. A short post and an article that begins with it are two: the article says more.
+     * Puts the copies together: the same news of different channels. A channel does not copy itself, the third alert of
+     * a night has the words of the first one. A short post and an article that begins with it are two: the article says more.
      *
-     * @return the positions of the texts, in the order of the first one of every group
+     * @return the positions of the posts in groups, both in the order of the list
      */
-    static List<List<Integer>> group(List<String> texts) {
+    static List<List<Integer>> group(List<Post> posts) {
         var groups = new ArrayList<List<Integer>>();
         var firsts = new ArrayList<Words>();
-        for (int i = 0; i < texts.size(); i++) {
-            var words = new Words(texts.get(i));
-            int group = 0;
-            while (group < groups.size() && !(isAsLong(firsts.get(group), words) && isCopy(firsts.get(group), words))) {
-                group++;
-            }
-            if (group == groups.size()) {
+        // short ones by their words, the others by the parts of the first text of a group
+        var shorts = new HashMap<String, Integer>();
+        var longs = new HashMap<String, List<Integer>>();
+        var all = new ArrayList<Words>();
+        for (int i = 0; i < posts.size(); i++) {
+            var words = new Words(posts.get(i).text());
+            all.add(words);
+            Integer group = words.isShort() ? words.words.isEmpty() ? null : shorts.get(words.getKey()) : findLike(words, firsts, longs);
+            if (group == null) {
+                group = groups.size();
                 groups.add(new ArrayList<>());
                 firsts.add(words);
+                if (words.isShort()) {
+                    shorts.put(words.getKey(), group);
+                } else {
+                    for (var shingle : words.shingles) {
+                        longs.computeIfAbsent(shingle, key -> new ArrayList<>()).add(group);
+                    }
+                }
             }
             groups.get(group).add(i);
         }
-        return groups;
+        var result = new ArrayList<List<Integer>>();
+        for (var group : groups) {
+            var channels = new HashSet<Long>();
+            boolean isRepeated = false;
+            for (int i : group) {
+                isRepeated |= !channels.add(posts.get(i).channel());
+            }
+            if (!isRepeated && !all.get(group.get(0)).isShort()) {
+                result.add(group);
+                continue;
+            }
+            if (!all.get(group.get(0)).isShort() && 2 * group.size() < 3 * channels.size()) {
+                // the news of many channels, and a few of them have written about it again
+                var first = getFirsts(posts, group);
+                group.removeAll(first);
+                result.add(first);
+            }
+            result.addAll(split(posts, group, all));
+        }
+        Collections.sort(result, (a, b) -> Integer.compare(a.get(0), b.get(0)));
+        return result;
+    }
+
+    /** The first group with such a text, null if there is none. */
+    private static Integer findLike(Words words, List<Words> firsts, Map<String, List<Integer>> longs) {
+        int[] same = new int[firsts.size()];
+        for (var shingle : words.shingles) {
+            for (int group : longs.getOrDefault(shingle, Collections.emptyList())) {
+                same[group]++;
+            }
+        }
+        for (int i = 0; i < same.length; i++) {
+            if (same[i] > 0 && isAsLong(firsts.get(i), words) && (float) same[i] / Math.min(firsts.get(i).shingles.size(), words.shingles.size()) >= SAME) {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    /** The first post of every channel. */
+    private static List<Integer> getFirsts(List<Post> posts, List<Integer> group) {
+        var firsts = new HashMap<Long, Integer>();
+        for (int i : group) {
+            firsts.merge(posts.get(i).channel(), i, (a, b) -> posts.get(b).date() < posts.get(a).date() ? b : a);
+        }
+        var sorted = new ArrayList<>(firsts.values());
+        Collections.sort(sorted);
+        return sorted;
+    }
+
+    /**
+     * What a channel has written twice is not one news but its way to write about such things, like the instructions
+     * of an alert. Then only the same words at about the same time are the same.
+     */
+    private static List<List<Integer>> split(List<Post> posts, List<Integer> group, List<Words> all) {
+        var sorted = new ArrayList<>(group);
+        Collections.sort(sorted, (a, b) -> Integer.compare(posts.get(a).date(), posts.get(b).date()));
+        var times = new ArrayList<List<Integer>>();
+        // the last one with these words
+        var lasts = new HashMap<String, List<Integer>>();
+        for (int i : sorted) {
+            var key = all.get(i).getKey();
+            var time = lasts.get(key);
+            if (time == null || posts.get(i).date() - posts.get(time.get(0)).date() > SOON_SECONDS || hasChannel(posts, time, posts.get(i).channel())) {
+                time = new ArrayList<>();
+                times.add(time);
+                lasts.put(key, time);
+            }
+            time.add(i);
+        }
+        for (var time : times) {
+            Collections.sort(time);
+        }
+        return times;
+    }
+
+    private static boolean hasChannel(List<Post> posts, List<Integer> group, long channel) {
+        for (int i : group) {
+            if (posts.get(i).channel() == channel) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The posts that tell the same news as this text, maybe with other numbers. */
+    static List<Integer> findSame(String text, List<Post> posts) {
+        var words = new Words(text);
+        var same = new ArrayList<Integer>();
+        for (int i = 0; i < posts.size(); i++) {
+            var others = new Words(posts.get(i).text());
+            if (words.isShort() || others.isShort() ? words.words.equals(others.words) && !words.words.isEmpty() : isAsLong(words, others) && isCopy(words, others)) {
+                same.add(i);
+            }
+        }
+        return same;
     }
 
     private static boolean isAsLong(Words words, Words others) {
@@ -125,6 +242,14 @@ final class TextCopies {
         Words(String text) {
             words = getWords(text);
             shingles = getShingles(words, SHINGLE);
+        }
+
+        boolean isShort() {
+            return words.size() <= SHORT_WORDS;
+        }
+
+        String getKey() {
+            return String.join(" ", words);
         }
     }
 

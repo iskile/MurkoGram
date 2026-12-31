@@ -210,9 +210,11 @@ final class SearchPlan {
         return languages > 1 ? MAX_CHANNEL_WORDS_LANGUAGES : MAX_CHANNEL_WORDS;
     }
 
-    /** What a search in many channels consists of. */
+    /** What a search in many channels consists of. A third word is most often the one that a post does not have, see {@link FewerWords}. */
     private static void appendPosts(StringBuilder prompt, List<String> languages) {
-        prompt.append("the most telling ones first. Each is two or three words that all have to be in a post, or one word if it is rare, such as a name. ");
+        prompt.append("the most telling ones first. Each is two words that both have to be in a post, never three, or one word if it is rare, such as a name. ");
+        prompt.append("Most of them have the word that nearly everybody who tells about it uses, each time with another second word: the place, the kind of the place, what it was caused by, what came of it. ");
+        prompt.append("One in each language does without this word, for those who call it something else. ");
         prompt.append("Write them as an author of such a post would, not as the question does: other names of the subject, synonyms, short and official forms, the place, the people. ");
         if (languages.size() == 1) {
             prompt.append("Write them in ").append(languages.get(0)).append(", only names that are usually written in other letters stay so. ");
@@ -221,7 +223,20 @@ final class SearchPlan {
             prompt.append("Write them in these languages by turns: ").append(String.join(", ", languages)).append(", then ").append(languages.get(0)).append(" again and so on. ");
             prompt.append("Each as those who write in this language would put it, with their spelling of the names. ");
         }
-        prompt.append("The search finds only the same form of a word, so give the forms that are used most, for example in Ukrainian: новий міст; моста відкрили; міст Поділ; рух мостом\n");
+        prompt.append("No numbers written as words, others write them in another way. The search leaves most endings out, so do not repeat a word only in another form. ");
+        // Telegram cuts them off as Russian ones
+        boolean ukrainian = languages.contains("Ukrainian");
+        boolean russian = languages.contains("Russian");
+        if (ukrainian || russian) {
+            prompt.append("But some forms are different words for it. ");
+        }
+        if (ukrainian) {
+            prompt.append("In Ukrainian these are міст and мосту, Київ and Києві, Одеса and Одесі: give the one that stands next to the second word in such a post, like вибух Києві, and if it is the main word, the other one in another search. ");
+        }
+        if (russian) {
+            prompt.append("In Russian these are only a few towns, Киев and Киеве, Харьков and Харькове: give the second ones. ");
+        }
+        prompt.append("For example ").append(ukrainian ? "in Ukrainian: новий міст; мосту Подолі; рух мостом; перекрили рух" : "in English: new bridge; bridge Riverside; bridge opened; traffic closed").append("\n");
     }
 
     private static void appendPast(StringBuilder prompt) {

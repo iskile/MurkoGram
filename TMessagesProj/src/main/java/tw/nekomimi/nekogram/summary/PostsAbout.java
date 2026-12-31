@@ -14,6 +14,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,7 +63,9 @@ final class PostsAbout {
         final TLRPC.Message message;
         final long dialogId;
         final String text;
+        // how many searches have found it: with the words of the model, and with fewer of them
         int score;
+        int fewer;
         // by the words that find nothing but the subject
         boolean precise;
 
@@ -99,8 +102,11 @@ final class PostsAbout {
 
     private SearchPlan plan;
     private final ArrayList<String> sets = new ArrayList<>();
-    // there was nothing about "now"
-    private boolean widened;
+    // that many more searches can be made with fewer words
+    private final FewerWords fewer = new FewerWords();
+    private int spare = SearchPlan.MAX_SEARCHES;
+    // whether it is known how long "now" is
+    private boolean settled;
     private final Found result = new Found();
     private final ArrayDeque<Step> queue = new ArrayDeque<>();
     private final LinkedHashMap<Key, Post> near = new LinkedHashMap<>();
@@ -219,10 +225,39 @@ final class PostsAbout {
         }
     }
 
+    /**
+     * One word that the others leave out, and what they write is not found.
+     *
+     * @return whether there is something to search for
+     */
+    private boolean addFewerWords() {
+        if (result.refused || near.size() >= getMaxPosts()) {
+            return false;
+        }
+        for (var set : fewer.take(spare / result.times.size(), result.words)) {
+            result.words.add(set);
+            spare -= result.times.size();
+            for (var time : result.times) {
+                queue.add(new Step(set, time, false));
+            }
+        }
+        return !queue.isEmpty();
+    }
+
     private void searchNext() {
         var step = queue.poll();
         if (step == null) {
-            merge();
+            // two usual words would find something of the last hours in any case, so they have no say in what "now" is
+            boolean goesOn = false;
+            if (plan.now && !settled) {
+                settled = true;
+                goesOn = narrow();
+            }
+            if (goesOn || addFewerWords()) {
+                searchNext();
+            } else {
+                merge();
+            }
             return;
         }
         onProgress.accept(LocaleController.formatString(R.string.AiFindPostsFinding, step.words));
@@ -237,12 +272,19 @@ final class PostsAbout {
             } else if (error != null) {
                 FileLog.e("cannot search in the other channels: " + error.text);
                 if (PostSearch.isRefused(error)) {
-                    result.refused = true;
+                    // the words of the model have been looked for before those with fewer of them
+                    result.refused = isOwn(step);
                     queue.clear();
+                    spare = 0;
                 }
             }
             searchNext();
         });
+    }
+
+    /** Whether the model has named these words. */
+    private boolean isOwn(Step step) {
+        return sets.contains(step.words);
     }
 
     private void add(TLRPC.messages_Messages found, Step step) {
@@ -255,6 +297,7 @@ final class PostsAbout {
         for (var chat : found.chats) {
             chats.put(chat.id, chat);
         }
+        int posts = 0;
         for (var message : found.messages) {
             long dialogId = MessageObject.getDialogId(message);
             String text = UnreadSummaryHelper.getText(message);
@@ -264,9 +307,21 @@ final class PostsAbout {
                     || dialogId == about.sourceId && message.id == about.sourceMessage) {
                 continue;
             }
+            posts++;
+            if (!isOwn(step) && (message.noforwards || controller.isPeerNoForwards(dialogId))) {
+                // it locks the whole window, and by chance it is not worth it
+                continue;
+            }
             var post = (step.past ? old : near).computeIfAbsent(key, k -> new Post(message, dialogId, text));
-            post.score++;
+            if (isOwn(step)) {
+                post.score++;
+            } else {
+                post.fewer++;
+            }
             post.precise |= plan.past.contains(step.words);
+        }
+        if (!step.past) {
+            fewer.add(step.words, posts);
         }
     }
 
@@ -303,13 +358,6 @@ final class PostsAbout {
     }
 
     private void merge() {
-        if (plan.now && !widened) {
-            widened = true;
-            if (narrow()) {
-                searchNext();
-                return;
-            }
-        }
         old.keySet().removeAll(near.keySet());
         if (answered == 0 && !result.words.isEmpty()) {
             result.error = LocaleController.getString(result.refused ? R.string.AiFindPostsWait : R.string.AiAskChannelsFailed);
@@ -318,12 +366,26 @@ final class PostsAbout {
             onFound.accept(result);
             return;
         }
-        var first = new ArrayList<>(near.values());
+        // what only fewer words have found goes last
+        var first = new ArrayList<Post>();
+        var others = new ArrayList<Post>();
+        for (var post : near.values()) {
+            (post.score > 0 ? first : others).add(post);
+        }
         // the others tell the same news at the same time
         boolean newest = plan.latest || plan.getTime() != null;
         ToIntFunction<Post> distance = post -> newest ? -post.getDate() : Math.abs(post.getDate() - about.date);
-        Collections.sort(first, (a, b) -> a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(distance.applyAsInt(a), distance.applyAsInt(b)));
-        var shared = new ArrayList<>(SearchPlan.share(first, Post::getDate, result.times).subList(0, Math.min(MAX_COMPARED, first.size())));
+        Comparator<Post> order = (a, b) -> {
+            if (a.score != b.score || a.score == 0 && a.fewer != b.fewer) {
+                return a.score != b.score ? Integer.compare(b.score, a.score) : Integer.compare(b.fewer, a.fewer);
+            }
+            return Integer.compare(distance.applyAsInt(a), distance.applyAsInt(b));
+        };
+        Collections.sort(first, order);
+        Collections.sort(others, order);
+        var shared = new ArrayList<>(SearchPlan.share(first, Post::getDate, result.times));
+        shared.addAll(SearchPlan.share(others, Post::getDate, result.times));
+        shared.subList(Math.min(MAX_COMPARED, shared.size()), shared.size()).clear();
         var past = new ArrayList<>(old.values());
         Collections.sort(past, (a, b) -> Integer.compare(b.score, a.score));
         var second = SearchPlan.acrossTime(past, Post::getDate, MAX_COMPARED);
@@ -353,23 +415,29 @@ final class PostsAbout {
         var firsts = new ArrayList<Post>();
         var copies = groups.remove(0);
         if (copies.size() > 1) {
-            var last = getLast(posts, copies.subList(1, copies.size()));
-            if (last.getDate() > about.date && TextCopies.hasOtherNumbers(about.text, last.text)) {
-                firsts.add(last);
+            var same = copies.subList(1, copies.size());
+            for (var some : List.of(getOwn(posts, same), getAll(posts, same))) {
+                var last = getLast(some);
+                if (last.getDate() > about.date && TextCopies.hasOtherNumbers(about.text, last.text)) {
+                    // it goes first, whatever has found it
+                    last.score = Math.max(1, last.score);
+                    firsts.add(last);
+                    break;
+                }
             }
         }
         if (byCopies) {
             Collections.sort(groups, (a, b) -> a.size() != b.size() ? Integer.compare(b.size(), a.size()) : Integer.compare(posts.get(b.get(0) - 1).score, posts.get(a.get(0) - 1).score));
         }
         for (var group : groups) {
-            Post first = null;
-            for (int index : group) {
-                var post = posts.get(index - 1);
+            var own = getOwn(posts, group);
+            var first = own.get(0);
+            for (var post : own) {
                 // most likely the source
-                first = first == null || post.getDate() < first.getDate() ? post : first;
+                first = post.getDate() < first.getDate() ? post : first;
             }
             firsts.add(first);
-            var last = getLast(posts, group);
+            var last = getLast(own);
             if (!byCopies && TextCopies.hasOtherNumbers(first.text, last.text)) {
                 firsts.add(last);
             }
@@ -378,11 +446,25 @@ final class PostsAbout {
     }
 
     /** @param group places in the list, from one */
-    private static Post getLast(List<Post> posts, List<Integer> group) {
-        Post last = null;
+    private static List<Post> getAll(List<Post> posts, List<Integer> group) {
+        var all = new ArrayList<Post>();
         for (int index : group) {
-            var post = posts.get(index - 1);
-            last = last == null || post.getDate() > last.getDate() ? post : last;
+            all.add(posts.get(index - 1));
+        }
+        return all;
+    }
+
+    /** Without what only fewer words have found, if there is anything else: it does not stand for the others. */
+    private static List<Post> getOwn(List<Post> posts, List<Integer> group) {
+        var own = getAll(posts, group);
+        own.removeIf(post -> post.score == 0);
+        return own.isEmpty() ? getAll(posts, group) : own;
+    }
+
+    private static Post getLast(List<Post> posts) {
+        var last = posts.get(0);
+        for (var post : posts) {
+            last = post.getDate() > last.getDate() ? post : last;
         }
         return last;
     }
@@ -397,7 +479,7 @@ final class PostsAbout {
         var judged = new ArrayList<>(news.subList(0, Math.min(news.size(), Decisions.getMaxItems() - judgedPast.size())));
         int count = judged.size();
         judged.addAll(judgedPast);
-        String asked = DecisionPrompts.useful(question, String.join(", ", result.words), true, !about.selected.isEmpty());
+        String asked = DecisionPrompts.useful(question, String.join(", ", sets), true, !about.selected.isEmpty());
         var items = new ArrayList<Decisions.Item>();
         for (var post : judged) {
             var chat = chats.get(-post.dialogId);
@@ -411,8 +493,13 @@ final class PostsAbout {
                 return;
             }
             var usefulNews = new ArrayList<Post>();
-            for (int i : DecisionPrompts.pick(Arrays.copyOf(probabilities, count), news.size(), news.size())) {
-                usefulNews.add(news.get(i));
+            var others = new ArrayList<Post>();
+            int own = 0;
+            while (own < news.size() && news.get(own).score > 0) {
+                own++;
+            }
+            for (int i : DecisionPrompts.pick(Arrays.copyOf(probabilities, count), own, news.size(), news.size())) {
+                (i < own ? usefulNews : others).add(news.get(i));
             }
             var same = new ArrayList<Integer>();
             for (int i = count; i < judged.size(); i++) {
@@ -425,12 +512,18 @@ final class PostsAbout {
             for (int i : same) {
                 usefulPast.add(judged.get(i));
             }
-            deliver(SearchPlan.share(usefulNews, Post::getDate, result.times), usefulPast);
+            var useful = new ArrayList<>(SearchPlan.share(usefulNews, Post::getDate, result.times));
+            useful.addAll(SearchPlan.share(others, Post::getDate, result.times));
+            deliver(useful, usefulPast);
         });
     }
 
+    private int getMaxPosts() {
+        return target.isDevice ? MAX_POSTS_DEVICE : SummaryPrompt.VOLUME_POSTS_ABOUT[NekoConfig.aiSummaryVolume];
+    }
+
     private void deliver(List<Post> news, List<Post> past) {
-        int max = target.isDevice ? MAX_POSTS_DEVICE : SummaryPrompt.VOLUME_POSTS_ABOUT[NekoConfig.aiSummaryVolume];
+        int max = getMaxPosts();
         var chosenPast = SearchPlan.acrossTime(past, Post::getDate, max / 3);
         var chosen = new ArrayDeque<>(news.subList(0, Math.min(news.size(), max - chosenPast.size())));
         // the last ones are left out if there is no room for all of them

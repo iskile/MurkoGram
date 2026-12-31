@@ -566,7 +566,9 @@
     <string name="AiAskPostInfo">Запитайте будь-що про цей допис або натисніть «Пояснити». Відповідь враховує й те, що про це писали в інших місцях чату та в інших ваших каналах.</string>
     <string name="AiAskChannels">Шукати і в інших каналах</string>
     <string name="AiAskChannelsAbout">Питання про допис каналу враховує й те, що про це пишуть інші ваші канали: за три дні до нього і після, а про довгу історію – за весь час. Для інших повідомлень те саме робить «Шукати в каналах» під відповіддю. Слова добирає модель, шукає Telegram.\n\nВід обсягу тексту, вибраного вище, залежить і кількість прочитаних дописів: до %1$d для питання, до %2$d для дайджесту за однією темою і до %3$d для питання про допис.</string>
-    <string name="AiAskChannelsFound">Інші канали: %1$s; прочитано дописів: %2$d</string>
+    <string name="AiAskChannelsFound">Інші канали: %1$s</string>
+    <string name="AiAskChannelsRead">прочитано дописів:&#160;%1$d</string>
+    <string name="AiAskChannelsReadTitle">Дописи, які прочитав AI</string>
     <string name="AiAskChannelsNothing">Інші канали: %1$s; нічого не знайдено</string>
     <string name="AiAskChannelsNoRoom">Інші канали: %1$s; знайдено дописів: %2$d, але вони не вмістилися в цю модель</string>
     <string name="AiAskChannelsLocked">Копіювати з цього вікна вже не можна: AI прочитав допис каналу, який забороняє копіювання.</string>

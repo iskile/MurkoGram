@@ -37,6 +37,16 @@ public class DecisionPromptsTest {
     }
 
     @Test
+    public void whatIsThereByChanceGoesLast() {
+        // the first two have been looked for
+        assertEquals(List.of(1, 0, 4, 2), DecisionPrompts.pick(new double[]{0.05, 0.3, 0.6, 0.1, 0.9}, 2, 5, 10));
+        assertEquals(List.of(1, 0, 4), DecisionPrompts.pick(new double[]{0.05, 0.3, 0.6, 0.1, 0.9}, 2, 5, 3));
+        // not judged, and none that has been looked for
+        assertEquals(List.of(0, 1, 3), DecisionPrompts.pick(new double[]{0.3, 0.3, 0.1}, 2, 4, 10));
+        assertEquals(List.of(1, 0), DecisionPrompts.pick(new double[]{0.05, 0.1}, 0, 2, 10));
+    }
+
+    @Test
     public void notJudgedOnesFillTheRest() {
         // the first two have been judged, four can be read
         assertEquals(List.of(1, 0, 2, 3), DecisionPrompts.pick(new double[]{0.3, 0.9}, 6, 4));

@@ -1,6 +1,7 @@
 package tw.nekomimi.nekogram.summary;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -126,6 +127,25 @@ final class DecisionPrompts {
             picked.add(i);
         }
         return new ArrayList<>(picked.subList(0, Math.min(Math.max(0, max), picked.size())));
+    }
+
+    /**
+     * As above, but only some of them have been looked for, and the others are there by chance, see {@link FewerWords}:
+     * these go last and are left out if they are not useful.
+     *
+     * @param own that many of the first ones have been looked for
+     */
+    static List<Integer> pick(double[] probabilities, int own, int count, int max) {
+        if (own == 0) {
+            return pick(probabilities, count, max);
+        }
+        var picked = pick(Arrays.copyOf(probabilities, Math.min(probabilities.length, own)), own, max);
+        for (int i : pick(probabilities, count, count)) {
+            if (i >= own && picked.size() < max && (i >= probabilities.length || get(probabilities, i) >= MIN_USEFUL)) {
+                picked.add(i);
+            }
+        }
+        return picked;
     }
 
     /** Whether an old post is about the same subject. */

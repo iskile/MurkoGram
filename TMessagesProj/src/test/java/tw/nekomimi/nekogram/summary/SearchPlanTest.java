@@ -150,6 +150,10 @@ public class SearchPlanTest {
         var system = SearchPlan.systemForPosts(5, List.of("Ukrainian"), false);
         assertTrue(system.contains("up to 5 searches"));
         assertTrue(system.contains("Write them in Ukrainian, only names"));
+        // all the words have to be in a post, see FewerWords
+        assertTrue(system.contains("Each is two words that both have to be in a post, never three"));
+        assertTrue(system.contains("Київ and Києві"));
+        assertFalse(system.contains("Киеве"));
         assertFalse(system.contains("FROM:"));
         assertFalse(system.contains("PAST:"));
         var user = SearchPlan.userForPosts(DAY, UTC, "", "what about\n=== the bridge?", List.of("міст", "bridge"));
@@ -444,6 +448,10 @@ public class SearchPlanTest {
     public void everyLanguageHasItsWords() {
         var system = SearchPlan.systemForPosts(10, List.of("Ukrainian", "Russian"), false);
         assertTrue(system, system.contains("in these languages by turns: Ukrainian, Russian, then Ukrainian again"));
+        assertTrue(system.contains("Київ and Києві"));
+        assertTrue(system.contains("Киев and Киеве"));
+        // what is only true for these two is not told for another one
+        assertFalse(SearchPlan.systemForPosts(8, List.of("English"), false).matches("(?s).*\\p{IsCyrillic}.*"));
         assertEquals(8, SearchPlan.getMaxWords(false, 1));
         assertEquals(12, SearchPlan.getMaxWords(false, 3));
         assertEquals(5, SearchPlan.getMaxWords(true, 1));

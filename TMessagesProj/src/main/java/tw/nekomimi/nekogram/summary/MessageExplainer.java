@@ -1613,6 +1613,8 @@ public final class MessageExplainer implements AiWindow.Owner {
             return;
         }
         String told;
+        var read = new ArrayList<SummaryPrompt.Entry>();
+        String after = "";
         var looked = question.looked;
         if (looked == null) {
             told = LocaleController.getString(canSearchChannels() ? R.string.AiAskChannelsFailed : R.string.AiAskChannelsOther);
@@ -1625,17 +1627,48 @@ public final class MessageExplainer implements AiWindow.Owner {
             if (!looked.past.isEmpty()) {
                 told += "; " + LocaleController.formatString(R.string.AiAskChannelsPast, "«" + TextUtils.join("», «", looked.past) + "»");
             }
-            long count = question.read.values().stream().filter(entry -> entry.dialogId != dialogId).count();
-            told = count > 0 ? LocaleController.formatString(R.string.AiAskChannelsFound, told, (int) count)
+            for (var entry : question.read.values()) {
+                if (entry.dialogId != dialogId) {
+                    read.add(entry);
+                }
+            }
+            told = !read.isEmpty() ? LocaleController.formatString(R.string.AiAskChannelsFound, told) + "; "
                     : question.foundPosts > 0 ? LocaleController.formatString(R.string.AiAskChannelsNoRoom, told, question.foundPosts) : LocaleController.formatString(R.string.AiAskChannelsNothing, told);
             if (looked.refused) {
-                told += ". " + LocaleController.getString(R.string.AiAskChannelsWait);
+                after = ". " + LocaleController.getString(R.string.AiAskChannelsWait);
             }
         }
         int start = text.length();
         text.append("\n");
         SummaryBottomSheet.appendGray(text, told, 13, fragment.getResourceProvider());
+        if (!read.isEmpty()) {
+            appendSmallAction(text, LocaleController.formatString(R.string.AiAskChannelsRead, read.size()), () -> showRead(read, looked.words));
+        }
+        if (!after.isEmpty()) {
+            SummaryBottomSheet.appendGray(text, after, 13, fragment.getResourceProvider());
+        }
         SummaryBottomSheet.setNotCopied(text, start);
+    }
+
+    /** Which channels are in the answer, and which of them have been left out: the newest posts first. */
+    private void showRead(List<SummaryPrompt.Entry> posts, List<String> words) {
+        var context = fragment == null ? null : fragment.getParentActivity();
+        if (context == null) {
+            return;
+        }
+        int now = ConnectionsManager.getInstance(account).getCurrentTime();
+        var rows = new ArrayList<SourcesBottomSheet.Source>();
+        Collections.sort(posts, (a, b) -> Integer.compare(b.date, a.date));
+        for (var post : posts) {
+            rows.add(new SourcesBottomSheet.Source(UnreadSummaryHelper.getDialogTitle(MessagesController.getInstance(account), post.dialogId), 0, UnreadSummaryHelper.formatTime(post.date, now), post.body == null ? "" : post.body.trim(), () -> openMessage(post)));
+        }
+        window.getView().showChild(new SourcesBottomSheet(context, fragment.getResourceProvider(), LocaleController.getString(R.string.AiAskChannelsReadTitle), TextUtils.join(", ", words), rows, noforwards));
+    }
+
+    private static void appendSmallAction(SpannableStringBuilder text, String name, Runnable action) {
+        int start = text.length();
+        SummaryBottomSheet.appendAction(text, name, action);
+        text.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(SummaryBottomSheet.getTextSize(13))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     private void appendNote(SpannableStringBuilder text, Question question) {
@@ -1691,9 +1724,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             String title = named ? source.title : host == null || Browser.isInternalUrl(source.url, null) ? source.url.replaceFirst("^https?://", "") : host;
             SummaryBottomSheet.appendGray(text, first ? " " : " · ", 13, fragment.getResourceProvider());
             first = false;
-            int start = text.length();
-            SummaryBottomSheet.appendAction(text, title.length() > MAX_SOURCE_TITLE ? title.substring(0, MAX_SOURCE_TITLE).trim() + "…" : title, () -> view.openLink(source.url));
-            text.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(SummaryBottomSheet.getTextSize(13))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            appendSmallAction(text, title.length() > MAX_SOURCE_TITLE ? title.substring(0, MAX_SOURCE_TITLE).trim() + "…" : title, () -> view.openLink(source.url));
         }
     }
 

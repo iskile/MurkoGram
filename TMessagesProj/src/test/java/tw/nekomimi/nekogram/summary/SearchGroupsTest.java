@@ -37,14 +37,4 @@ public class SearchGroupsTest {
         assertEquals(";", SearchGroups.read("x;,y").write());
         assertEquals(";", SearchGroups.read(null).write());
     }
-
-    @Test
-    public void townIsFoundInEveryForm() {
-        var stem = SearchGroups.getStem(" Вінниця ");
-        assertTrue(SearchGroups.isOfTown("Підслухано у Вінниці", stem));
-        assertTrue(SearchGroups.isOfTown("ВІННИЦЯ чат", stem));
-        assertFalse(SearchGroups.isOfTown("Львів чат", stem));
-        assertTrue(SearchGroups.isOfTown("Львів чат", SearchGroups.getStem("Львів")));
-        assertFalse(SearchGroups.isOfTown("Львів чат", SearchGroups.getStem("")));
-    }
 }

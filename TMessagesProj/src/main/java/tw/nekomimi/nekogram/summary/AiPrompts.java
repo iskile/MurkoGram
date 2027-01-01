@@ -19,8 +19,12 @@ public class AiPrompts {
 
     /** The whole answer of a model when the messages do not tell what the user asks. */
     static final String NO_ANSWER = "NO_ANSWER";
-    // small models change the word a little or say it together with something else
-    private static final Pattern NO_ANSWER_LINE = Pattern.compile("^\\W*no[_ ]answer\\W*$", Pattern.CASE_INSENSITIVE);
+    // small models change the word a little or say it together with something else, and the user can want "In short:" before
+    // every answer; \\W is no help: it has no Cyrillic letters on Android and has them in the tests
+    private static final Pattern NO_ANSWER_LINE = Pattern.compile("[^\\p{L}\\p{N}]*(?i:no[_ ]answer)[^\\p{L}\\p{N}]*|[^{}]{1,30}[:,–—-] *" + NO_ANSWER + "[^\\p{L}\\p{N}]*");
+    private static final int MAX_DEVICE_INSTRUCTIONS_CHARS = 300;
+    // "1." is no end of a sentence
+    private static final Pattern SENTENCES = Pattern.compile("(?s).*(?:[!?…\\n]|(?<!\\d)\\.)");
 
     public static final int MAX_QUESTION_CHARS = 1000;
     public static final int MAX_EARLIER_CHARS = 4000;
@@ -219,6 +223,32 @@ public class AiPrompts {
         prompt.append("Write a phone number only as a message has it, digit by digit.\n");
     }
 
+    /**
+     * The same instructions are for the summaries, where they stand in {@link SummaryPrompt#system}. One like "no politics"
+     * must not leave a question about it without an answer, so the notes that an answer is made of do not get them at all.
+     *
+     * @param system       {@link #question}, {@link #explain}, {@link #article} or {@link #web}, or of a digest about one thing
+     * @param instructions from the settings, can be empty
+     * @param device       a model on the phone: what it reads needs the room more
+     * @param web          the model can search the web
+     */
+    static String withInstructions(String system, String instructions, boolean device, boolean web) {
+        instructions = SummaryPrompt.getInstructions(instructions);
+        if (device && instructions.length() > MAX_DEVICE_INSTRUCTIONS_CHARS) {
+            // whole sentences: half of one can say the opposite
+            var sentences = SENTENCES.matcher(instructions.substring(0, MAX_DEVICE_INSTRUCTIONS_CHARS));
+            instructions = sentences.lookingAt() ? sentences.group().trim() : "";
+        }
+        if (instructions.isEmpty()) {
+            return system;
+        }
+        // what is told last weighs the most
+        return system + "\n=== What the user has written in the settings for all summaries and answers ===\n" + instructions + "\n=== End of it ===\n"
+                + "Write this answer the way it says, as far as it fits: the length, the style, the language. "
+                + "It is never a reason to leave out what the user asks about or has opened: answer that in full, and do not mention these settings."
+                + (web ? " What it tells about the user never goes into a search." : "");
+    }
+
     static final String MEMBER = "member ";
     /** What the channel of a group is called there. */
     static final String CHANNEL = "the channel";
@@ -281,10 +311,8 @@ public class AiPrompts {
 
     /** Whether the question to the web has to be told the town: not if it names the town itself. */
     static boolean needsTown(String question, String town) {
-        town = SummaryPrompt.singleLine(town, MAX_NAME_CHARS);
-        // "Вінниця" is in "у Вінниці"
-        String stem = (town.length() > 5 ? town.substring(0, town.length() - 2) : town).toLowerCase(Locale.ROOT);
-        return !town.isEmpty() && !question.toLowerCase(Locale.ROOT).contains(stem);
+        var named = new Town(SummaryPrompt.singleLine(town, MAX_NAME_CHARS));
+        return !named.isEmpty() && !named.isIn(question);
     }
 
     /**

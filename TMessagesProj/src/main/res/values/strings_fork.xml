@@ -45,7 +45,7 @@
     <string name="AiSummarySkipPostsAbout">In the discussions of channels, without the posts</string>
     <string name="AiSummaryVoices">Transcribe voice messages</string>
     <string name="AiSummaryButton">Show the button in chats</string>
-    <string name="AiSummaryAbout">The text of unread messages, or of all messages from the period that you choose, goes to the chosen model together with chat titles, sender names, your name and your time zone; when nothing is unread, the latest messages are used. For a question about a chat, it gets the latest messages, the ones the search has found and the ones around them; for an explanation, the message with its pictures and the linked article, and a few messages before it, and about a post of a channel also the posts found in your other channels. Voice messages are turned into text first: by Telegram, by the phone itself, or by the service from Neko Settings → Chat, which then gets the recordings; it is not used for chats whose model is on the phone. Chats are not marked as read. Secret chats are never included.</string>
+    <string name="AiSummaryAbout">The language and the extra instructions are for summaries, digests, explanations and answers to questions; if an instruction gets in the way of an answer, the question comes first. The text of unread messages, or of all messages from the period that you choose, goes to the chosen model together with chat titles, sender names, your name and your time zone; when nothing is unread, the latest messages are used. For a question about a chat, it gets the latest messages, the ones the search has found and the ones around them; for an explanation, the message with its pictures and the linked article, and a few messages before it, and about a post of a channel also the posts found in your other channels. Voice messages are turned into text first: by Telegram, by the phone itself, or by the service from Neko Settings → Chat, which then gets the recordings; it is not used for chats whose model is on the phone. Chats are not marked as read. Secret chats are never included.</string>
     <string name="AiSummaryNotConfigured">Enter your API key for %1$s in AI settings → Models, or choose another provider.</string>
     <string name="AiSummaryNoUnread">There are no unread messages to summarize.</string>
     <string name="AiSummaryLoadingMessages">Loading messages…</string>
@@ -323,7 +323,7 @@
     <string name="AiWebSearched">Searched the web for: %1$s</string>
     <string name="AiWebRefused">%1$s has answered without the web search.</string>
     <string name="AiAskWeb">Search the web</string>
-    <string name="AiAskWebAbout">The model **%1$s** gets only this text and the town if it is marked, without posts and messages. It searches with the search of its provider, which may charge for it apart.</string>
+    <string name="AiAskWebAbout">The model **%1$s** gets only this text, the town if it is marked, and your extra instructions if there are any, without posts and messages. It searches with the search of its provider, which may charge for it apart.</string>
     <string name="AiAskWebTown">Tell my town too: %1$s</string>
     <string name="AiAskWebSend">Search</string>
     <string name="AiAskWebSearching">Searching the web…</string>

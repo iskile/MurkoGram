@@ -144,10 +144,10 @@ public class AiPromptsTest {
 
     @Test
     public void noAnswerIsRecognized() {
-        for (var answer : new String[]{"NO_ANSWER", " no answer. ", "**NO_ANSWER**", "\nNO_ANSWER {3}\nThe messages do not tell it.", ""}) {
+        for (var answer : new String[]{"NO_ANSWER", " no answer. ", "**NO_ANSWER**", "Коротко: NO_ANSWER", "Briefly: NO_ANSWER", "Друже, NO_ANSWER.", "\nNO_ANSWER {3}\nThe messages do not tell it.", ""}) {
             assertTrue(answer, AiPrompts.isNoAnswer(answer));
         }
-        for (var answer : new String[]{"There is no answer yet {4}", "At five {2}\nNO_ANSWER"}) {
+        for (var answer : new String[]{"There is no answer yet {4}", "Олена: no answer", "Відповіді нема, no answer", "At five {2}\nNO_ANSWER"}) {
             assertFalse(answer, AiPrompts.isNoAnswer(answer));
         }
         assertEquals("At five {2}", AiPrompts.withoutNoAnswer("At five {2}\nNO_ANSWER"));
@@ -402,6 +402,39 @@ public class AiPromptsTest {
         assertFalse(AiPrompts.needsTown("Де замовити піцу у Вінниці?", "Вінниця"));
         assertFalse(AiPrompts.needsTown("Таксі Львів", "Львів"));
         assertFalse(AiPrompts.needsTown("Де замовити піцу?", ""));
+    }
+
+    @Test
+    public void instructionsAreForAnswersTooButTheQuestionComesFirst() {
+        var question = AiPrompts.question("Ukrainian", "Ann", false, true, AiPrompts.Searched.NONE);
+        for (var none : new String[]{null, "", " \n "}) {
+            assertEquals(question, AiPrompts.withInstructions(question, none, false, false));
+            assertEquals(question, AiPrompts.withInstructions(question, none, true, false));
+        }
+        for (var system : new String[]{question, AiPrompts.explain("Ukrainian", "Ann"), AiPrompts.article("Ukrainian")}) {
+            var with = AiPrompts.withInstructions(system, " Не більше 2 пунктів. Без політики.\n", false, false);
+            assertTrue(with, with.startsWith(system + "\n=== "));
+            assertTrue(with, with.contains(" ===\nНе більше 2 пунктів. Без політики.\n=== End of it ===\n"));
+            assertTrue(with, with.contains("never a reason to leave out what the user asks about or has opened"));
+            assertFalse(with, with.contains("never goes into a search"));
+        }
+        assertTrue(AiPrompts.withInstructions(AiPrompts.web("Ukrainian"), "x", false, true).contains("never goes into a search"));
+    }
+
+    @Test
+    public void longInstructionsLeaveRoomForTheMessages() {
+        var system = AiPrompts.withInstructions("", "я".repeat(5000), false, false);
+        assertEquals(2000, system.length() - system.replace("я", "").length());
+        // on a phone the whole question has about 3000 tokens
+        var device = AiPrompts.withInstructions("", "Не більше 2 пунктів. Без політики! " + "Пиши про все " + "дуже ".repeat(60) + "коротко.", true, false);
+        assertTrue(device, device.contains(" ===\nНе більше 2 пунктів. Без політики!\n=== End"));
+        // half a sentence can say the opposite
+        for (var half : new String[]{"Пиши " + "дуже ".repeat(60) + "коротко", "1. " + "Пиши дуже коротко, ".repeat(20) + "\n2. Без політики"}) {
+            assertEquals("", AiPrompts.withInstructions("", half, true, false));
+        }
+        assertTrue(device, device.contains("never a reason to leave out what the user asks about or has opened"));
+        assertTrue("" + SummaryPrompt.estimateTokens(AiPrompts.withInstructions("", "x", true, false)), SummaryPrompt.estimateTokens(AiPrompts.withInstructions("", "x", true, false)) < 120);
+        assertTrue(SummaryPrompt.estimateTokens(AiPrompts.withInstructions("", "я".repeat(5000), true, false)) < 350);
     }
 
     @Test

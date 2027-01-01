@@ -26,6 +26,7 @@ import tw.nekomimi.nekogram.summary.GroupSearch;
 import tw.nekomimi.nekogram.summary.MessageGroups;
 import tw.nekomimi.nekogram.summary.SearchGroups;
 import tw.nekomimi.nekogram.summary.SummaryPrompt;
+import tw.nekomimi.nekogram.summary.Town;
 import tw.nekomimi.nekogram.summary.Watcher;
 
 /** What the AI features do. Who answers is chosen in {@link NekoAiModelsActivity}. */
@@ -84,7 +85,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         var controller = getMessagesController();
         long user = getUserConfig().getClientUserId();
         var allowed = NekoConfig.getAiSearchGroups(user);
-        String town = SearchGroups.getStem(NekoConfig.aiTown);
+        var town = new Town(NekoConfig.aiTown);
         // a group that is not in the list has not been left out by the user
         var offered = new LinkedHashSet<Long>();
         presentFragment(new ChatPickerActivity(LocaleController.getString(R.string.AiSearchGroupsChoose), Collections.emptyList(), marked -> {
@@ -97,7 +98,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             NekoConfig.setAiSearchGroups(user, SearchGroups.choose(allowed, marked, offered, open));
         }).setOffered(id -> id < 0 && GroupSearch.isGroup(controller.getChat(-id)), id -> {
             var chat = controller.getChat(-id);
-            return chat != null && SearchGroups.isOfTown(chat.title, town);
+            return chat != null && town.isIn(chat.title);
         }).setMarked(id -> {
             offered.add(id);
             return GroupSearch.canRead(currentAccount, allowed, id, controller.getChat(-id));

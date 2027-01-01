@@ -84,7 +84,7 @@ public final class GroupSearch {
     private final Predicate<TLRPC.Message> isNew;
     private final Listener listener;
     private final SearchGroups allowed;
-    private final String town = SearchGroups.getStem(NekoConfig.aiTown);
+    private final Town town = new Town(NekoConfig.aiTown);
     private final ArrayDeque<Step> steps = new ArrayDeque<>();
     private final ArrayDeque<Hit> waiting = new ArrayDeque<>();
     private final LinkedHashMap<Key, Hit> hits = new LinkedHashMap<>();
@@ -224,7 +224,7 @@ public final class GroupSearch {
         int added = 0;
         for (var dialog : new ArrayList<>(MessagesController.getInstance(account).getAllDialogs())) {
             var chat = dialog.id < 0 ? MessagesController.getInstance(account).getChat(-dialog.id) : null;
-            if (added < MAX_TOWN_GROUPS && steps.size() < MAX_STEPS && chat != null && SearchGroups.isOfTown(chat.title, town) && canRead(dialog.id)) {
+            if (added < MAX_TOWN_GROUPS && steps.size() < MAX_STEPS && chat != null && town.isIn(chat.title) && canRead(dialog.id)) {
                 steps.add(new Step(step.words, step.time, dialog.id));
                 added++;
             }
@@ -308,7 +308,7 @@ public final class GroupSearch {
         int age = (present - hit.message.date) / DAY;
         int replies = hit.message.replies == null ? 0 : hit.message.replies.replies;
         int score = Math.min(3, hit.words.size()) * 2;
-        score += chat != null && SearchGroups.isOfTown(chat.title, town) ? 4 : 0;
+        score += chat != null && town.isIn(chat.title) ? 4 : 0;
         score += age <= 31 ? 2 : age <= 366 ? 1 : age > 3 * 366 ? -2 : 0;
         // a question with answers, or an answer
         score += replies > 0 ? 2 : 0;

@@ -3,7 +3,6 @@ package tw.nekomimi.nekogram.summary;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -79,16 +78,5 @@ public final class SearchGroups {
             }
         }
         return new SearchGroups(Collections.unmodifiableSet(chosen), Collections.unmodifiableSet(left));
-    }
-
-    /** @param stem see {@link #getStem} */
-    public static boolean isOfTown(String title, String stem) {
-        return !stem.isEmpty() && title != null && title.toLowerCase(Locale.ROOT).contains(stem);
-    }
-
-    /** "Вінниця" is in "Підслухано у Вінниці" too: the ending is left out. */
-    public static String getStem(String town) {
-        town = town == null ? "" : town.trim().toLowerCase(Locale.ROOT);
-        return town.length() > 5 ? town.substring(0, town.length() - 2) : town;
     }
 }

@@ -588,6 +588,11 @@ public class SummaryPromptTest {
         assertTrue(system, system.contains(AiPrompts.NO_ANSWER));
         assertTrue(system, system.contains("found by words"));
         assertFalse(system, system.contains("unread"));
+        // what the user asks about comes before what they want of every summary
+        options.instructions = "Без новин";
+        assertEquals(AiPrompts.withInstructions(system, "Без новин", false, false), SummaryPrompt.system("Ukrainian", "", options));
+        options.stage = MessageGroups.Stage.GROUP;
+        assertFalse(SummaryPrompt.system("Ukrainian", "", options).contains("Без новин"));
     }
 
     @Test

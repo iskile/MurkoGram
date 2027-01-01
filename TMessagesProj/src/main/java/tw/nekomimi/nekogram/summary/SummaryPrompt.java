@@ -1054,14 +1054,20 @@ public class SummaryPrompt {
         }
         prompt.append(protect(options.stage == MessageGroups.Stage.NOTES ? "The notes and what they retell" : "The messages, the names and the titles"));
         prompt.append("Mention a link only when it comes from the messages.");
-        String extra = options.instructions == null ? "" : options.instructions.trim();
-        if (extra.length() > MAX_INSTRUCTIONS_CHARS) {
-            extra = extra.substring(0, MAX_INSTRUCTIONS_CHARS);
+        if (!query.isEmpty()) {
+            return group ? prompt.toString() : AiPrompts.withInstructions(prompt.toString(), options.instructions, false, false);
         }
+        String extra = getInstructions(options.instructions);
         if (!extra.isEmpty()) {
             prompt.append(group ? "\nWhat the user wants of the summary, note what it needs for this: " : "\nAdditional instructions from the user: ").append(extra);
         }
         return prompt.toString();
+    }
+
+    /** As much as a prompt has room for. @param instructions that the user has written in the settings */
+    static String getInstructions(String instructions) {
+        instructions = instructions == null ? "" : instructions.trim();
+        return instructions.length() > MAX_INSTRUCTIONS_CHARS ? instructions.substring(0, MAX_INSTRUCTIONS_CHARS) : instructions;
     }
 
     private static void describeTopics(StringBuilder prompt, boolean personal) {

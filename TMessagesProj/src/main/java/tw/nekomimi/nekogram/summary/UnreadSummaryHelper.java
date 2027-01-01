@@ -3961,7 +3961,7 @@ public class UnreadSummaryHelper {
         private void askWeb(Question question) {
             showProgress(LocaleController.getString(R.string.AiAskWebSearching));
             String input = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), TimeZone.getDefault()) + AiPrompts.town(question.webTown) + AiPrompts.questionTail(question.text);
-            aiTask = AiClient.complete(question.web, AiPrompts.web(getLanguage()), input, Collections.emptyList(), true, 0, (answer, error) -> {
+            aiTask = AiClient.complete(question.web, AiPrompts.withInstructions(AiPrompts.web(getLanguage()), NekoConfig.aiSummaryInstructions, false, true), input, Collections.emptyList(), true, 0, (answer, error) -> {
                 aiTask = null;
                 if (answer == null) {
                     question.planLimit = error instanceof ChatGptClient.LimitException;
@@ -4431,7 +4431,7 @@ public class UnreadSummaryHelper {
             }
             boolean several = sources.size() > 1 || isAboutChannels();
             var searched = asking.search == null ? AiPrompts.Searched.NONE : isAboutChannels() ? AiPrompts.Searched.POSTS : AiPrompts.Searched.CHAT;
-            String system = AiPrompts.question(getLanguage(), selfName, several, personal, searched);
+            String system = AiPrompts.withInstructions(AiPrompts.question(getLanguage(), selfName, several, personal, searched), NekoConfig.aiSummaryInstructions, target.isDevice, false);
             String earlier = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
             // a service reads the same beginning again for less, and a small model loses the messages out of sight
             String before = target.isDevice ? earlier : "";
@@ -4458,7 +4458,8 @@ public class UnreadSummaryHelper {
             var messages = MessageGroups.split(chats, TimeZone.getDefault(), limits, maxGroups, false);
             if (!messages.isEmpty()) {
                 var toGroup = AiPrompts.question(getLanguage(), selfName, several, personal, searched, MessageGroups.Stage.GROUP);
-                parts.add(new Part(target, AiPrompts.question(getLanguage(), selfName, several, personal, searched, MessageGroups.Stage.NOTES), before, after,
+                var ofNotes = AiPrompts.withInstructions(AiPrompts.question(getLanguage(), selfName, several, personal, searched, MessageGroups.Stage.NOTES), NekoConfig.aiSummaryInstructions, target.isDevice, false);
+                parts.add(new Part(target, ofNotes, before, after,
                         new GroupReader(target, messages, Collections.nCopies(messages.size(), toGroup), before, after, again)).with(today, false));
                 return parts;
             }

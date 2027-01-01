@@ -1256,6 +1256,12 @@ public final class MessageExplainer implements AiWindow.Owner {
         return entry.dialogId == dialogId && (entry.id == about.id || about.grouped_id != 0 && entry.albumId == about.grouped_id);
     }
 
+    /** @param instructed with what the user has written in the settings */
+    private String getSystem(boolean found, boolean posts, boolean web, boolean instructed) {
+        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, found, posts, web);
+        return instructed ? AiPrompts.withInstructions(system, NekoConfig.aiSummaryInstructions, target.isDevice, web) : system;
+    }
+
     /** What day it is and when the message was written. @param texts all that the answer can be made of */
     private String getTime(TimeZone timeZone, String question, List<TimeZones.Text> texts) {
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
@@ -1287,7 +1293,8 @@ public final class MessageExplainer implements AiWindow.Owner {
         boolean hasPosts = question.posts != null && !question.posts.isEmpty();
         boolean searched = hasPosts || question.found != null && !question.found.isEmpty();
         boolean web = canUseWeb();
-        String system = message.isArticle() ? AiPrompts.article(language) : AiPrompts.explain(language, selfName, searched, hasPosts, web);
+        boolean instructed = true;
+        String system = getSystem(searched, hasPosts, web, true);
         String more = question == explanation || question.explain ? "" : AiPrompts.explainMore(getAsked(question), question.text, target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 4 : AiPrompts.MAX_EARLIER_CHARS);
         var timeZone = TimeZone.getDefault();
         var texts = new ArrayList<TimeZones.Text>();
@@ -1327,6 +1334,13 @@ public final class MessageExplainer implements AiWindow.Owner {
         if (searched) {
             // the messages of the chat get the room that the message itself leaves
             int room = maxTokens == 0 ? 0 : maxTokens - SummaryPrompt.estimateTokens(system) - SummaryPrompt.estimateTokens(prompt) - PROMPT_TEMPLATE_TOKENS - attached.size() * PICTURE_TOKENS - FOUND_TEMPLATE_TOKENS - MAX_ADDED_TOKENS;
+            if (maxTokens != 0 && room < MIN_FOUND_TOKENS) {
+                // what has been found tells more than how the user wants it to be written
+                instructed = false;
+                room += SummaryPrompt.estimateTokens(system);
+                system = getSystem(true, hasPosts, web, false);
+                room -= SummaryPrompt.estimateTokens(system);
+            }
             var lines = maxTokens != 0 && room < MIN_FOUND_TOKENS ? null : buildFound(question, room, timeZone);
             int own = 0;
             var read = new HashMap<Integer, SummaryPrompt.Entry>();
@@ -1346,7 +1360,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             }
             if (read.isEmpty()) {
                 // also when the message itself is all that there was room for
-                system = AiPrompts.explain(language, selfName, false, web);
+                system = getSystem(false, false, web, true);
             } else {
                 question.read = read;
                 for (var entry : read.values()) {
@@ -1356,7 +1370,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                     }
                 }
                 if (hasPosts && !posts) {
-                    system = AiPrompts.explain(language, selfName, true, false, web);
+                    system = getSystem(true, false, web, instructed);
                 }
                 // the lines before the message that are among the found ones are not told twice
                 var context = new ArrayList<String>();

@@ -132,8 +132,10 @@ def publish(directory, build):
         previous = json.loads(text)
     messages = None
     if previous.get("commit"):
-        compared = gh("api", f"repos/{repository}/compare/{previous['commit']}...{commit}", check=False)
-        messages = compared and [c["commit"]["message"] for c in json.loads(compared)["commits"]]
+        compared = json.loads(gh("api", f"repos/{repository}/compare/{previous['commit']}...{commit}", check=False) or "{}")
+        # "diverged": the history was rewritten, and changes of earlier builds would be told as new ones
+        if compared.get("status") not in (None, "diverged"):
+            messages = [c["commit"]["message"] for c in compared["commits"]]
     if messages is None:
         messages = [json.loads(gh("api", f"repos/{repository}/commits/{commit}"))["commit"]["message"]]
 

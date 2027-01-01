@@ -106,6 +106,8 @@ object AiClient {
 
         private val isChatGpt = provider == NekoConfig.AI_PROVIDER_CHATGPT
 
+        private val isRouter = provider == NekoConfig.AI_PROVIDER_OPENROUTER
+
         /** A model on the phone does not think. */
         @JvmField
         val effort = if (isDevice) AiEffort.DEFAULT else effort
@@ -114,6 +116,7 @@ object AiClient {
             NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE, NekoConfig.AI_PROVIDER_CHATGPT -> null
             NekoConfig.AI_PROVIDER_ANTHROPIC -> AiProtocol.Config(AiProtocol.Provider.ANTHROPIC, "", NekoConfig.aiAnthropicKey, model)
             NekoConfig.AI_PROVIDER_GEMINI -> AiProtocol.Config(AiProtocol.Provider.GEMINI, "", NekoConfig.aiGeminiKey, model)
+            NekoConfig.AI_PROVIDER_OPENROUTER -> AiProtocol.Config(AiProtocol.Provider.OPENROUTER, "", NekoConfig.aiRouterKey, model, maxOutput = OpenRouter.getMaxOutput(OpenRouterClient.getMaxOutput(model), OpenRouterClient.getContext(model)), isPrivate = NekoConfig.aiRouterPrivate)
             else -> AiProtocol.Config(AiProtocol.Provider.OPENAI, NekoConfig.aiOpenAiBaseUrl, NekoConfig.aiOpenAiKey, model)
         }
 
@@ -125,8 +128,8 @@ object AiClient {
         @JvmField
         val setup: String = if (this.effort == AiEffort.DEFAULT) key else "$key|${this.effort}"
 
-        /** The same model would answer in the same way, and with the same key of the account. */
-        fun isSame(other: Target) = setup == other.setup && config?.apiKey == other.config?.apiKey
+        /** The same model would answer in the same way, with the same key of the account and with the same choice of who may keep the texts. */
+        fun isSame(other: Target) = setup == other.setup && config?.apiKey == other.config?.apiKey && config?.isPrivate == other.config?.isPrivate
 
         /** For what is not the answer itself: the words of a search, the check of a post. */
         fun forHelp() = Target(provider, model, chats, AiEffort.byId(NekoConfig.aiHelpEffort))
@@ -168,7 +171,7 @@ object AiClient {
                 isAiCore -> AiCoreClient.getMaxPromptTokens(AiCoreModel.byId(model))
                 isDevice -> AiDeviceClient.getMaxPromptTokens(AiDeviceModel.byId(model))
                 else -> {
-                    val context = if (isOpenAi) NekoConfig.aiOpenAiContext else if (isChatGpt) ChatGptClient.getContext(model) else 0
+                    val context = if (isOpenAi) NekoConfig.aiOpenAiContext else if (isChatGpt) ChatGptClient.getContext(model) else if (isRouter) OpenRouterClient.getContext(model) else 0
                     listOf(if (context > 0) AiProtocol.promptTokens(context) else 0, learnedPrompts[key] ?: 0).filter { it > 0 }.minOrNull() ?: 0
                 }
             }
@@ -397,6 +400,9 @@ object AiClient {
             }
             return answer
         } catch (e: AiProtocol.HttpException) {
+            if (config.provider == AiProtocol.Provider.OPENROUTER && OpenRouter.canBeReplaced(config.model, e.code) && !handle.isCanceled) {
+                return execute(handle, config.withFreeRouter(), system, user, pictures, search, stable)
+            }
             if (search && AiProtocol.canBeAboutSearch(e.code) && !handle.isCanceled) {
                 return execute(handle, config, AiProtocol.withoutWeb(system), user, pictures, false, stable).withoutSearch(e.message)
             }

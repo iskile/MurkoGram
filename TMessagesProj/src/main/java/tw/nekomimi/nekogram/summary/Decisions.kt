@@ -59,6 +59,7 @@ object Decisions {
         NekoConfig.AI_DECISIONS_JEV -> DecisionProtocol.Service.JEV
         NekoConfig.AI_DECISIONS_GEMINI -> DecisionProtocol.Service.GEMINI
         NekoConfig.AI_DECISIONS_OPENAI -> DecisionProtocol.Service.OPENAI
+        NekoConfig.AI_DECISIONS_OPENROUTER -> DecisionProtocol.Service.OPENROUTER
         else -> null
     }
 
@@ -68,6 +69,7 @@ object Decisions {
             DecisionProtocol.Service.JEV -> NekoConfig.aiJevKey
             DecisionProtocol.Service.GEMINI -> NekoConfig.aiGeminiKey
             DecisionProtocol.Service.OPENAI -> if (isOpenAiServer) NekoConfig.aiOpenAiKey else ""
+            DecisionProtocol.Service.OPENROUTER -> NekoConfig.aiRouterKey
         }
     )
 
@@ -202,7 +204,12 @@ object Decisions {
     }
 
     private fun askOne(service: DecisionProtocol.Service, key: String, item: Item, calls: MutableSet<Call>, left: () -> Long): Double {
-        val request = DecisionProtocol.build(service, key, item.question, shorten(item.text, MAX_CHARS))
+        val text = shorten(item.text, MAX_CHARS)
+        val request = if (service == DecisionProtocol.Service.OPENROUTER) {
+            DecisionProtocol.build(service, key, item.question, text, NekoConfig.aiRouterDecisionModel, NekoConfig.aiRouterPrivate)
+        } else {
+            DecisionProtocol.build(service, key, item.question, text)
+        }
         val ask = {
             val call = httpClient.newCall(request)
             call.timeout().timeout(maxOf(1, left()), TimeUnit.MILLISECONDS)

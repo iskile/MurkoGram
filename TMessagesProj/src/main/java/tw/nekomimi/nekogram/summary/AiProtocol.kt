@@ -17,17 +17,22 @@ import java.io.IOException
  */
 object AiProtocol {
 
-    enum class Provider { OPENAI, ANTHROPIC, GEMINI }
+    enum class Provider { OPENAI, ANTHROPIC, GEMINI, OPENROUTER }
 
-    /** [baseUrl] is used by [Provider.OPENAI] only. */
+    /** [baseUrl] is used by [Provider.OPENAI] only, [maxOutput] and [isPrivate] by [Provider.OPENROUTER]: how long an answer of the model can be, 0 if it is not known, and only the providers that do not keep the texts. */
     class Config @JvmOverloads constructor(
         @JvmField val provider: Provider,
         @JvmField val baseUrl: String,
         @JvmField val apiKey: String,
         @JvmField val model: String,
         @JvmField val effort: AiEffort = AiEffort.DEFAULT,
+        @JvmField val maxOutput: Int = 0,
+        @JvmField val isPrivate: Boolean = false,
     ) {
-        internal fun with(effort: AiEffort) = Config(provider, baseUrl, apiKey, model, effort)
+        internal fun with(effort: AiEffort) = Config(provider, baseUrl, apiKey, model, effort, maxOutput, isPrivate)
+
+        /** Any of the free models that work now. */
+        internal fun withFreeRouter() = Config(provider, baseUrl, apiKey, OpenRouter.FREE, effort, 0, isPrivate)
     }
 
     /** A page that the search of the provider has found and the answer rests on. */
@@ -92,7 +97,7 @@ object AiProtocol {
             return 0
         }
         // there is nothing to wait for: no money on the account, or all of a day is used up
-        if (code !in busyCodes || body.contains("insufficient_quota") || body.contains("PerDay")) {
+        if (code !in busyCodes || body.contains("insufficient_quota") || body.contains("PerDay") || body.contains("per-day")) {
             return -1
         }
         val told = retryIn.find(body)?.groupValues?.get(1) ?: return BUSY_SECONDS
@@ -126,9 +131,10 @@ object AiProtocol {
     private const val ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
     private const val ANTHROPIC_VERSION = "2026-10-21"
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
-    private const val ANTHROPIC_MAX_TOKENS = 16000
+    private const val MAX_TOKENS = 16000
     // the thoughts count too
-    private const val ANTHROPIC_MAX_TOKENS_HIGH = 32000
+    private const val MAX_TOKENS_HIGH = 32000
+    private const val OPENROUTER_URL = "https://${OpenRouter.HOST}/api/v1/chat/completions"
     private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
     // the basic search: every model has it, and the model calls it itself, without code that it runs
@@ -155,7 +161,7 @@ object AiProtocol {
 
     /** A model of this provider can search the web by itself. A compatible server has no common way to ask for it. */
     @JvmStatic
-    fun canSearch(provider: Provider): Boolean = provider != Provider.OPENAI
+    fun canSearch(provider: Provider): Boolean = provider == Provider.ANTHROPIC || provider == Provider.GEMINI
 
     /**
      * [pictures]: JPEG files that belong to the question. [search]: the model may search the web with the search of its
@@ -178,13 +184,7 @@ object AiProtocol {
                 val url = openAiUrl(config.baseUrl)
                 val body = JSONObject()
                     .put("model", model)
-                    .put(
-                        "messages", JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", system))
-                            .put(JSONObject().put("role", "user").put("content", parts(user, pictures) {
-                                JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUrl(it)))
-                            }))
-                    )
+                    .put("messages", openAiMessages(system, parts(user, pictures, 0, ::openAiPicture)))
                 AiEffort.ofOpenAi(config.effort, model, isLocalHost(url.host))?.let { body.put("reasoning_effort", it) }
                 val builder = Request.Builder().url(url)
                 if (key.isNotEmpty()) {
@@ -193,11 +193,28 @@ object AiProtocol {
                 builder.post(body)
             }
 
+            Provider.OPENROUTER -> {
+                val body = JSONObject()
+                    .put("model", model)
+                    .put("messages", openAiMessages(system, parts(user, pictures, if (OpenRouter.isClaude(model)) stable else 0, ::openAiPicture)))
+                // the thoughts are not for the user
+                config.effort.word.takeIf { it.isNotEmpty() }?.let { body.put("reasoning", JSONObject().put("effort", it).put("exclude", true)) }
+                if (!OpenRouter.isFree(model)) {
+                    // without it the account has to have money for the longest answer of the model
+                    val longest = if (config.effort == AiEffort.HIGH) MAX_TOKENS_HIGH else MAX_TOKENS
+                    body.put("max_tokens", if (config.maxOutput > 0) minOf(longest, config.maxOutput) else longest)
+                }
+                if (config.isPrivate) {
+                    body.put("provider", openRouterPrivate())
+                }
+                Request.Builder().url(OPENROUTER_URL).header("Authorization", "Bearer $key").post(body)
+            }
+
             Provider.ANTHROPIC -> {
                 val effort = AiEffort.ofAnthropic(config.effort, model)
                 val body = JSONObject()
                     .put("model", model)
-                    .put("max_tokens", if (effort != null && config.effort == AiEffort.HIGH) ANTHROPIC_MAX_TOKENS_HIGH else ANTHROPIC_MAX_TOKENS)
+                    .put("max_tokens", if (effort != null && config.effort == AiEffort.HIGH) MAX_TOKENS_HIGH else MAX_TOKENS)
                     .put("system", system)
                     .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts(user, pictures, stable) {
                         JSONObject().put("type", "image").put(
@@ -256,6 +273,14 @@ object AiProtocol {
             }
         }
     }
+
+    private fun openAiMessages(system: String, user: Any): JSONArray = JSONArray()
+        .put(JSONObject().put("role", "system").put("content", system))
+        .put(JSONObject().put("role", "user").put("content", user))
+
+    private fun openAiPicture(picture: ByteArray): JSONObject = JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUrl(picture)))
+
+    internal fun openRouterPrivate(): JSONObject = JSONObject().put("data_collection", "deny")
 
     /** Only a text without pictures: some compatible servers know nothing else. [stable]: see [buildRequest]. */
     private fun parts(text: String, pictures: List<ByteArray>, stable: Int = 0, picture: (ByteArray) -> JSONObject): Any {
@@ -411,6 +436,7 @@ object AiProtocol {
             Provider.OPENAI -> config.baseUrl.trim().toHttpUrlOrNull()?.host ?: config.baseUrl.trim().take(100)
             Provider.ANTHROPIC -> ANTHROPIC_URL.toHttpUrlOrNull()!!.host
             Provider.GEMINI -> GEMINI_URL.toHttpUrlOrNull()!!.host
+            Provider.OPENROUTER -> OpenRouter.HOST
         }
     }
 
@@ -427,6 +453,14 @@ object AiProtocol {
     @Throws(IOException::class)
     fun parseResponse(provider: Provider, code: Int, body: String): Answer {
         val json = runCatching { JSONObject(body) }.getOrNull()
+        if (provider == Provider.OPENROUTER) {
+            OpenRouter.getError(json)?.let { error ->
+                val real = if (error.code in 400..599) error.code else if (code in 200..299) 502 else code
+                val message = "HTTP $real: ${error.message.take(MAX_ERROR_CHARS)}"
+                val retry = getRetryDelay(real, body)
+                throw tooLong(real, json, error.message, message) ?: HttpException(message, real, if (retry > 0 && error.retry > 0) error.retry + 1 else retry)
+            }
+        }
         if (code !in 200..299) {
             val details = extractError(json) ?: body.trim().ifEmpty { null }
             val message = if (details == null) "HTTP $code" else "HTTP $code: ${details.take(MAX_ERROR_CHARS)}"
@@ -436,7 +470,7 @@ object AiProtocol {
             throw IOException("Unexpected response: ${body.trim().take(MAX_ERROR_CHARS)}")
         }
         return when (provider) {
-            Provider.OPENAI -> Answer(parseOpenAi(json).trim(), isCut(provider, json))
+            Provider.OPENAI, Provider.OPENROUTER -> Answer(parseOpenAi(json).trim(), isCut(provider, json))
             Provider.ANTHROPIC -> parseAnthropic(json, isCut(provider, json))
             Provider.GEMINI -> {
                 val found = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("groundingMetadata")
@@ -476,7 +510,7 @@ object AiProtocol {
     /** The model reached its output limit, so the end of the answer is missing. */
     private fun isCut(provider: Provider, json: JSONObject): Boolean {
         return when (provider) {
-            Provider.OPENAI -> json.optJSONArray("choices")?.optJSONObject(0)?.text("finish_reason") == "length"
+            Provider.OPENAI, Provider.OPENROUTER -> json.optJSONArray("choices")?.optJSONObject(0)?.text("finish_reason") == "length"
             Provider.ANTHROPIC -> json.text("stop_reason") in setOf("max_tokens", "model_context_window_exceeded")
             Provider.GEMINI -> json.optJSONArray("candidates")?.optJSONObject(0)?.text("finishReason") == "MAX_TOKENS"
         }

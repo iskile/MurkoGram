@@ -27,6 +27,7 @@ import tw.nekomimi.nekogram.summary.AiDeviceModel;
 import tw.nekomimi.nekogram.summary.AiEffort;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.summary.Digest;
+import tw.nekomimi.nekogram.summary.OpenRouter;
 import tw.nekomimi.nekogram.summary.SearchLanguages;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
@@ -168,6 +169,8 @@ public class NekoConfig {
     public static final int AI_PROVIDER_AICORE = 4;
     /** The ChatGPT plan of the user, see ChatGptClient. */
     public static final int AI_PROVIDER_CHATGPT = 5;
+    /** One key for the models of many providers, some of them free. */
+    public static final int AI_PROVIDER_OPENROUTER = 6;
     /** A type of chats without a choice of its own uses {@link #aiProvider}. */
     public static final int AI_PROVIDER_SAME = -1;
 
@@ -199,6 +202,7 @@ public class NekoConfig {
     public static final int AI_DECISIONS_JEV = 2;
     public static final int AI_DECISIONS_GEMINI = 3;
     public static final int AI_DECISIONS_OPENAI = 4;
+    public static final int AI_DECISIONS_OPENROUTER = 5;
     public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
     /** Empty: the default one of the account. */
     public static String aiChatGptModel = "";
@@ -209,6 +213,15 @@ public class NekoConfig {
     public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
     // empty: the model of the provider
     public static final String[] aiChatsModel = {"", "", "", ""};
+    public static String aiRouterKey = "";
+    public static String aiRouterModel = OpenRouter.FREE;
+    /** The answers of another one are other numbers, and the limits of the app are made for this. */
+    public static final String AI_ROUTER_DEFAULT_DECISION_MODEL = "typesafe/jev-1.16";
+    public static String aiRouterDecisionModel = AI_ROUTER_DEFAULT_DECISION_MODEL;
+    /** Only the providers that do not keep the texts. */
+    public static boolean aiRouterPrivate;
+    /** In the list of the models. */
+    public static boolean aiRouterFreeOnly;
     /** How long the model thinks, an id of AiEffort. A translation needs little of it. */
     public static final int[] aiChatsEffort = {AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.LOW.id};
     /** The same for what is not the answer itself, see AiClient.Target.forHelp. */
@@ -380,6 +393,11 @@ public class NekoConfig {
             }
             aiHelpEffort = preferences.getInt("aiEffortHelp", AiEffort.LOW.id);
             loadAiDecisions();
+            aiRouterKey = preferences.getString("aiRouterKey", "");
+            aiRouterModel = preferences.getString("aiRouterModel", OpenRouter.FREE);
+            aiRouterDecisionModel = preferences.getString("aiRouterDecisionModel", AI_ROUTER_DEFAULT_DECISION_MODEL);
+            aiRouterPrivate = preferences.getBoolean("aiRouterPrivate", false);
+            aiRouterFreeOnly = preferences.getBoolean("aiRouterFreeOnly", false);
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
             aiCurrency = preferences.getString("aiCurrency", "UAH");
             aiSummaryLanguage = preferences.getString("aiSummaryLanguage", "");
@@ -1379,6 +1397,7 @@ public class NekoConfig {
         return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicKey;
             case AI_PROVIDER_GEMINI -> aiGeminiKey;
+            case AI_PROVIDER_OPENROUTER -> aiRouterKey;
             case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE, AI_PROVIDER_CHATGPT -> "";
             default -> aiOpenAiKey;
         };
@@ -1387,6 +1406,21 @@ public class NekoConfig {
     public static void setAiJevKey(String value) {
         aiJevKey = value;
         preferences.edit().putString("aiJevKey", value).apply();
+    }
+
+    public static void setAiRouterDecisionModel(String value) {
+        aiRouterDecisionModel = value;
+        preferences.edit().putString("aiRouterDecisionModel", value).apply();
+    }
+
+    public static void setAiRouterPrivate(boolean value) {
+        aiRouterPrivate = value;
+        preferences.edit().putBoolean("aiRouterPrivate", value).apply();
+    }
+
+    public static void setAiRouterFreeOnly(boolean value) {
+        aiRouterFreeOnly = value;
+        preferences.edit().putBoolean("aiRouterFreeOnly", value).apply();
     }
 
     public static void setAiChatsDecisions(int chats, int value) {
@@ -1431,6 +1465,10 @@ public class NekoConfig {
                 aiGeminiKey = value;
                 preferences.edit().putString("aiGeminiKey", value).apply();
             }
+            case AI_PROVIDER_OPENROUTER -> {
+                aiRouterKey = value;
+                preferences.edit().putString("aiRouterKey", value).apply();
+            }
             case AI_PROVIDER_DEVICE, AI_PROVIDER_AICORE, AI_PROVIDER_CHATGPT -> {
             }
             default -> {
@@ -1444,6 +1482,7 @@ public class NekoConfig {
         return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> aiAnthropicModel;
             case AI_PROVIDER_GEMINI -> aiGeminiModel;
+            case AI_PROVIDER_OPENROUTER -> aiRouterModel;
             case AI_PROVIDER_DEVICE -> aiDeviceModel;
             case AI_PROVIDER_AICORE -> aiCoreModel;
             case AI_PROVIDER_CHATGPT -> ChatGptClient.resolveModel(aiChatGptModel);
@@ -1455,6 +1494,7 @@ public class NekoConfig {
         return switch (provider) {
             case AI_PROVIDER_ANTHROPIC -> AI_ANTHROPIC_DEFAULT_MODEL;
             case AI_PROVIDER_GEMINI -> AI_GEMINI_DEFAULT_MODEL;
+            case AI_PROVIDER_OPENROUTER -> OpenRouter.FREE;
             case AI_PROVIDER_DEVICE -> AiDeviceModel.DEFAULT.id;
             case AI_PROVIDER_AICORE -> AiCoreModel.DEFAULT.id;
             case AI_PROVIDER_CHATGPT -> "";
@@ -1474,6 +1514,10 @@ public class NekoConfig {
             case AI_PROVIDER_GEMINI -> {
                 aiGeminiModel = value;
                 yield "aiGeminiModel";
+            }
+            case AI_PROVIDER_OPENROUTER -> {
+                aiRouterModel = value;
+                yield "aiRouterModel";
             }
             case AI_PROVIDER_DEVICE -> {
                 aiDeviceModel = value;

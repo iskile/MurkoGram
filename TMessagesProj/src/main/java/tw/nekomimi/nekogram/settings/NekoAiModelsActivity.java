@@ -41,13 +41,15 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
     private static final int MIN_CONTEXT = 2048;
     private static final int MAX_CONTEXT = 10000000;
 
-    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_CHATGPT, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
-    private static final int[] DECISIONS = {NekoConfig.AI_DECISIONS_OFF, NekoConfig.AI_DECISIONS_DEVICE, NekoConfig.AI_DECISIONS_JEV, NekoConfig.AI_DECISIONS_GEMINI, NekoConfig.AI_DECISIONS_OPENAI};
+    private static final int[] PROVIDERS = {NekoConfig.AI_PROVIDER_OPENAI, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_CHATGPT, NekoConfig.AI_PROVIDER_OPENROUTER, NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE};
+    private static final int[] DECISIONS = {NekoConfig.AI_DECISIONS_OFF, NekoConfig.AI_DECISIONS_DEVICE, NekoConfig.AI_DECISIONS_JEV, NekoConfig.AI_DECISIONS_GEMINI, NekoConfig.AI_DECISIONS_OPENAI, NekoConfig.AI_DECISIONS_OPENROUTER};
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS, NekoConfig.AI_CHATS_TRANSLATION};
 
     private final int providerRow = rowId++;
     private final int helpEffortRow = rowId++;
     private final int jevKeyRow = rowId++;
+    private final int routerDecisionsRow = rowId++;
+    private final int routerPrivateRow = rowId++;
     private final int decisionsTestRow = rowId++;
     private final int baseUrlRow = rowId++;
     private final int contextRow = rowId++;
@@ -198,6 +200,7 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
                 case NekoConfig.AI_DECISIONS_DEVICE -> used.add(NekoConfig.AI_PROVIDER_DEVICE);
                 case NekoConfig.AI_DECISIONS_GEMINI -> used.add(NekoConfig.AI_PROVIDER_GEMINI);
                 case NekoConfig.AI_DECISIONS_OPENAI -> used.add(NekoConfig.AI_PROVIDER_OPENAI);
+                case NekoConfig.AI_DECISIONS_OPENROUTER -> used.add(NekoConfig.AI_PROVIDER_OPENROUTER);
             }
         }
         return used;
@@ -276,6 +279,7 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
             case NekoConfig.AI_PROVIDER_CHATGPT -> LocaleController.getString(R.string.ChatGptProvider);
             case NekoConfig.AI_PROVIDER_ANTHROPIC -> "Claude (Anthropic)";
             case NekoConfig.AI_PROVIDER_GEMINI -> "Gemini (Google)";
+            case NekoConfig.AI_PROVIDER_OPENROUTER -> "OpenRouter";
             default -> LocaleController.getString(R.string.AiProviderOpenAiCompatible);
         };
     }
@@ -286,6 +290,7 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
             case NekoConfig.AI_DECISIONS_JEV -> DecisionProtocol.Service.JEV.title;
             case NekoConfig.AI_DECISIONS_GEMINI -> DecisionProtocol.Service.GEMINI.title;
             case NekoConfig.AI_DECISIONS_OPENAI -> DecisionProtocol.Service.OPENAI.title;
+            case NekoConfig.AI_DECISIONS_OPENROUTER -> DecisionProtocol.Service.OPENROUTER.title;
             default -> LocaleController.getString(R.string.AiDecisionsOff);
         };
     }
@@ -386,7 +391,17 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
                     items.add(TextSettingsCellFactory.of(voiceModelRow, LocaleController.getString(R.string.AiVoiceModel), NekoConfig.aiOpenAiVoiceModel).slug("aiVoiceModel"));
                 }
             }
-            items.add(UItem.asShadow(LocaleController.getString(provider == NekoConfig.AI_PROVIDER_OPENAI ? R.string.AiProviderAboutOpenAi : R.string.AiProviderAbout)));
+            if (provider == NekoConfig.AI_PROVIDER_OPENROUTER) {
+                if (getUsedDecisions().contains(NekoConfig.AI_DECISIONS_OPENROUTER)) {
+                    items.add(TextSettingsCellFactory.of(routerDecisionsRow, LocaleController.getString(R.string.AiRouterDecisionModel), NekoConfig.aiRouterDecisionModel).slug("aiRouterDecisionModel"));
+                }
+                items.add(UItem.asCheck(routerPrivateRow, LocaleController.getString(R.string.AiRouterPrivate)).slug("aiRouterPrivate").setChecked(NekoConfig.aiRouterPrivate));
+            }
+            items.add(UItem.asShadow(LocaleController.getString(switch (provider) {
+                case NekoConfig.AI_PROVIDER_OPENAI -> R.string.AiProviderAboutOpenAi;
+                case NekoConfig.AI_PROVIDER_OPENROUTER -> R.string.AiProviderAboutOpenRouter;
+                default -> R.string.AiProviderAbout;
+            })));
         }
 
         fillDecisionItems(items);
@@ -597,6 +612,10 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
             showPopup(names, ids.indexOf(ChatGptClient.resolveModel(current)), item, view, i -> save.accept(ids.get(i)));
             return;
         }
+        if (provider == NekoConfig.AI_PROVIDER_OPENROUTER) {
+            presentFragment(new NekoOpenRouterModelsActivity(false, current, listener));
+            return;
+        }
         if (provider != NekoConfig.AI_PROVIDER_DEVICE) {
             showInput(LocaleController.getString(R.string.AiModel), current, NekoConfig.getAiDefaultModel(provider), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false, null, save);
             return;
@@ -714,6 +733,14 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
             showKeyInput(NekoConfig.aiJevKey, NekoConfig::setAiJevKey);
         } else if (id == decisionsTestRow) {
             testDecisions(view);
+        } else if (id == routerDecisionsRow) {
+            presentFragment(new NekoOpenRouterModelsActivity(true, NekoConfig.aiRouterDecisionModel, NekoConfig::setAiRouterDecisionModel));
+        } else if (id == routerPrivateRow) {
+            NekoConfig.setAiRouterPrivate(!NekoConfig.aiRouterPrivate);
+            item.checked = NekoConfig.aiRouterPrivate;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiRouterPrivate);
+            }
         } else if (id == helpEffortRow) {
             showEfforts(item, view, NekoConfig.aiHelpEffort, NekoConfig::setAiHelpEffort);
         } else if (isRow(id, chatsEffortRows, CHATS.length)) {

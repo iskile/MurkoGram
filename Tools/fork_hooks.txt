@@ -427,7 +427,7 @@ TMessagesProj/src/main/java/tw/nekomimi/nekogram/NekoConfig.java
 + public static boolean shareFolders = true;
 + private static final String[] AI_CHATS_KEYS = {"Private", "Groups", "Channels", "Translation"};
 + public static final int[] aiChatsEffort = {AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.LOW.id};
-+ public static String aiSearchLanguages = SearchLanguages.BY_CHANNELS;
++ public static final int[] aiChatsDecisions = {AI_DECISIONS_OFF, AI_DECISIONS_OFF, AI_DECISIONS_OFF};
 + shareFolders = preferences.getBoolean("shareFolders", true);
 + aiOpenAiVoiceModel = preferences.getString("aiOpenAiVoiceModel", AI_OPENAI_DEFAULT_VOICE_MODEL);
 + aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));

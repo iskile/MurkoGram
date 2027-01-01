@@ -34,7 +34,7 @@ public final class AiTranslationQueue {
     public void translate(String key, BooleanSupplier isNeeded, TLRPC.TL_textWithEntities query, TranslateController.PollText poll, String fl, String tl, Translator.TranslateCallBack callback) {
         AndroidUtilities.runOnUIThread(() -> {
             // another model can manage what this one has not
-            String full = AiTranslator.getTarget().key + "|" + tl + "|" + key;
+            String full = AiTranslator.getTarget().setup + "|" + tl + "|" + key;
             if (running.contains(full) || blocked.contains(full)) {
                 return;
             }

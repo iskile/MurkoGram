@@ -1,6 +1,7 @@
 package tw.nekomimi.nekogram.summary;
 
-import android.os.SystemClock;
+import android.app.Activity;
+import android.content.SharedPreferences;
 
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.nl.languageid.LanguageIdentification;
@@ -9,6 +10,7 @@ import com.google.mlkit.nl.languageid.LanguageIdentifier;
 
 import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.UserConfig;
@@ -27,12 +29,9 @@ import tw.nekomimi.nekogram.NekoConfig;
 
 /**
  * Tells in which languages the channels of the user write: from their last posts in the database of the app, with the
- * small model of ML Kit that is a part of it. No text leaves the phone. UI thread.
+ * small model of ML Kit that is a part of it. No text leaves the phone, and only the codes of the languages are kept. UI thread.
  */
 public final class ChannelLanguages {
-
-    private record Known(long until, String answer, List<String> languages) {
-    }
 
     /** @param whole nothing has failed */
     private record Recognized(List<List<String>> channels, boolean whole) {
@@ -51,7 +50,7 @@ public final class ChannelLanguages {
     private static final int MAX_WAIT_SECONDS = 5;
 
     // by the users, for a day
-    private static final Map<Long, Known> known = new HashMap<>();
+    private static final Map<Long, SearchLanguages.Known> known = new HashMap<>();
     // who waits for them
     private static final Map<Long, List<Consumer<List<String>>>> waiting = new HashMap<>();
 
@@ -60,6 +59,27 @@ public final class ChannelLanguages {
 
     static void forgetUser(long user) {
         known.remove(user);
+        // it is 0 when another device has ended the session, so whoever is not here any more is removed
+        var editor = getPreferences().edit();
+        for (var key : getPreferences().getAll().keySet()) {
+            if (key.equals(String.valueOf(user)) || !isHere(key)) {
+                editor.remove(key);
+            }
+        }
+        editor.apply();
+    }
+
+    private static boolean isHere(String user) {
+        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+            if (user.equals(String.valueOf(UserConfig.getInstance(account).getClientUserId()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static SharedPreferences getPreferences() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("channellanguages", Activity.MODE_PRIVATE);
     }
 
     /** The languages of the setting by their codes, the main one first. At once if they are known already. */
@@ -89,9 +109,9 @@ public final class ChannelLanguages {
     public static void find(int account, Consumer<List<String>> next) {
         long user = UserConfig.getInstance(account).getClientUserId();
         String answer = normalize(UnreadSummaryHelper.getLanguageCode());
-        var last = known.get(user);
-        if (last != null && last.answer.equals(answer) && SystemClock.elapsedRealtime() < last.until) {
-            next.accept(last.languages);
+        var last = known.computeIfAbsent(user, key -> SearchLanguages.Known.read(getPreferences().getString(String.valueOf(key), null)));
+        if (last != null && last.isValid(System.currentTimeMillis(), KEEP_MS, answer)) {
+            next.accept(last.languages());
             return;
         }
         var others = waiting.get(user);
@@ -103,9 +123,16 @@ public final class ChannelLanguages {
         loadPosts(account, channels -> new Thread(() -> {
             var recognized = recognize(channels);
             var languages = SearchLanguages.choose(answer, recognized.channels);
-            long keep = recognized.whole && recognized.channels.size() >= SearchLanguages.MIN_CHANNELS ? KEEP_MS : KEEP_SHORT_MS;
+            boolean sure = recognized.whole && recognized.channels.size() >= SearchLanguages.MIN_CHANNELS;
             AndroidUtilities.runOnUIThread(() -> {
-                known.put(user, new Known(SystemClock.elapsedRealtime() + keep, answer, languages));
+                var found = new SearchLanguages.Known(System.currentTimeMillis() + (sure ? KEEP_MS : KEEP_SHORT_MS), answer, languages);
+                boolean isHere = isHere(String.valueOf(user));
+                if (isHere) {
+                    known.put(user, found);
+                }
+                if (sure && isHere) {
+                    getPreferences().edit().putString(String.valueOf(user), found.write()).apply();
+                }
                 for (var one : waiting.remove(user)) {
                     one.accept(languages);
                 }

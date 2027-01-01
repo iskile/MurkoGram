@@ -268,7 +268,8 @@ public final class DailyDigest {
         var seen = new HashSet<String>();
         for (int chats : types) {
             var target = AiClient.getTarget(chats);
-            if (seen.add(target.key)) {
+            // the same model with other fast decisions is another receiver
+            if (seen.add(target.key + "|" + (Decisions.isAllowed(target, 0) ? Decisions.getTitle(target) : ""))) {
                 targets.add(target);
             }
         }
@@ -277,7 +278,7 @@ public final class DailyDigest {
 
     /** AICore answers only the app on the screen. The downloaded model does it instead, also on the phone. Null if there is none. */
     public static AiClient.Target getBackgroundTarget(AiClient.Target target) {
-        return target.provider == NekoConfig.AI_PROVIDER_AICORE ? AiClient.getUnfilteredDeviceTarget() : target;
+        return target.provider == NekoConfig.AI_PROVIDER_AICORE ? AiClient.getUnfilteredDeviceTarget(target.chats) : target;
     }
 
     // --- the time ---

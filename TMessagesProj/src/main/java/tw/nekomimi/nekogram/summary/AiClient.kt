@@ -67,7 +67,6 @@ object AiClient {
         }
     }
 
-    // by Target.key, until the app is closed: how long a question may be, in estimated tokens, and the context the model has
     // a model on the device gets a long chat in parts of about a hundred messages
     private const val DEVICE_PART_TOKENS = 3000
     // of the instructions and the template of a question, about
@@ -81,21 +80,35 @@ object AiClient {
         return (DEVICE_VOLUME_TOKENS[volume] + part - 1) / part
     }
 
+    // by Target.setup, until the app is closed: what a model that has refused an effort has taken instead
+    private val learnedEfforts = ConcurrentHashMap<String, AiEffort>()
+    // by Target.key, until the app is closed: how long a question may be, in estimated tokens, and the context the model has
     private val learnedPrompts = ConcurrentHashMap<String, Int>()
     private val learnedContexts = ConcurrentHashMap<String, Int>()
 
-    /** A provider and its model, as the settings choose them for a type of chats. */
-    class Target internal constructor(@JvmField val provider: Int, @JvmField val model: String) {
+    /**
+     * A provider and its model, as the settings choose them for a type of chats. [chats]: this type, one of
+     * NekoConfig.AI_CHATS_*, or -1.
+     */
+    class Target internal constructor(@JvmField val provider: Int, @JvmField val model: String, @JvmField val chats: Int = -1, effort: AiEffort = AiEffort.DEFAULT) {
 
         /** The messages do not leave the device. */
         @JvmField
         val isDevice = provider == NekoConfig.AI_PROVIDER_DEVICE || provider == NekoConfig.AI_PROVIDER_AICORE
+
+        /** [isDevice], or the server is in the network of the user. */
+        val staysHome: Boolean
+            get() = isDevice || config?.let { it.provider == AiProtocol.Provider.OPENAI && AiProtocol.isLocalHost(AiProtocol.destination(it)) } == true
 
         private val isAiCore = provider == NekoConfig.AI_PROVIDER_AICORE
 
         private val isOpenAi = provider == NekoConfig.AI_PROVIDER_OPENAI
 
         private val isChatGpt = provider == NekoConfig.AI_PROVIDER_CHATGPT
+
+        /** A model on the phone does not think. */
+        @JvmField
+        val effort = if (isDevice) AiEffort.DEFAULT else effort
 
         internal val config: AiProtocol.Config? = when (provider) {
             NekoConfig.AI_PROVIDER_DEVICE, NekoConfig.AI_PROVIDER_AICORE, NekoConfig.AI_PROVIDER_CHATGPT -> null
@@ -108,8 +121,15 @@ object AiClient {
         @JvmField
         val key: String = "$provider|${config?.baseUrl?.trim().orEmpty()}|${model.trim()}"
 
-        /** The same model would answer, and with the same key of the account. */
-        fun isSame(other: Target) = key == other.key && config?.apiKey == other.config?.apiKey
+        /** Changes also when the same model would think longer: for the answers that are kept. */
+        @JvmField
+        val setup: String = if (this.effort == AiEffort.DEFAULT) key else "$key|${this.effort}"
+
+        /** The same model would answer in the same way, and with the same key of the account. */
+        fun isSame(other: Target) = setup == other.setup && config?.apiKey == other.config?.apiKey
+
+        /** For what is not the answer itself: the words of a search, the check of a post. */
+        fun forHelp() = Target(provider, model, chats, AiEffort.byId(NekoConfig.aiHelpEffort))
 
         /** The model on the device or the host the messages are sent to, to show it to the user. */
         val destination: String
@@ -211,9 +231,28 @@ object AiClient {
                 else -> LocaleController.getString(R.string.AiDeviceUnsupported)
             }
 
-        internal fun execute(handle: Task, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false): AiProtocol.Answer {
-            return config?.let { execute(handle, it, system, user, pictures, search && canSearch) } ?: when {
-                isChatGpt -> ChatGptClient.execute(handle, model, system, user, pictures, search)
+        internal fun execute(handle: Task, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false, stable: Int = 0): AiProtocol.Answer {
+            var asked = learnedEfforts[setup] ?: effort
+            while (true) {
+                try {
+                    val answer = execute(handle, asked, system, user, pictures, search, stable)
+                    if (asked != effort) {
+                        learnedEfforts[setup] = asked
+                    }
+                    return answer
+                } catch (e: IOException) {
+                    if (asked == AiEffort.DEFAULT || handle.isCanceled || !isAboutEffort(e)) {
+                        throw e
+                    }
+                    FileLog.e(e)
+                    asked = asked.next()
+                }
+            }
+        }
+
+        private fun execute(handle: Task, effort: AiEffort, system: String, user: String, pictures: List<ByteArray>, search: Boolean, stable: Int): AiProtocol.Answer {
+            return config?.let { execute(handle, it.with(effort), system, user, pictures, search && canSearch, stable) } ?: when {
+                isChatGpt -> ChatGptClient.execute(handle, model, system, user, pictures, search, effort)
                 else -> try {
                     if (isAiCore) {
                         AiCoreClient.execute(handle, AiCoreModel.byId(model), system, user, pictures)
@@ -228,26 +267,36 @@ object AiClient {
         }
     }
 
+    private fun isAboutEffort(error: Throwable?): Boolean = when (error) {
+        null -> false
+        is AiProtocol.TooLongException -> false
+        is AiProtocol.HttpException -> AiEffort.isRefused(error.code, error.message)
+        is ChatGptProtocol.ApiException -> AiEffort.isRefused(error.httpStatus, error.message)
+        else -> isAboutEffort(error.cause)
+    }
+
     /** [chats]: one of NekoConfig.AI_CHATS_*, also the translation. A choice that cannot be used is never replaced by another one. */
     @JvmStatic
     fun getTarget(chats: Int): Target {
         val own = NekoConfig.aiChatsProvider[chats]
+        val effort = AiEffort.byId(NekoConfig.aiChatsEffort[chats])
         if (own == NekoConfig.AI_PROVIDER_SAME) {
-            return Target(NekoConfig.aiProvider, NekoConfig.getAiModel(NekoConfig.aiProvider))
+            return Target(NekoConfig.aiProvider, NekoConfig.getAiModel(NekoConfig.aiProvider), chats, effort)
         }
         val model = NekoConfig.aiChatsModel[chats].ifEmpty { NekoConfig.getAiModel(own) }
-        return Target(own, if (own == NekoConfig.AI_PROVIDER_CHATGPT) ChatGptClient.resolveModel(model) else model)
+        return Target(own, if (own == NekoConfig.AI_PROVIDER_CHATGPT) ChatGptClient.resolveModel(model) else model, chats, effort)
     }
 
     /** The downloaded model for what the filter of AICore blocks: the messages stay on the phone. Null if there is none. */
     @JvmStatic
-    fun getUnfilteredDeviceTarget(): Target? {
+    @JvmOverloads
+    fun getUnfilteredDeviceTarget(chats: Int = -1): Target? {
         if (!AiModelStore.isSupported) {
             return null
         }
         val chosen = AiDeviceModel.byId(NekoConfig.aiDeviceModel)
         val model = (listOf(chosen) + AiDeviceModel.entries).firstOrNull { AiModelStore.isReady(it) } ?: return null
-        return Target(NekoConfig.AI_PROVIDER_DEVICE, model.id)
+        return Target(NekoConfig.AI_PROVIDER_DEVICE, model.id, chats)
     }
 
     /** Blocks until the model has answered. Worker thread. */
@@ -256,22 +305,23 @@ object AiClient {
     fun ask(target: Target, system: String, user: String): AiProtocol.Answer = target.execute(Task(), system, user)
 
     @JvmStatic
-    fun complete(target: Target, system: String, user: String, callback: Callback): Task = complete(target, system, user, emptyList(), callback)
+    fun complete(target: Target, system: String, user: String, callback: Callback): Task = complete(target, system, user, 0, callback)
 
+    /** [stable]: see [AiProtocol.buildRequest]. */
     @JvmStatic
-    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, callback: Callback): Task = complete(target, system, user, pictures, false, callback)
+    fun complete(target: Target, system: String, user: String, stable: Int, callback: Callback): Task = complete(target, system, user, emptyList(), false, stable, callback)
 
     /**
      * [pictures]: JPEG files, no more than [Target.maxPictures]; the error is a [AiProtocol.PicturesException] if they can be the reason of it.
      * [search]: the model may search the web with the search of its provider, where [Target.canSearch]. The user has allowed
      * it: the model writes the queries itself, from what it is given. If the provider refuses the search, the answer comes
-     * without it, see [AiProtocol.Answer.noSearch].
+     * without it, see [AiProtocol.Answer.noSearch]. [stable]: see [AiProtocol.buildRequest].
      */
     @JvmStatic
-    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, search: Boolean, callback: Callback): Task {
+    fun complete(target: Target, system: String, user: String, pictures: List<ByteArray>, search: Boolean, stable: Int, callback: Callback): Task {
         val handle = Task()
         Thread({
-            val result = runCatching { target.execute(handle, system, user, pictures, search) }
+            val result = runCatching { target.execute(handle, system, user, pictures, search, stable) }
             AndroidUtilities.runOnUIThread {
                 if (handle.isCanceled) {
                     return@runOnUIThread
@@ -330,14 +380,14 @@ object AiClient {
         return send(handle, AiProtocol.buildTranscription(config, audio)) { code, body -> AiProtocol.parseTranscription(config.provider, code, body) }
     }
 
-    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>, search: Boolean): AiProtocol.Answer {
+    private fun execute(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>, search: Boolean, stable: Int): AiProtocol.Answer {
         try {
-            var answer = ask(handle, config, system, user, pictures, search, null)
+            var answer = ask(handle, config, system, user, pictures, search, null, stable)
             var blocks = answer.paused
             var turns = 0
             while (turns++ < MAX_PAUSES && !handle.isCanceled) {
                 val sent = blocks ?: break
-                val next = ask(handle, config, system, user, pictures, search, sent)
+                val next = ask(handle, config, system, user, pictures, search, sent, stable)
                 // one message of the model: what it has got so far and what comes now
                 blocks = next.paused?.let { join(sent, it) }
                 answer = next.after(answer)
@@ -348,7 +398,7 @@ object AiClient {
             return answer
         } catch (e: AiProtocol.HttpException) {
             if (search && AiProtocol.canBeAboutSearch(e.code) && !handle.isCanceled) {
-                return execute(handle, config, AiProtocol.withoutWeb(system), user, pictures, false).withoutSearch(e.message)
+                return execute(handle, config, AiProtocol.withoutWeb(system), user, pictures, false, stable).withoutSearch(e.message)
             }
             throw if (pictures.isNotEmpty() && AiProtocol.canBeAboutPictures(e.code)) AiProtocol.PicturesException(e) else e
         }
@@ -362,8 +412,8 @@ object AiClient {
         }
     }
 
-    private fun ask(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>, search: Boolean, paused: JSONArray?): AiProtocol.Answer {
-        return send(handle, AiProtocol.buildRequest(config, system, user, pictures, search, paused)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
+    private fun ask(handle: Task, config: AiProtocol.Config, system: String, user: String, pictures: List<ByteArray>, search: Boolean, paused: JSONArray?, stable: Int): AiProtocol.Answer {
+        return send(handle, AiProtocol.buildRequest(config, system, user, pictures, search, paused, stable)) { code, body -> AiProtocol.parseResponse(config.provider, code, body) }
     }
 
     private fun <T> send(handle: Task, request: Request, parse: (Int, String) -> T): T {

@@ -1259,7 +1259,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         return entry.dialogId == dialogId && (entry.id == about.id || about.grouped_id != 0 && entry.albumId == about.grouped_id);
     }
 
-    /** The input begins with it. @param texts all that the answer can be made of */
+    /** What day it is and when the message was written. @param texts all that the answer can be made of */
     private String getTime(TimeZone timeZone, String question, List<TimeZones.Text> texts) {
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
         var all = new ArrayList<>(texts);
@@ -1302,11 +1302,21 @@ public final class MessageExplainer implements AiWindow.Owner {
             texts.add(new TimeZones.Text(line, written));
         }
         message.time = getTime(timeZone, question.text, texts);
+        // a service reads the same beginning again for less: the next question is about the same article
+        boolean again = message.isArticle() && !searched && !target.isDevice;
+        if (again) {
+            more = "\n\n" + message.time + more;
+            message.time = "";
+        }
         int maxTokens = target.getMaxPromptTokens();
         int chars = MAX_CHARS;
+        int stable;
         String prompt;
         while (true) {
-            prompt = AiPrompts.explained(message, before, chars) + more;
+            prompt = AiPrompts.explained(message, before, chars);
+            // to keep it costs more once, and most articles are only summarized
+            stable = again && question != explanation ? prompt.length() : 0;
+            prompt += more;
             if (target.isDevice) {
                 prompt = SummaryPrompt.basicPlane(prompt);
             }
@@ -1376,7 +1386,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         var asked = target;
         question.locks |= locked;
         int current = generation;
-        aiTask = AiClient.complete(asked, asks, prompt, attached, web, (answer, error) -> {
+        aiTask = AiClient.complete(asked, asks, prompt, attached, web, stable, (answer, error) -> {
             if (current != generation) {
                 return;
             }
@@ -1400,7 +1410,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             }
             if (error instanceof AiCoreClient.BlockedException) {
                 // the downloaded model has no content filter, and the message stays on the phone with it too
-                var other = AiClient.getUnfilteredDeviceTarget();
+                var other = AiClient.getUnfilteredDeviceTarget(target.chats);
                 if (other != null) {
                     target = other;
                     request(question, 0);

@@ -37,6 +37,8 @@ final class GroupReader {
     private final AiClient.Target target;
     private final List<String> systems;
     private final List<String> texts = new ArrayList<>();
+    // how much of every text comes again with the next question, see AiProtocol.buildRequest
+    private final int[] stable;
     private final String[] notes;
     private final GroupQueue queue;
     private final ArrayList<AiClient.Task> tasks = new ArrayList<>();
@@ -54,12 +56,15 @@ final class GroupReader {
      * @param systems of every group
      * @param before  comes before the messages of each
      * @param after   comes after them
+     * @param again   the next question can be about the same messages
      */
-    GroupReader(AiClient.Target target, List<SummaryPrompt.Result> groups, List<String> systems, String before, String after) {
+    GroupReader(AiClient.Target target, List<SummaryPrompt.Result> groups, List<String> systems, String before, String after, boolean again) {
         this.target = target;
         this.groups = groups;
         this.systems = systems;
+        stable = new int[groups.size()];
         for (var group : groups) {
+            stable[texts.size()] = again ? before.length() + group.text.length() : 0;
             texts.add(before + group.text + after);
             group.text = null;
         }
@@ -102,7 +107,7 @@ final class GroupReader {
 
     private void ask(int index, Listener listener) {
         var task = new AiClient.Task[1];
-        task[0] = AiClient.complete(target, systems.get(index), texts.get(index), (answer, error) -> {
+        task[0] = AiClient.complete(target, systems.get(index), texts.get(index), stable[index], (answer, error) -> {
             tasks.remove(task[0]);
             if (error == null && answer != null) {
                 notes[index] = answer.getText();

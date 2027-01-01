@@ -426,7 +426,7 @@ TMessagesProj/src/main/java/tw/nekomimi/nekogram/NekoConfig.java
 + public static final int TRANSCRIBE_GEMINI = 4;
 + public static boolean shareFolders = true;
 + private static final String[] AI_CHATS_KEYS = {"Private", "Groups", "Channels", "Translation"};
-+ public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
++ public static final int[] aiChatsEffort = {AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.LOW.id};
 + public static String aiSearchLanguages = SearchLanguages.BY_CHANNELS;
 + shareFolders = preferences.getBoolean("shareFolders", true);
 + aiOpenAiVoiceModel = preferences.getString("aiOpenAiVoiceModel", AI_OPENAI_DEFAULT_VOICE_MODEL);
@@ -452,7 +452,7 @@ TMessagesProj/src/main/java/tw/nekomimi/nekogram/NekoConfig.java
 + shareFolders = !shareFolders;
 + preferences.edit().putBoolean("shareFolders", shareFolders).apply();
 + preferences.edit().putInt("aiProvider" + AI_CHATS_KEYS[chats], value).remove("aiModel" + AI_CHATS_KEYS[chats]).apply();
-+ preferences.edit().putBoolean("aiSummaryButton", aiSummaryButton).apply();
++ case AI_PROVIDER_CHATGPT -> ChatGptClient.resolveModel(aiChatGptModel);
 + preferences.edit().putBoolean("aiWebSearch", allowed).putBoolean("aiWebSearchAsked", true).apply();
 
 TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/AnalyticsHelper.java
@@ -733,7 +733,7 @@ TMessagesProj/src/main/java/tw/nekomimi/nekogram/translator/Translator.java
 + .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
 + if (PROVIDER_AI.equals(type)) {
 + return AiTranslator.getInstance();
-+ var key = CacheKey.of(query, tl, PROVIDER_AI.equals(NekoConfig.translationProvider) ? AiTranslator.getTarget().key : NekoConfig.translationProvider);
++ var key = CacheKey.of(query, tl, PROVIDER_AI.equals(NekoConfig.translationProvider) ? AiTranslator.getTarget().setup : NekoConfig.translationProvider);
 - var key = CacheKey.of(query, tl, NekoConfig.translationProvider);
 
 TMessagesProj/src/main/res/drawable/ic_launcher_animated.xml

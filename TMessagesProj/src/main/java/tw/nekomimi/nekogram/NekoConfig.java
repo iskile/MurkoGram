@@ -24,6 +24,7 @@ import tw.nekomimi.nekogram.helpers.CloudSettingsHelper;
 import tw.nekomimi.nekogram.helpers.LensHelper;
 import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
+import tw.nekomimi.nekogram.summary.AiEffort;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.summary.Digest;
 import tw.nekomimi.nekogram.summary.SearchLanguages;
@@ -198,8 +199,6 @@ public class NekoConfig {
     public static final int AI_DECISIONS_JEV = 2;
     public static final int AI_DECISIONS_GEMINI = 3;
     public static final int AI_DECISIONS_OPENAI = 4;
-    /** Who answers the questions of {@link tw.nekomimi.nekogram.summary.Decisions}. */
-    public static int aiDecisions = AI_DECISIONS_OFF;
     public static String aiGeminiModel = AI_GEMINI_DEFAULT_MODEL;
     /** Empty: the default one of the account. */
     public static String aiChatGptModel = "";
@@ -210,6 +209,12 @@ public class NekoConfig {
     public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
     // empty: the model of the provider
     public static final String[] aiChatsModel = {"", "", "", ""};
+    /** How long the model thinks, an id of AiEffort. A translation needs little of it. */
+    public static final int[] aiChatsEffort = {AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.LOW.id};
+    /** The same for what is not the answer itself, see AiClient.Target.forHelp. */
+    public static int aiHelpEffort = AiEffort.LOW.id;
+    /** Who answers the questions of {@link tw.nekomimi.nekogram.summary.Decisions}: AI_DECISIONS_*, not for the translation. */
+    public static final int[] aiChatsDecisions = {AI_DECISIONS_OFF, AI_DECISIONS_OFF, AI_DECISIONS_OFF};
     public static String aiSummaryInstructions = "";
     /** The answers add the sums in this currency; empty if they do not. */
     public static String aiCurrency = "UAH";
@@ -363,7 +368,6 @@ public class NekoConfig {
             aiAnthropicModel = preferences.getString("aiAnthropicModel", AI_ANTHROPIC_DEFAULT_MODEL);
             aiGeminiKey = preferences.getString("aiGeminiKey", "");
             aiJevKey = preferences.getString("aiJevKey", "");
-            aiDecisions = preferences.getInt("aiDecisions", AI_DECISIONS_OFF);
             aiGeminiModel = preferences.getString("aiGeminiModel", AI_GEMINI_DEFAULT_MODEL);
             aiChatGptModel = preferences.getString("aiChatGptModel", "");
             aiDeviceModel = preferences.getString("aiDeviceModel", AiDeviceModel.DEFAULT.id);
@@ -372,7 +376,10 @@ public class NekoConfig {
             for (int i = 0; i < AI_CHATS_KEYS.length; i++) {
                 aiChatsProvider[i] = preferences.getInt("aiProvider" + AI_CHATS_KEYS[i], AI_PROVIDER_SAME);
                 aiChatsModel[i] = preferences.getString("aiModel" + AI_CHATS_KEYS[i], "");
+                aiChatsEffort[i] = preferences.getInt("aiEffort" + AI_CHATS_KEYS[i], (i == AI_CHATS_TRANSLATION ? AiEffort.LOW : AiEffort.DEFAULT).id);
             }
+            aiHelpEffort = preferences.getInt("aiEffortHelp", AiEffort.LOW.id);
+            loadAiDecisions();
             aiSummaryInstructions = preferences.getString("aiSummaryInstructions", "");
             aiCurrency = preferences.getString("aiCurrency", "UAH");
             aiSummaryLanguage = preferences.getString("aiSummaryLanguage", "");
@@ -1382,9 +1389,36 @@ public class NekoConfig {
         preferences.edit().putString("aiJevKey", value).apply();
     }
 
-    public static void setAiDecisions(int value) {
-        aiDecisions = value;
-        preferences.edit().putInt("aiDecisions", value).apply();
+    public static void setAiChatsDecisions(int chats, int value) {
+        aiChatsDecisions[chats] = value;
+        preferences.edit().putInt("aiDecisions" + AI_CHATS_KEYS[chats], value).apply();
+    }
+
+    private static void loadAiDecisions() {
+        if (preferences.contains("aiDecisions")) {
+            // there was one choice for all the chats, but those of a model on the phone did not go to a service
+            int old = preferences.getInt("aiDecisions", AI_DECISIONS_OFF);
+            var editor = preferences.edit().remove("aiDecisions");
+            for (int i = 0; i < aiChatsDecisions.length; i++) {
+                int provider = aiChatsProvider[i] == AI_PROVIDER_SAME ? aiProvider : aiChatsProvider[i];
+                boolean isDevice = provider == AI_PROVIDER_DEVICE || provider == AI_PROVIDER_AICORE;
+                editor.putInt("aiDecisions" + AI_CHATS_KEYS[i], isDevice && old != AI_DECISIONS_DEVICE ? AI_DECISIONS_OFF : old);
+            }
+            editor.apply();
+        }
+        for (int i = 0; i < aiChatsDecisions.length; i++) {
+            aiChatsDecisions[i] = preferences.getInt("aiDecisions" + AI_CHATS_KEYS[i], AI_DECISIONS_OFF);
+        }
+    }
+
+    public static void setAiChatsEffort(int chats, int value) {
+        aiChatsEffort[chats] = value;
+        preferences.edit().putInt("aiEffort" + AI_CHATS_KEYS[chats], value).apply();
+    }
+
+    public static void setAiHelpEffort(int value) {
+        aiHelpEffort = value;
+        preferences.edit().putInt("aiEffortHelp", value).apply();
     }
 
     public static void setAiApiKey(int provider, String value) {

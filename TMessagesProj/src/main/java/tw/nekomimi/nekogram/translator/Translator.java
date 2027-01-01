@@ -537,7 +537,7 @@ public class Translator {
 
         @Override
         public TranslationResult call() throws Exception {
-            var key = CacheKey.of(query, tl, PROVIDER_AI.equals(NekoConfig.translationProvider) ? AiTranslator.getTarget().key : NekoConfig.translationProvider);
+            var key = CacheKey.of(query, tl, PROVIDER_AI.equals(NekoConfig.translationProvider) ? AiTranslator.getTarget().setup : NekoConfig.translationProvider);
             var cached = cache.get(key);
             if (cached != null) {
                 return cached;

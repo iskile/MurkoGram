@@ -20,12 +20,15 @@ object AiProtocol {
     enum class Provider { OPENAI, ANTHROPIC, GEMINI }
 
     /** [baseUrl] is used by [Provider.OPENAI] only. */
-    class Config(
+    class Config @JvmOverloads constructor(
         @JvmField val provider: Provider,
         @JvmField val baseUrl: String,
         @JvmField val apiKey: String,
         @JvmField val model: String,
-    )
+        @JvmField val effort: AiEffort = AiEffort.DEFAULT,
+    ) {
+        internal fun with(effort: AiEffort) = Config(provider, baseUrl, apiKey, model, effort)
+    }
 
     /** A page that the search of the provider has found and the answer rests on. */
     class Source(@JvmField val url: String, @JvmField val title: String)
@@ -124,6 +127,8 @@ object AiProtocol {
     private const val ANTHROPIC_VERSION = "2026-10-21"
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
     private const val ANTHROPIC_MAX_TOKENS = 16000
+    // the thoughts count too
+    private const val ANTHROPIC_MAX_TOKENS_HIGH = 32000
     private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
     // the basic search: every model has it, and the model calls it itself, without code that it runs
@@ -154,13 +159,14 @@ object AiProtocol {
 
     /**
      * [pictures]: JPEG files that belong to the question. [search]: the model may search the web with the search of its
-     * provider, see [canSearch]. [paused]: see [Answer.paused].
+     * provider, see [canSearch]. [paused]: see [Answer.paused]. [stable]: so many first characters of [user] come again
+     * with the next question, which makes it cheaper: Anthropic has to be told, the others find it out.
      */
     @JvmStatic
     @JvmOverloads
     @Throws(IOException::class)
     fun buildRequest(
-        config: Config, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false, paused: JSONArray? = null,
+        config: Config, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false, paused: JSONArray? = null, stable: Int = 0,
     ): Request {
         val model = config.model.trim()
         if (model.isEmpty()) {
@@ -169,6 +175,7 @@ object AiProtocol {
         val key = cleanKey(config.apiKey)
         return when (config.provider) {
             Provider.OPENAI -> {
+                val url = openAiUrl(config.baseUrl)
                 val body = JSONObject()
                     .put("model", model)
                     .put(
@@ -178,7 +185,8 @@ object AiProtocol {
                                 JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUrl(it)))
                             }))
                     )
-                val builder = Request.Builder().url(openAiUrl(config.baseUrl))
+                AiEffort.ofOpenAi(config.effort, model, isLocalHost(url.host))?.let { body.put("reasoning_effort", it) }
+                val builder = Request.Builder().url(url)
                 if (key.isNotEmpty()) {
                     builder.header("Authorization", "Bearer $key")
                 }
@@ -186,11 +194,12 @@ object AiProtocol {
             }
 
             Provider.ANTHROPIC -> {
+                val effort = AiEffort.ofAnthropic(config.effort, model)
                 val body = JSONObject()
                     .put("model", model)
-                    .put("max_tokens", ANTHROPIC_MAX_TOKENS)
+                    .put("max_tokens", if (effort != null && config.effort == AiEffort.HIGH) ANTHROPIC_MAX_TOKENS_HIGH else ANTHROPIC_MAX_TOKENS)
                     .put("system", system)
-                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts(user, pictures) {
+                    .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts(user, pictures, stable) {
                         JSONObject().put("type", "image").put(
                             "source", JSONObject().put("type", "base64").put("media_type", PICTURE_TYPE).put("data", it.toByteString().base64())
                         )
@@ -198,6 +207,10 @@ object AiProtocol {
                         // the blocks go back as they came: the results of the searches are in them
                         paused?.let { messages.put(JSONObject().put("role", "assistant").put("content", it)) }
                     })
+                effort?.let { body.put("output_config", JSONObject().put("effort", it)) }
+                if (AiEffort.hasToAskForThoughts(config.effort, model)) {
+                    body.put("thinking", JSONObject().put("type", "adaptive"))
+                }
                 if (search) {
                     body.put("tools", JSONArray().put(JSONObject().put("type", ANTHROPIC_SEARCH).put("name", "web_search").put("max_uses", MAX_SEARCHES)))
                 }
@@ -230,6 +243,9 @@ object AiProtocol {
                                 .put("parts", parts.put(JSONObject().put("text", user)))
                         )
                     )
+                AiEffort.ofGemini(config.effort, model)?.let {
+                    body.put("generationConfig", JSONObject().put("thinkingConfig", JSONObject().put(if (it is Int) "thinkingBudget" else "thinkingLevel", it)))
+                }
                 if (search) {
                     body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                 }
@@ -241,14 +257,18 @@ object AiProtocol {
         }
     }
 
-    /** Only a text without pictures: some compatible servers know nothing else. */
-    private fun parts(text: String, pictures: List<ByteArray>, picture: (ByteArray) -> JSONObject): Any {
-        if (pictures.isEmpty()) {
+    /** Only a text without pictures: some compatible servers know nothing else. [stable]: see [buildRequest]. */
+    private fun parts(text: String, pictures: List<ByteArray>, stable: Int = 0, picture: (ByteArray) -> JSONObject): Any {
+        val isKept = stable in 1 until text.length
+        if (pictures.isEmpty() && !isKept) {
             return text
         }
         val parts = JSONArray()
         pictures.forEach { parts.put(picture(it)) }
-        return parts.put(JSONObject().put("type", "text").put("text", text))
+        if (isKept) {
+            parts.put(JSONObject().put("type", "text").put("text", text.take(stable)).put("cache_control", JSONObject().put("type", "ephemeral")))
+        }
+        return parts.put(JSONObject().put("type", "text").put("text", if (isKept) text.drop(stable) else text))
     }
 
     internal fun dataUrl(picture: ByteArray): String = "data:$PICTURE_TYPE;base64,${picture.toByteString().base64()}"

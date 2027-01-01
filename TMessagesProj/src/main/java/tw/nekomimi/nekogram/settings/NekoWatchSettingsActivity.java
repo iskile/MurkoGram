@@ -492,7 +492,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
             }
             services.add(target.getDestination());
             if (Decisions.isAllowed(target, 0)) {
-                services.add(Decisions.getTitle());
+                services.add(Decisions.getTitle(target));
             }
         }
         return TextUtils.join(", ", services);
@@ -518,7 +518,8 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
         if (service == null) {
             return;
         }
-        var message = new ArrayList<String>();
+        // two types of chats can have the same model
+        var message = new LinkedHashSet<String>();
         message.add(LocaleController.formatString(R.string.AiWatchConfirmCheck, service));
         for (var target : DailyDigest.getTargets()) {
             if (DailyDigest.getBackgroundTarget(target) == null) {

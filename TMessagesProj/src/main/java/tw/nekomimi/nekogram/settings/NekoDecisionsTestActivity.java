@@ -34,6 +34,12 @@ public class NekoDecisionsTestActivity extends BaseNekoSettingsActivity {
     // the newest first
     private final ArrayList<Attempt> attempts = new ArrayList<>();
     private AiClient.Task task;
+    // who is asked: NekoConfig.AI_DECISIONS_*
+    private final int decisions;
+
+    public NekoDecisionsTestActivity(int decisions) {
+        this.decisions = decisions;
+    }
 
     @Override
     public void onFragmentDestroy() {
@@ -48,7 +54,7 @@ public class NekoDecisionsTestActivity extends BaseNekoSettingsActivity {
         items.add(TextDetailSettingsCellFactory.of(textRow, LocaleController.getString(R.string.AiDecisionsTestTextTitle), text));
         items.add(TextDetailSettingsCellFactory.of(questionRow, LocaleController.getString(R.string.AiDecisionsTestQuestionTitle), question));
         items.add(UItem.asButton(checkRow, R.drawable.msg_bot, LocaleController.getString(task == null ? R.string.AiDecisionsTestCheck : R.string.AiDecisionsTestChecking)).accent());
-        items.add(UItem.asShadow(LocaleController.formatString(R.string.AiDecisionsTestAbout, Decisions.getTitle())));
+        items.add(UItem.asShadow(LocaleController.formatString(R.string.AiDecisionsTestAbout, Decisions.getTitle(decisions))));
         if (!attempts.isEmpty()) {
             items.add(UItem.asHeader(LocaleController.getString(R.string.AiDecisionsTestResults)));
             for (int i = 0; i < attempts.size(); i++) {
@@ -76,10 +82,10 @@ public class NekoDecisionsTestActivity extends BaseNekoSettingsActivity {
     }
 
     private void check() {
-        String title = Decisions.getTitle();
+        String title = Decisions.getTitle(decisions);
         String asked = question + "\n" + text;
         long start = SystemClock.elapsedRealtime();
-        task = Decisions.ask(List.of(new Decisions.Item(question, text)), true, (probabilities, error) -> {
+        task = Decisions.ask(decisions, List.of(new Decisions.Item(question, text)), true, (probabilities, error) -> {
             task = null;
             String time = String.format(Locale.getDefault(), "%.1f", (SystemClock.elapsedRealtime() - start) / 1000f);
             String result;

@@ -19,7 +19,8 @@ import kotlin.concurrent.thread
 /**
  * Fast decisions: a question about a text is answered with a probability, without writing an answer. It is a help for the
  * other features: every caller goes on in its usual way when there is no answer.
- * The texts go only to the one that the user has chosen in the settings; the caller keeps the secret chats out.
+ * The texts go only to the one that the user has chosen for this type of chats; [isAllowed] keeps the secret chats out.
+ * [Int] here is one of NekoConfig.AI_DECISIONS_*.
  */
 object Decisions {
 
@@ -51,7 +52,10 @@ object Decisions {
 
     private val httpClient by lazy { AiClient.httpClient.newBuilder().callTimeout(MAX_TIME_MS, TimeUnit.MILLISECONDS).build() }
 
-    private fun getService(): DecisionProtocol.Service? = when (NekoConfig.aiDecisions) {
+    /** Who decides about the chats of this type, as the settings are now. */
+    private fun getChoice(target: AiClient.Target): Int = NekoConfig.aiChatsDecisions.getOrElse(target.chats) { NekoConfig.AI_DECISIONS_OFF }
+
+    private fun getService(decisions: Int): DecisionProtocol.Service? = when (decisions) {
         NekoConfig.AI_DECISIONS_JEV -> DecisionProtocol.Service.JEV
         NekoConfig.AI_DECISIONS_GEMINI -> DecisionProtocol.Service.GEMINI
         NekoConfig.AI_DECISIONS_OPENAI -> DecisionProtocol.Service.OPENAI
@@ -79,58 +83,60 @@ object Decisions {
         return (listOf(chosen) + AiDeviceModel.entries).firstOrNull { AiModelStore.isReady(it) }
     }
 
-    /** The texts do not leave the device. */
+    /** Why it does not work with the present settings, null if it does or if it is switched off. */
     @JvmStatic
-    val isDevice: Boolean
-        get() = NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_DEVICE
-
-    @JvmStatic
-    val isReady: Boolean
-        get() = NekoConfig.aiDecisions != NekoConfig.AI_DECISIONS_OFF && notReadyText == null
-
-    /** Why it does not work with the present settings, null if it does. */
-    @JvmStatic
-    val notReadyText: String?
-        get() {
-            val service = getService()
-            return when {
-                service == null -> if (getDeviceModel() != null) null else LocaleController.getString(R.string.AiDecisionsNoModel)
-                getKey(service).isNotEmpty() -> null
-                service == DecisionProtocol.Service.OPENAI && !isOpenAiServer -> LocaleController.getString(R.string.AiDecisionsOtherServer)
-                else -> LocaleController.formatString(R.string.AiDecisionsNoKey, service.title)
-            }
+    fun getNotReadyText(decisions: Int): String? {
+        val service = getService(decisions)
+        return when {
+            decisions == NekoConfig.AI_DECISIONS_OFF -> null
+            service == null -> if (getDeviceModel() != null) null else LocaleController.getString(R.string.AiDecisionsNoModel)
+            getKey(service).isNotEmpty() -> null
+            service == DecisionProtocol.Service.OPENAI && !isOpenAiServer -> LocaleController.getString(R.string.AiDecisionsOtherServer)
+            else -> LocaleController.formatString(R.string.AiDecisionsNoKey, service.title)
         }
+    }
 
     /** Who answers, to show it to the user. */
     @JvmStatic
-    val title: String
-        get() = getService()?.title ?: getDeviceModel()?.title ?: LocaleController.getString(R.string.AiProviderDevice)
+    fun getTitle(decisions: Int): String = getService(decisions)?.title ?: getDeviceModel()?.title ?: LocaleController.getString(R.string.AiProviderDevice)
+
+    @JvmStatic
+    fun getTitle(target: AiClient.Target): String = getTitle(getChoice(target))
 
     /** How many texts can be judged in a few seconds. */
     @JvmStatic
-    val maxItems: Int
-        get() = if (isDevice) MAX_DEVICE_ITEMS else MAX_ITEMS
+    fun getMaxItems(target: AiClient.Target): Int = if (getChoice(target) == NekoConfig.AI_DECISIONS_DEVICE) MAX_DEVICE_ITEMS else MAX_ITEMS
 
-    /**
-     * Whether the texts of a chat may go to the chosen one: when the user keeps this kind of chats on the device, a service
-     * must not get them from here either. A secret chat never leaves the device.
-     */
+    /** Whether the texts of a chat may go to the one that the user has chosen for its type. A secret chat never leaves the device. */
     @JvmStatic
-    fun isAllowed(target: AiClient.Target, dialogId: Long): Boolean = isReady && (isDevice || !target.isDevice && !DialogObject.isEncryptedDialog(dialogId))
+    fun isAllowed(target: AiClient.Target, dialogId: Long): Boolean {
+        val decisions = getChoice(target)
+        return decisions != NekoConfig.AI_DECISIONS_OFF && getNotReadyText(decisions) == null
+                && (decisions == NekoConfig.AI_DECISIONS_DEVICE || !DialogObject.isEncryptedDialog(dialogId))
+    }
+
+    /** As [isAllowed], for a text with a post of a channel next to a message of this chat: both types have to be of the same one. */
+    @JvmStatic
+    fun isAllowedWithPosts(target: AiClient.Target, dialogId: Long): Boolean =
+        isAllowed(target, dialogId) && getChoice(target) == NekoConfig.aiChatsDecisions[NekoConfig.AI_CHATS_CHANNELS]
+
+    /** After [isAllowed]. */
+    @JvmStatic
+    fun ask(target: AiClient.Target, items: List<Item>, callback: Callback): AiClient.Task = ask(getChoice(target), items, false, callback)
 
     /** [isPatient]: nothing else can be done meanwhile, so a model on the device gets the time that its loading takes. */
     @JvmStatic
-    @JvmOverloads
-    fun ask(items: List<Item>, isPatient: Boolean = false, callback: Callback): AiClient.Task {
+    fun ask(decisions: Int, items: List<Item>, isPatient: Boolean, callback: Callback): AiClient.Task {
         val task = AiClient.Task()
-        val error = notReadyText
-        val service = getService()
+        val error = getNotReadyText(decisions)
+        val service = getService(decisions)
         val key = service?.let { getKey(it) }.orEmpty()
         val model = getDeviceModel()
         Thread({
             val result = runCatching {
                 when {
                     error != null -> throw IOException(error)
+                    decisions == NekoConfig.AI_DECISIONS_OFF -> throw IOException("The decisions are switched off")
                     service != null -> askService(task, service, key, items)
                     else -> AiDeviceClient.decide(task, model!!, AiDevicePrompt.decisionSystem(), items.map { AiDevicePrompt.decisionUser(it.question, shorten(it.text, MAX_DEVICE_CHARS)) },
                         if (isPatient) PATIENT_DEVICE_TIME_MS else MAX_DEVICE_TIME_MS)

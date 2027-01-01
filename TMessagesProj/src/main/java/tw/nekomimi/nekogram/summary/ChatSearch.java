@@ -319,7 +319,7 @@ final class ChatSearch implements MessageSearch {
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
         var system = SearchPlan.system(selfName, maxWords, about != null, channelLanguages);
         var user = SearchPlan.user(title, type, now, TimeZone.getDefault(), names, examples, earlier, question, words);
-        aiTask = AiClient.complete(target, system, user, (answer, error) -> {
+        aiTask = AiClient.complete(target.forHelp(), system, user, (answer, error) -> {
             if (cancelled) {
                 return;
             }
@@ -505,7 +505,7 @@ final class ChatSearch implements MessageSearch {
             next();
             return;
         }
-        var found = SearchPlan.choose(hits.values(), Math.max(maxHits, Decisions.getMaxItems()), plan.getTimes());
+        var found = SearchPlan.choose(hits.values(), Math.max(maxHits, Decisions.getMaxItems(target)), plan.getTimes());
         // the message itself is needed in any case
         var own = new ArrayList<SearchPlan.Hit>();
         found.removeIf(hit -> isAbout(hit.id()) && own.add(hit));
@@ -515,7 +515,7 @@ final class ChatSearch implements MessageSearch {
         var asks = new ArrayList<Integer>();
         // only the caption is known: it can speak for the recording, but not against it
         var unheard = new HashSet<Integer>();
-        for (int i = 0; i < found.size() && i < Decisions.getMaxItems(); i++) {
+        for (int i = 0; i < found.size() && i < Decisions.getMaxItems(target); i++) {
             var message = messages.get(found.get(i).id());
             var object = new MessageObject(account, message, false, false);
             boolean isRecording = object.isVoice() || object.isRoundVideo();
@@ -541,9 +541,9 @@ final class ChatSearch implements MessageSearch {
             next();
             return;
         }
-        int seen = Math.min(found.size(), Decisions.getMaxItems());
+        int seen = Math.min(found.size(), Decisions.getMaxItems(target));
         listener.onProgress(LocaleController.getString(R.string.AiDecisionsChoosing));
-        aiTask = Decisions.ask(items, (probabilities, error) -> {
+        aiTask = Decisions.ask(target, items, (probabilities, error) -> {
             aiTask = null;
             if (probabilities != null) {
                 judged = own;

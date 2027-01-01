@@ -320,7 +320,7 @@ object ChatGptProtocol {
     /** [pictures]: JPEG files that belong to the question. [search]: the model may search the web by itself. */
     @JvmStatic
     @JvmOverloads
-    fun buildRequest(access: String, model: String, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false): Request {
+    fun buildRequest(access: String, model: String, system: String, user: String, pictures: List<ByteArray> = emptyList(), search: Boolean = false, effort: AiEffort = AiEffort.DEFAULT): Request {
         val content: Any = if (pictures.isEmpty()) user else JSONArray().apply {
             pictures.forEach { put(JSONObject().put("type", "input_image").put("image_url", AiProtocol.dataUrl(it))) }
             put(JSONObject().put("type", "input_text").put("text", user))
@@ -332,6 +332,7 @@ object ChatGptProtocol {
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false)
             .put("stream", true)
+        AiEffort.ofOpenAi(effort, model, false)?.let { body.put("reasoning", JSONObject().put("effort", it)) }
         if (search) {
             // only what the search has stored: a message or a page cannot make the service load an address of its choice
             body.put("tools", JSONArray().put(JSONObject().put("type", "web_search").put("external_web_access", false)))

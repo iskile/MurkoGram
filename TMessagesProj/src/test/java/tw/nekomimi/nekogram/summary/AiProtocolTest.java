@@ -564,4 +564,57 @@ public class AiProtocolTest {
         assertEquals(20, busy.with("Wed, 21 Oct 2026 07:28:00 GMT").retry);
         assertEquals(-1, new AiProtocol.HttpException("HTTP 429", 429, -1).with("7").retry);
     }
+
+    // --- how long the model thinks ---
+
+    @Test
+    public void everyProviderGetsTheEffortInItsOwnField() throws Exception {
+        var openAi = body(AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", "k", "gpt-6.1-terra", AiEffort.LOW), "s", "u"));
+        assertEquals("low", openAi.getString("reasoning_effort"));
+        var claude = body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "claude-opus-5-6", AiEffort.LOW), "s", "u"));
+        assertEquals("low", claude.getJSONObject("output_config").getString("effort"));
+        int usual = claude.getInt("max_tokens");
+        // the thoughts are a part of the answer there
+        assertTrue(body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "claude-opus-5-6", AiEffort.HIGH), "s", "u")).getInt("max_tokens") > usual);
+        var thinking = body(AiProtocol.buildRequest(new Config(Provider.GEMINI, "", "k", "gemini-3.5-flash", AiEffort.MEDIUM), "s", "u")).getJSONObject("generationConfig").getJSONObject("thinkingConfig");
+        assertEquals("MEDIUM", thinking.getString("thinkingLevel"));
+        thinking = body(AiProtocol.buildRequest(new Config(Provider.GEMINI, "", "k", "gemini-2.5-flash", AiEffort.MEDIUM), "s", "u")).getJSONObject("generationConfig").getJSONObject("thinkingConfig");
+        assertEquals(8192, thinking.getInt("thinkingBudget"));
+        assertEquals("medium", body(ChatGptProtocol.buildRequest("a", "gpt-6.1-terra", "s", "u", java.util.List.of(), false, AiEffort.MEDIUM)).getJSONObject("reasoning").getString("effort"));
+    }
+
+    @Test
+    public void olderClaudeGetsTheThoughtsToo() throws Exception {
+        var older = body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "claude-opus-4-8", AiEffort.HIGH), "s", "u"));
+        assertEquals("adaptive", older.getJSONObject("thinking").getString("type"));
+        assertFalse(body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "claude-opus-5-6", AiEffort.HIGH), "s", "u")).has("thinking"));
+        // it has no levels, so there are no more thoughts to make room for
+        var oldest = body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "claude-haiku-4-5", AiEffort.HIGH), "s", "u"));
+        assertFalse(oldest.has("output_config"));
+        assertEquals(body(AiProtocol.buildRequest(new Config(Provider.ANTHROPIC, "", "k", "claude-haiku-4-5"), "s", "u")).getInt("max_tokens"), oldest.getInt("max_tokens"));
+    }
+
+    @Test
+    public void nothingAboutTheEffortByDefault() throws Exception {
+        assertFalse(body(AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", "k", "gpt-6.1-terra"), "s", "u")).has("reasoning_effort"));
+        assertFalse(body(AiProtocol.buildRequest(CLAUDE, "s", "u")).has("output_config"));
+        assertFalse(body(AiProtocol.buildRequest(GEMINI, "s", "u")).has("generationConfig"));
+        assertFalse(body(ChatGptProtocol.buildRequest("a", "gpt-6.1-terra", "s", "u")).has("reasoning"));
+    }
+
+    @Test
+    public void whatComesAgainIsKeptByClaude() throws Exception {
+        var content = body(AiProtocol.buildRequest(CLAUDE, "s", "messages\nquestion", java.util.List.of(), false, null, 8)).getJSONArray("messages").getJSONObject(0).getJSONArray("content");
+        assertEquals(2, content.length());
+        assertEquals("messages", content.getJSONObject(0).getString("text"));
+        assertEquals("ephemeral", content.getJSONObject(0).getJSONObject("cache_control").getString("type"));
+        assertEquals("\nquestion", content.getJSONObject(1).getString("text"));
+        assertFalse(content.getJSONObject(1).has("cache_control"));
+        // all of it or nothing: there is nothing to divide
+        for (int stable : new int[]{0, 17, 50}) {
+            assertEquals("messages\nquestion", body(AiProtocol.buildRequest(CLAUDE, "s", "messages\nquestion", java.util.List.of(), false, null, stable)).getJSONArray("messages").getJSONObject(0).getString("content"));
+        }
+        // the others find it out themselves
+        assertEquals("messages\nquestion", body(AiProtocol.buildRequest(new Config(Provider.OPENAI, "https://api.openai.com/v1", "k", "m"), "s", "messages\nquestion", java.util.List.of(), false, null, 8)).getJSONArray("messages").getJSONObject(1).getString("content"));
+    }
 }

@@ -1648,6 +1648,10 @@ public class UnreadSummaryHelper {
         boolean byTopics;
         // the messages do not fit into one question: they are read in groups, and it is asked about the notes; or null
         GroupReader reader;
+        // what day and hour it is, a part of the question
+        private String clock = "";
+        // the next question can be about the same messages
+        private boolean again;
 
         /**
          * @param told  comes before the messages
@@ -1681,9 +1685,21 @@ public class UnreadSummaryHelper {
             }
         }
 
-        /** What is asked, to know the same question again. */
+        Part with(String clock, boolean again) {
+            this.clock = clock;
+            this.again = again;
+            return this;
+        }
+
+        /** What is asked, to know the same question again: also a minute later. */
         String getQuestion() {
-            return system + "\n" + (reader != null ? told + reader.getKey() + after : user);
+            String question = system + "\n" + (reader != null ? told + reader.getKey() + after : user);
+            return clock.isEmpty() ? question : question.replace(clock, "");
+        }
+
+        /** How much of {@link #user} comes again with the next question, see AiProtocol.buildRequest. */
+        int getStable() {
+            return again && reader == null ? told.length() + prompt.text.length() : 0;
         }
 
         /** The same question to another model on the phone, in halves if it is too long for that one. */
@@ -1694,7 +1710,7 @@ public class UnreadSummaryHelper {
                 parts = halve(other, room);
             }
             if (parts.isEmpty()) {
-                parts.add(new Part(other, system, told, after, prompt, chats));
+                parts.add(new Part(other, system, told, after, prompt, chats).with(clock, again));
             }
             for (var part : parts) {
                 part.blockedBy = target;
@@ -1716,7 +1732,7 @@ public class UnreadSummaryHelper {
             var limits = new SummaryPrompt.Limits(Integer.MAX_VALUE, maxTokens, DEVICE_CHATS_PER_PROMPT, 1, true);
             var parts = new ArrayList<Part>();
             for (var half : SummaryPrompt.halve(prompt, chats, TimeZone.getDefault(), limits)) {
-                var part = new Part(target, system, told, after, half, chats);
+                var part = new Part(target, system, told, after, half, chats).with(clock, again);
                 part.byTopics = byTopics;
                 parts.add(part);
             }
@@ -2947,7 +2963,7 @@ public class UnreadSummaryHelper {
                 }
                 source.entries.clear();
                 source.entries.addAll(merged);
-                portion.groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(source);
+                portion.groups.computeIfAbsent(source.target.setup, key -> new ArrayList<>()).add(source);
             }
             if (portion.groups.isEmpty()) {
                 if (failedSources > 0 && lastError != null) {
@@ -3060,14 +3076,14 @@ public class UnreadSummaryHelper {
                 options.stage = MessageGroups.Stage.NOTES;
                 options.continued = !told.isEmpty();
                 options.marked = marked;
-                var part = new Part(target, SummaryPrompt.system(language, selfName, options), before, "", new GroupReader(target, messages, systems, today, ""));
+                var part = new Part(target, SummaryPrompt.system(language, selfName, options), before, "", new GroupReader(target, messages, systems, today, "", false)).with(today, false);
                 part.byTopics = options.byTopics;
                 parts.add(part);
                 return parts;
             }
             for (var prompt : prompts) {
                 if (prompt.chats > 0) {
-                    var part = new Part(target, getPopular(prompt).isEmpty() ? system : systemMarked, before, "", prompt, chats);
+                    var part = new Part(target, getPopular(prompt).isEmpty() ? system : systemMarked, before, "", prompt, chats).with(today, false);
                     part.byTopics = options.byTopics;
                     parts.add(part);
                 }
@@ -3335,7 +3351,7 @@ public class UnreadSummaryHelper {
                         part.reader.again();
                     } else {
                         // the user has switched the groups off
-                        rebuild(part.target.key);
+                        rebuild(part.target.setup);
                     }
                 }
             }
@@ -3367,7 +3383,7 @@ public class UnreadSummaryHelper {
             }
             showProgress(status);
             int currentGeneration = generation;
-            aiTask = AiClient.complete(part.target, part.system, part.user, (answer, error) -> {
+            aiTask = AiClient.complete(part.target, part.system, part.user, part.getStable(), (answer, error) -> {
                 if (currentGeneration == generation) {
                     aiTask = null;
                     addAnswer(current, answer, error, error == null ? 0 : SummaryPrompt.estimateTokens(part.system) + SummaryPrompt.estimateTokens(part.user));
@@ -3439,7 +3455,7 @@ public class UnreadSummaryHelper {
                     && portion.shortened.merge(part.target.key, 1, Integer::sum) <= MAX_SHORTENED) {
                 part.target.learn(tooLong, estimate);
                 limited = part.target;
-                rebuild(part.target.key);
+                rebuild(part.target.setup);
                 // from the beginning: the finished ones keep their answers
                 requestPart(0);
                 return;
@@ -3479,7 +3495,7 @@ public class UnreadSummaryHelper {
          */
         private boolean replaceBlocked(int index) {
             var part = portion.parts.get(index);
-            var other = AiClient.getUnfilteredDeviceTarget();
+            var other = AiClient.getUnfilteredDeviceTarget(portion.parts.get(index).target.chats);
             if (other != null) {
                 portion.parts.remove(index);
                 portion.parts.addAll(index, part.to(other));
@@ -3526,22 +3542,22 @@ public class UnreadSummaryHelper {
         }
 
         /** The questions to a model again, with the limit that it has told. */
-        private void rebuild(String key) {
+        private void rebuild(String setup) {
             int position = 0;
-            while (!portion.parts.get(position).target.key.equals(key)) {
+            while (!portion.parts.get(position).target.setup.equals(setup)) {
                 position++;
             }
             for (int i = portion.parts.size() - 1; i >= position; i--) {
-                if (portion.parts.get(i).target.key.equals(key)) {
+                if (portion.parts.get(i).target.setup.equals(setup)) {
                     portion.parts.remove(i);
                 }
             }
-            portion.parts.addAll(position, buildParts(portion.groups.get(key)));
+            portion.parts.addAll(position, buildParts(portion.groups.get(setup)));
             updateInfo();
         }
 
         private String getCacheKey(Part part) {
-            return account + "|" + part.target.key + "|" + Utilities.SHA256(part.getQuestion());
+            return account + "|" + part.target.setup + "|" + Utilities.SHA256(part.getQuestion());
         }
 
         private boolean fromCache(Part part) {
@@ -4171,7 +4187,7 @@ public class UnreadSummaryHelper {
         private void askAbout(Collection<Source> copies) {
             for (var source : copies) {
                 asking.askedOf.add(source.target.key);
-                asking.groups.computeIfAbsent(source.target.key, key -> new ArrayList<>()).add(source);
+                asking.groups.computeIfAbsent(source.target.setup, key -> new ArrayList<>()).add(source);
             }
             for (var group : asking.groups.values()) {
                 asking.parts.addAll(buildParts(group));
@@ -4190,10 +4206,15 @@ public class UnreadSummaryHelper {
             boolean several = sources.size() > 1 || isAboutChannels();
             var searched = asking.search == null ? AiPrompts.Searched.NONE : isAboutChannels() ? AiPrompts.Searched.POSTS : AiPrompts.Searched.CHAT;
             String system = AiPrompts.question(getLanguage(), selfName, several, personal, searched);
-            String before = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
+            String earlier = AiPrompts.earlier(getAsked(target), target.isDevice ? AiPrompts.MAX_EARLIER_CHARS / 5 : AiPrompts.MAX_EARLIER_CHARS);
+            // a service reads the same beginning again for less, and a small model loses the messages out of sight
+            String before = target.isDevice ? earlier : "";
+            // what a search has found is another thing for every question
+            boolean again = !target.isDevice && asking.search == null;
             String limited = asking.search == null ? "" : AiPrompts.limited(asking.search.getTime(), asking.timed, TimeZone.getDefault());
             var texts = getTexts(group);
-            String after = "\n" + getToday(texts, asking.text, target) + ExchangeRates.describe(asking.text, TimeZones.Text.plain(texts)) + limited + AiPrompts.questionTail(asking.text);
+            String today = getToday(texts, asking.text, target);
+            String after = "\n" + (target.isDevice ? "" : earlier) + today + ExchangeRates.describe(asking.text, TimeZones.Text.plain(texts)) + limited + AiPrompts.questionTail(asking.text);
             if (target.isDevice) {
                 before = SummaryPrompt.basicPlane(before);
                 after = SummaryPrompt.basicPlane(after);
@@ -4211,12 +4232,12 @@ public class UnreadSummaryHelper {
             if (!messages.isEmpty()) {
                 var toGroup = AiPrompts.question(getLanguage(), selfName, several, personal, searched, MessageGroups.Stage.GROUP);
                 parts.add(new Part(target, AiPrompts.question(getLanguage(), selfName, several, personal, searched, MessageGroups.Stage.NOTES), before, after,
-                        new GroupReader(target, messages, Collections.nCopies(messages.size(), toGroup), before, after)));
+                        new GroupReader(target, messages, Collections.nCopies(messages.size(), toGroup), before, after, again)).with(today, false));
                 return parts;
             }
             for (var prompt : SummaryPrompt.buildAll(chats, TimeZone.getDefault(), limits)) {
                 if (prompt.chats > 0) {
-                    parts.add(new Part(target, system, before, after, prompt, chats));
+                    parts.add(new Part(target, system, before, after, prompt, chats).with(today, again));
                 }
             }
             return parts;

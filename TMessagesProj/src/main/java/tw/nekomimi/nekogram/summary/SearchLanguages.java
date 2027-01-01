@@ -26,6 +26,40 @@ public final class SearchLanguages {
     /** The rest of a post is not needed for {@link #getSample}. */
     static final int MAX_POST_CHARS = 600;
 
+    /**
+     * The languages of the channels until the time when they are looked for again, in milliseconds.
+     *
+     * @param answer the language of the answers that they were chosen with
+     */
+    record Known(long until, String answer, List<String> languages) {
+
+        private static final String SEPARATOR = ";";
+
+        /** Not after a change of the language, and not for longer if the clock is set back. */
+        boolean isValid(long now, long longest, String answer) {
+            return now < until && until - now <= longest && this.answer.equals(answer);
+        }
+
+        /** The codes alone, to keep them for the next start of the app. */
+        String write() {
+            return until + SEPARATOR + answer + SEPARATOR + String.join(",", languages);
+        }
+
+        /** Null if it is not what {@link #write} has written. */
+        static Known read(String text) {
+            var parts = text == null ? new String[0] : text.split(SEPARATOR);
+            if (parts.length != 3) {
+                return null;
+            }
+            try {
+                var languages = parse(parts[2]);
+                return languages.isEmpty() ? null : new Known(Long.parseLong(parts[0]), parts[1], languages);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+    }
+
     private SearchLanguages() {
     }
 

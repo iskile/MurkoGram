@@ -454,22 +454,22 @@ object ChatGptClient {
     }
 
     @Throws(IOException::class)
-    internal fun execute(handle: AiClient.Task, model: String, system: String, user: String, pictures: List<ByteArray>, search: Boolean = false): AiProtocol.Answer {
+    internal fun execute(handle: AiClient.Task, model: String, system: String, user: String, pictures: List<ByteArray>, search: Boolean, effort: AiEffort): AiProtocol.Answer {
         try {
             val access = getAccess(null)
             return try {
-                ask(handle, access, model, system, user, pictures, search)
+                ask(handle, access, model, system, user, pictures, search, effort)
             } catch (e: ChatGptProtocol.ApiException) {
                 // the user can have disconnected the app in the settings of ChatGPT: the refresh tells
                 if (e.status != 401) throw e
-                ask(handle, getAccess(access), model, system, user, pictures, search)
+                ask(handle, getAccess(access), model, system, user, pictures, search, effort)
             }
         } catch (e: AiProtocol.TooLongException) {
             throw e
         } catch (e: IOException) {
             if (search && e is ChatGptProtocol.ApiException && isAboutSearch(e) && !handle.isCanceled) {
                 // the plan or the model can be without the search of the web; an error of this try is thrown as it is
-                return execute(handle, model, AiProtocol.withoutWeb(system), user, pictures, false).withoutSearch(describe(e))
+                return execute(handle, model, AiProtocol.withoutWeb(system), user, pictures, false, effort).withoutSearch(describe(e))
             }
             val code = (e as? ChatGptProtocol.ApiException)?.code
             if (code in noPlanCodes) {
@@ -491,8 +491,8 @@ object ChatGptClient {
     // errors that say what is wrong: the same request in another form gets the same one
     private val knownCodes = noPlanCodes + setOf("access_denied", "subscription_sharing_user_not_eligible", "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable", "model_not_found")
 
-    private fun ask(handle: AiClient.Task, access: String, model: String, system: String, user: String, pictures: List<ByteArray>, search: Boolean): AiProtocol.Answer {
-        val call = AiClient.httpClient.newCall(ChatGptProtocol.buildRequest(access, model, system, user, pictures, search))
+    private fun ask(handle: AiClient.Task, access: String, model: String, system: String, user: String, pictures: List<ByteArray>, search: Boolean, effort: AiEffort): AiProtocol.Answer {
+        val call = AiClient.httpClient.newCall(ChatGptProtocol.buildRequest(access, model, system, user, pictures, search, effort))
         start(handle, call)
         call.execute().use { response ->
             if (response.code != 200) {

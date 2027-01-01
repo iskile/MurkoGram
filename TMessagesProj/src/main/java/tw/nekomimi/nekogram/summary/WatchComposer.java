@@ -23,7 +23,7 @@ public final class WatchComposer {
         if (!UnreadSummaryHelper.checkReady(fragment, target)) {
             return null;
         }
-        return AiClient.complete(target, WatchPlan.system(), WatchPlan.user(watch.interest), (answer, error) -> {
+        return AiClient.complete(target.forHelp(), WatchPlan.system(), WatchPlan.user(watch.interest), (answer, error) -> {
             var plan = answer == null ? null : WatchPlan.parse(answer.getText());
             if (plan != null) {
                 plan.apply(watch);

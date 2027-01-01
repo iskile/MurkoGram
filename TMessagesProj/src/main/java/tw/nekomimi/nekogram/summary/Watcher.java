@@ -679,7 +679,7 @@ public final class Watcher {
             items.add(new Decisions.Item(DecisionPrompts.wanted(watch, watch.local.contains(post.dialogId())), DecisionPrompts.post(post.chat(), post.text(), post.words())));
         }
         var task = new AiClient.Task[1];
-        task[0] = Decisions.ask(items, (probabilities, error) -> {
+        task[0] = Decisions.ask(target, items, (probabilities, error) -> {
             var checked = new ArrayList<>(posts);
             var left = new ArrayList<Integer>();
             for (int i = 0; i < posts.size(); i++) {
@@ -714,7 +714,7 @@ public final class Watcher {
             questions.add(new WatchPlan.Post(post.chat(), post.text(), post.words(), watch.local.contains(post.dialogId())));
         }
         String prompt = WatchPlan.checkUser(watch, questions);
-        return AiClient.complete(target, WatchPlan.checkSystem(), target.isDevice ? SummaryPrompt.basicPlane(prompt) : prompt, (answer, error) -> {
+        return AiClient.complete(target.forHelp(), WatchPlan.checkSystem(), target.isDevice ? SummaryPrompt.basicPlane(prompt) : prompt, (answer, error) -> {
             var numbers = answer == null ? null : WatchPlan.parseCheck(answer.getText(), posts.size());
             if (numbers == null) {
                 if (error != null) {
@@ -1480,7 +1480,7 @@ public final class Watcher {
             var others = new ArrayList<WatchPosts.Post>();
             for (var post : left) {
                 var own = getTarget(account, watch, post.dialogId());
-                (Objects.equals(own == null ? null : own.key, target == null ? null : target.key) ? posts : others).add(post);
+                (Objects.equals(own == null ? null : own.chats + own.key, target == null ? null : target.chats + target.key) ? posts : others).add(post);
             }
             task = Watcher.check(watch, target, posts, true, result -> {
                 task = null;

@@ -2,6 +2,7 @@ package tw.nekomimi.nekogram.summary;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -66,5 +67,21 @@ public class SearchLanguagesTest {
         assertEquals("новий міст на подолі відкриють у п'ятницю", sample);
         assertTrue(SearchLanguages.getSample("слово ".repeat(200)).length() <= 200);
         assertFalse(SearchLanguages.getSample("слово ".repeat(200)).isEmpty());
+    }
+
+    @Test
+    public void knownLanguagesAreKeptForTheNextStart() {
+        long day = 24 * 60 * 60 * 1000L;
+        var known = new SearchLanguages.Known(1_000_000 + day, "uk", List.of("uk", "ru"));
+        assertEquals(known, SearchLanguages.Known.read(known.write()));
+        assertTrue(known.isValid(1_000_000, day, "uk"));
+        assertFalse(known.isValid(1_000_000 + day, day, "uk"));
+        // the answers are in another language now
+        assertFalse(known.isValid(1_000_000, day, "en"));
+        // the clock has been set back
+        assertFalse(known.isValid(1_000_000 - day, day, "uk"));
+        for (var text : new String[]{null, "", "1;uk", "x;uk;uk,ru", "1;uk;", "1;uk;ru;3"}) {
+            assertNull(text, SearchLanguages.Known.read(text));
+        }
     }
 }

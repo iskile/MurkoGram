@@ -160,7 +160,7 @@ final class PostsAbout {
             }
             long now = ConnectionsManager.getInstance(account).getCurrentTime();
             var system = SearchPlan.systemForPosts(SearchPlan.getMaxChannelWords(languages.size()), languages, true);
-            aiTask = AiClient.complete(target, system, SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, Collections.emptyList()), (answer, error) -> {
+            aiTask = AiClient.complete(target.forHelp(), system, SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, Collections.emptyList()), (answer, error) -> {
                 if (cancelled) {
                     return;
                 }
@@ -474,12 +474,12 @@ final class PostsAbout {
 
     /** Fast decisions leave out what the words have found by chance: among old posts nearly everything can be. */
     private void judge(List<Post> news, List<Post> past) {
-        if (news.isEmpty() && past.isEmpty() || !Decisions.isAllowed(target, about.dialogId)) {
+        if (news.isEmpty() && past.isEmpty() || !Decisions.isAllowedWithPosts(target, about.dialogId)) {
             deliver(news, past);
             return;
         }
-        var judgedPast = SearchPlan.acrossTime(past, Post::getDate, Decisions.getMaxItems() / 3);
-        var judged = new ArrayList<>(news.subList(0, Math.min(news.size(), Decisions.getMaxItems() - judgedPast.size())));
+        var judgedPast = SearchPlan.acrossTime(past, Post::getDate, Decisions.getMaxItems(target) / 3);
+        var judged = new ArrayList<>(news.subList(0, Math.min(news.size(), Decisions.getMaxItems(target) - judgedPast.size())));
         int count = judged.size();
         judged.addAll(judgedPast);
         String asked = DecisionPrompts.useful(question, String.join(", ", sets), true, !about.selected.isEmpty());
@@ -489,7 +489,7 @@ final class PostsAbout {
             items.add(new Decisions.Item(asked, DecisionPrompts.found(chat == null || chat.title == null ? "" : chat.title, LocaleController.formatDateAudio(post.getDate(), true), post.text, about.text, about.selected)));
         }
         onProgress.accept(LocaleController.getString(R.string.AiDecisionsChoosing));
-        aiTask = Decisions.ask(items, (probabilities, error) -> {
+        aiTask = Decisions.ask(target, items, (probabilities, error) -> {
             aiTask = null;
             if (probabilities == null) {
                 deliver(news, past);

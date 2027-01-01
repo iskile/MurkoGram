@@ -289,7 +289,7 @@ final class PostSearch implements MessageSearch {
         // what the pairs have found has not all been read, so the model may name them
         var tried = getNamed();
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        aiTask = AiClient.complete(target, SearchPlan.systemForPosts(maxWords, languages, false), SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, tried), (answer, error) -> {
+        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false), SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, tried), (answer, error) -> {
             if (cancelled) {
                 return;
             }
@@ -620,7 +620,7 @@ final class PostSearch implements MessageSearch {
             }
             return;
         }
-        boolean fits = countReadable(sorted, post -> post) == sorted.size() && (!canJudge(sorted.size()) || sorted.size() <= Decisions.getMaxItems());
+        boolean fits = countReadable(sorted, post -> post) == sorted.size() && (!canJudge(sorted.size()) || sorted.size() <= Decisions.getMaxItems(target));
         if (parts == null && canSplit() && !fits && plan.getTimes().get(0).after() > 0) {
             // all of it is found, but not all of it can be read or judged
             parts = TimeParts.split(plan.getTimes(), plan.getTimes(), getPresent());
@@ -778,13 +778,13 @@ final class PostSearch implements MessageSearch {
         // two usual words would say that anything with them is looked for
         String asked = DecisionPrompts.useful(question, String.join(", ", getNamed()), false, false);
         var items = new ArrayList<Decisions.Item>();
-        for (var group : groups.subList(0, Math.min(groups.size(), Decisions.getMaxItems()))) {
+        for (var group : groups.subList(0, Math.min(groups.size(), Decisions.getMaxItems(target)))) {
             var post = compared.get(group.get(0));
             var chat = chats.get(-post.dialogId);
             items.add(new Decisions.Item(asked, DecisionPrompts.found(chat == null || chat.title == null ? "" : chat.title, LocaleController.formatDateAudio(post.message.date, true), post.text, null, "")));
         }
         listener.onProgress(LocaleController.getString(R.string.AiDecisionsChoosing));
-        aiTask = Decisions.ask(items, (probabilities, error) -> {
+        aiTask = Decisions.ask(target, items, (probabilities, error) -> {
             aiTask = null;
             if (probabilities == null) {
                 deliver(compared, groups, groups.size());

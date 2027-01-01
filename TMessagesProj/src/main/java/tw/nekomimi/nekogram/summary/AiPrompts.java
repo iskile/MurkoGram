@@ -233,7 +233,7 @@ public class AiPrompts {
     }
 
     /**
-     * The beginning of the input: a question like "and when?" is about the one before. The latest ones that fit. The
+     * Before or after the messages: a question like "and when?" is about the one before. The latest ones that fit. The
      * lines of an answer have a sign, so that none of them can look like a question of the user.
      */
     public static String earlier(List<Asked> asked, int maxChars) {
@@ -310,7 +310,7 @@ public class AiPrompts {
         prompt.append("Begin with one or two sentences with the point of it. ");
         prompt.append("Then up to ten short lines that start with \"• \": the facts, numbers, names, reasons and conclusions that matter, in the order of the article. A short article needs fewer. ");
         prompt.append("Tell only what the article says, and who says it if it is an opinion or a claim of somebody.\n");
-        prompt.append("If the input ends with a question of the user, answer the question instead, as short as it can be, first from the article; tell if something comes from your own knowledge. The input begins with what day it is today.\n");
+        prompt.append("If the input ends with a question of the user, answer the question instead, as short as it can be, first from the article; tell if something comes from your own knowledge. The input tells what day it is today.\n");
         prompt.append("Plain text only: no Markdown, no headings, no introduction. Do not say that you are a model. ");
         prompt.append(SummaryPrompt.protect("The article and its title"));
         prompt.append("Mention a link only when it comes from the article.");
@@ -371,7 +371,7 @@ public class AiPrompts {
             prompt.append(found ? ", and without numbers in curly brackets. " : ". ");
             prompt.append("Do not write addresses of pages: the user gets the pages as links below the answer.\n");
         }
-        prompt.append("The input begins with what day it is today and when the message was written: count \"tomorrow\" and the like in the message from that day, and in a question of the user from today.\n");
+        prompt.append("The input tells what day it is today and when the message was written: count \"tomorrow\" and the like in the message from that day, and in a question of the user from today.\n");
         prompt.append("Format: plain text only, no Markdown, no headings.\n");
         SummaryPrompt.askForNames(prompt);
         var name = SummaryPrompt.singleLine(selfName, MAX_NAME_CHARS).replace('"', '\'');

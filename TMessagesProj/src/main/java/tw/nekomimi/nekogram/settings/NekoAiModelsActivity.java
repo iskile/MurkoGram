@@ -27,6 +27,7 @@ import tw.nekomimi.nekogram.summary.AiClient;
 import tw.nekomimi.nekogram.summary.AiCoreClient;
 import tw.nekomimi.nekogram.summary.AiCoreModel;
 import tw.nekomimi.nekogram.summary.AiDeviceModel;
+import tw.nekomimi.nekogram.summary.AiEffort;
 import tw.nekomimi.nekogram.summary.AiModelStore;
 import tw.nekomimi.nekogram.summary.AiProtocol;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
@@ -45,7 +46,7 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
     private static final int[] CHATS = {NekoConfig.AI_CHATS_PRIVATE, NekoConfig.AI_CHATS_GROUPS, NekoConfig.AI_CHATS_CHANNELS, NekoConfig.AI_CHATS_TRANSLATION};
 
     private final int providerRow = rowId++;
-    private final int decisionsRow = rowId++;
+    private final int helpEffortRow = rowId++;
     private final int jevKeyRow = rowId++;
     private final int decisionsTestRow = rowId++;
     private final int baseUrlRow = rowId++;
@@ -59,6 +60,8 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
     // by type of chats
     private final int chatsProviderRows = nextRows(CHATS.length);
     private final int chatsModelRows = nextRows(CHATS.length);
+    private final int chatsEffortRows = nextRows(CHATS.length);
+    private final int chatsDecisionsRows = nextRows(CHATS.length);
     // by on-device model
     private final int fileRows = nextRows(AiDeviceModel.values().length);
     // by variant of the AICore model
@@ -190,10 +193,23 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
         } else if (NekoConfig.transcribeProvider == NekoConfig.TRANSCRIBE_GEMINI) {
             used.add(NekoConfig.AI_PROVIDER_GEMINI);
         }
-        switch (NekoConfig.aiDecisions) {
-            case NekoConfig.AI_DECISIONS_DEVICE -> used.add(NekoConfig.AI_PROVIDER_DEVICE);
-            case NekoConfig.AI_DECISIONS_GEMINI -> used.add(NekoConfig.AI_PROVIDER_GEMINI);
-            case NekoConfig.AI_DECISIONS_OPENAI -> used.add(NekoConfig.AI_PROVIDER_OPENAI);
+        for (int decisions : getUsedDecisions()) {
+            switch (decisions) {
+                case NekoConfig.AI_DECISIONS_DEVICE -> used.add(NekoConfig.AI_PROVIDER_DEVICE);
+                case NekoConfig.AI_DECISIONS_GEMINI -> used.add(NekoConfig.AI_PROVIDER_GEMINI);
+                case NekoConfig.AI_DECISIONS_OPENAI -> used.add(NekoConfig.AI_PROVIDER_OPENAI);
+            }
+        }
+        return used;
+    }
+
+    /** The ones chosen for a type of chats, without "off". */
+    private static LinkedHashSet<Integer> getUsedDecisions() {
+        var used = new LinkedHashSet<Integer>();
+        for (int decisions : NekoConfig.aiChatsDecisions) {
+            if (decisions != NekoConfig.AI_DECISIONS_OFF) {
+                used.add(decisions);
+            }
         }
         return used;
     }
@@ -206,7 +222,7 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
                 used.add(AiDeviceModel.byId(target.model));
             }
         }
-        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_DEVICE || NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_DEVICE) {
+        if (NekoConfig.aiProvider == NekoConfig.AI_PROVIDER_DEVICE || getUsedDecisions().contains(NekoConfig.AI_DECISIONS_DEVICE)) {
             used.add(AiDeviceModel.byId(NekoConfig.aiDeviceModel));
         }
         return used;
@@ -274,25 +290,51 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
         };
     }
 
+    private static String getEffortName(int effort) {
+        return LocaleController.getString(switch (AiEffort.byId(effort)) {
+            case MINIMAL -> R.string.AiEffortMinimal;
+            case LOW -> R.string.AiEffortLow;
+            case MEDIUM -> R.string.AiEffortMedium;
+            case HIGH -> R.string.AiEffortHigh;
+            default -> R.string.AiEffortDefault;
+        });
+    }
+
+    private void fillChatsItems(ArrayList<UItem> items, int chats) {
+        boolean isTranslation = chats == NekoConfig.AI_CHATS_TRANSLATION;
+        int provider = NekoConfig.aiChatsProvider[chats];
+        var target = AiClient.getTarget(chats);
+        items.add(UItem.asHeader(getChatsName(chats)));
+        items.add(TextSettingsCellFactory.of(chatsProviderRows + chats, LocaleController.getString(R.string.AiChatsMainModel), getProviderName(provider)).slug("aiChatsProvider" + chats));
+        if (provider != NekoConfig.AI_PROVIDER_SAME) {
+            items.add(TextSettingsCellFactory.of(chatsModelRows + chats, LocaleController.getString(R.string.AiModel), getModelName(provider, getChatsModel(chats))).slug("aiChatsModel" + chats));
+        }
+        // a model on the phone does not think
+        if (!target.isDevice) {
+            items.add(TextSettingsCellFactory.of(chatsEffortRows + chats, LocaleController.getString(R.string.AiEffort), getEffortName(NekoConfig.aiChatsEffort[chats])).slug("aiChatsEffort" + chats));
+        }
+        if (isTranslation) {
+            items.add(UItem.asShadow(LocaleController.getString(R.string.AiChatsTranslationAbout)));
+            return;
+        }
+        int decisions = NekoConfig.aiChatsDecisions[chats];
+        items.add(TextSettingsCellFactory.of(chatsDecisionsRows + chats, LocaleController.getString(R.string.AiDecisions), getDecisionsName(decisions)).slug("aiChatsDecisions" + chats));
+        var missing = Decisions.getNotReadyText(decisions);
+        boolean leaves = decisions != NekoConfig.AI_DECISIONS_OFF && decisions != NekoConfig.AI_DECISIONS_DEVICE && target.getStaysHome();
+        items.add(UItem.asShadow(missing != null ? missing : leaves ? LocaleController.formatString(R.string.AiDecisionsLeave, Decisions.getTitle(decisions)) : null));
+    }
+
     private void fillDecisionItems(ArrayList<UItem> items) {
+        var used = getUsedDecisions();
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiDecisions)));
-        items.add(TextSettingsCellFactory.of(decisionsRow, LocaleController.getString(R.string.AiDecisionsProvider), getDecisionsName(NekoConfig.aiDecisions)).slug("aiDecisions"));
-        if (NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_JEV) {
-            items.add(TextSettingsCellFactory.of(jevKeyRow, LocaleController.getString(R.string.AiApiKey), getApiKeyValue(NekoConfig.aiJevKey)).slug("aiJevKey"));
+        if (used.contains(NekoConfig.AI_DECISIONS_JEV)) {
+            items.add(TextSettingsCellFactory.of(jevKeyRow, LocaleController.formatString(R.string.AiApiKeyOf, DecisionProtocol.Service.JEV.title), getApiKeyValue(NekoConfig.aiJevKey)).slug("aiJevKey"));
         }
-        var about = new StringBuilder();
-        if (NekoConfig.aiDecisions != NekoConfig.AI_DECISIONS_OFF) {
+        if (!used.isEmpty()) {
             items.add(TextSettingsCellFactory.of(decisionsTestRow, LocaleController.getString(R.string.AiDecisionsTest), "").slug("aiDecisionsTest"));
-            var missing = Decisions.getNotReadyText();
-            if (missing != null) {
-                about.append(missing).append("\n\n");
-            }
         }
-        about.append(LocaleController.getString(R.string.AiDecisionsAbout));
-        if (NekoConfig.aiDecisions == NekoConfig.AI_DECISIONS_GEMINI) {
-            about.append("\n\n").append(LocaleController.getString(R.string.AiDecisionsGeminiFree));
-        }
-        items.add(UItem.asShadow(about));
+        var about = LocaleController.getString(R.string.AiDecisionsAbout);
+        items.add(UItem.asShadow(used.contains(NekoConfig.AI_DECISIONS_GEMINI) ? about + "\n\n" + LocaleController.getString(R.string.AiDecisionsGeminiFree) : about));
     }
 
     private static CharSequence getApiKeyValue(int provider) {
@@ -309,16 +351,15 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
 
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        items.add(UItem.asHeader(LocaleController.getString(R.string.AiProvider)));
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiChatsAll)));
         items.add(TextSettingsCellFactory.of(providerRow, LocaleController.getString(R.string.AiProvider), getProviderName(NekoConfig.aiProvider)).slug("aiProvider"));
-        for (int chats : CHATS) {
-            int provider = NekoConfig.aiChatsProvider[chats];
-            items.add(TextSettingsCellFactory.of(chatsProviderRows + chats, getChatsName(chats), getProviderName(provider)).slug("aiChatsProvider" + chats));
-            if (provider != NekoConfig.AI_PROVIDER_SAME) {
-                items.add(TextSettingsCellFactory.of(chatsModelRows + chats, LocaleController.formatString(R.string.AiChatsModel, getChatsName(chats)), getModelName(provider, getChatsModel(chats))).slug("aiChatsModel" + chats));
-            }
-        }
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiChatsAbout)));
+        for (int chats : CHATS) {
+            fillChatsItems(items, chats);
+        }
+        items.add(UItem.asHeader(LocaleController.getString(R.string.AiEffortHelp)));
+        items.add(TextSettingsCellFactory.of(helpEffortRow, LocaleController.getString(R.string.AiEffort), getEffortName(NekoConfig.aiHelpEffort)).slug("aiEffortHelp"));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiEffortHelpAbout)));
 
         for (int provider : getUsedProviders()) {
             items.add(UItem.asHeader(getProviderName(provider)));
@@ -482,6 +523,44 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
         });
     }
 
+    private void showEfforts(UItem item, View view, int current, IntConsumer listener) {
+        var names = new ArrayList<CharSequence>();
+        for (var effort : AiEffort.values()) {
+            names.add(getEffortName(effort.id));
+        }
+        showPopup(names, AiEffort.byId(current).ordinal(), item, view, i -> {
+            listener.accept(AiEffort.values()[i].id);
+            listView.adapter.update(true);
+        });
+    }
+
+    private void showDecisions(UItem item, View view, int chats) {
+        var names = new ArrayList<CharSequence>();
+        int current = 0;
+        for (int i = 0; i < DECISIONS.length; i++) {
+            names.add(getDecisionsName(DECISIONS[i]));
+            current = DECISIONS[i] == NekoConfig.aiChatsDecisions[chats] ? i : current;
+        }
+        showPopup(names, current, item, view, i -> {
+            NekoConfig.setAiChatsDecisions(chats, DECISIONS[i]);
+            // the sections of the providers depend on the choice
+            listView.adapter.update(true);
+        });
+    }
+
+    private void testDecisions(View view) {
+        var used = new ArrayList<>(getUsedDecisions());
+        if (used.size() == 1) {
+            presentFragment(new NekoDecisionsTestActivity(used.get(0)));
+            return;
+        }
+        var options = ItemOptions.makeOptions(this, view);
+        for (int decisions : used) {
+            options.add(R.drawable.msg_bot, getDecisionsName(decisions), () -> presentFragment(new NekoDecisionsTestActivity(decisions)));
+        }
+        options.show();
+    }
+
     private void showModels(UItem item, View view, int provider, String current, Consumer<String> listener) {
         Consumer<String> save = value -> {
             listener.accept(value);
@@ -634,19 +713,14 @@ public class NekoAiModelsActivity extends BaseNekoSettingsActivity {
         } else if (id == jevKeyRow) {
             showKeyInput(NekoConfig.aiJevKey, NekoConfig::setAiJevKey);
         } else if (id == decisionsTestRow) {
-            presentFragment(new NekoDecisionsTestActivity());
-        } else if (id == decisionsRow) {
-            var names = new ArrayList<CharSequence>();
-            int current = 0;
-            for (int i = 0; i < DECISIONS.length; i++) {
-                names.add(getDecisionsName(DECISIONS[i]));
-                current = DECISIONS[i] == NekoConfig.aiDecisions ? i : current;
-            }
-            showPopup(names, current, item, view, i -> {
-                NekoConfig.setAiDecisions(DECISIONS[i]);
-                // the sections of the providers depend on the choice
-                listView.adapter.update(true);
-            });
+            testDecisions(view);
+        } else if (id == helpEffortRow) {
+            showEfforts(item, view, NekoConfig.aiHelpEffort, NekoConfig::setAiHelpEffort);
+        } else if (isRow(id, chatsEffortRows, CHATS.length)) {
+            int chats = id - chatsEffortRows;
+            showEfforts(item, view, NekoConfig.aiChatsEffort[chats], effort -> NekoConfig.setAiChatsEffort(chats, effort));
+        } else if (isRow(id, chatsDecisionsRows, CHATS.length)) {
+            showDecisions(item, view, id - chatsDecisionsRows);
         } else if (id == contextRow) {
             showInput(LocaleController.getString(R.string.AiContext), NekoConfig.aiOpenAiContext == 0 ? "" : String.valueOf(NekoConfig.aiOpenAiContext), LocaleController.getString(R.string.AiContextHint), InputType.TYPE_CLASS_NUMBER, false, null, value -> {
                 int context;

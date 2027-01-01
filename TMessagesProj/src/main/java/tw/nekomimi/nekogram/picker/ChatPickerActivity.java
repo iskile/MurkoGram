@@ -40,12 +40,14 @@ import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import tw.nekomimi.nekogram.settings.BaseNekoSettingsActivity;
 
@@ -70,6 +72,8 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
     private final Consumer<LinkedHashSet<Long>> onDone;
     private boolean onlyUnread;
     private boolean required;
+    private Predicate<Long> offered = id -> true;
+    private Predicate<Long> first = id -> false;
 
     private final int unreadRow = rowId++;
     private final int allRow = rowId++;
@@ -105,6 +109,16 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
     /** Opens with only the chats that have something new. */
     public ChatPickerActivity setOnlyUnread() {
         onlyUnread = true;
+        return this;
+    }
+
+    /**
+     * @param offered only these are listed
+     * @param first   these stand before the others
+     */
+    public ChatPickerActivity setOffered(Predicate<Long> offered, Predicate<Long> first) {
+        this.offered = offered;
+        this.first = first;
         return this;
     }
 
@@ -206,7 +220,7 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
     }
 
     private boolean isOffered(MessagesController controller, long id) {
-        if (id == 0 || DialogObject.isEncryptedDialog(id) || DialogObject.isFolderDialogId(id) || controller.isPromoDialog(id, true)) {
+        if (id == 0 || !offered.test(id) || DialogObject.isEncryptedDialog(id) || DialogObject.isFolderDialogId(id) || controller.isPromoDialog(id, true)) {
             return false;
         }
         return id > 0 ? controller.getUser(id) != null : !ChatObject.isNotInChat(controller.getChat(-id));
@@ -232,6 +246,7 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
     /** @param same nothing else is asked for, only the chats have changed */
     private void updateShown(boolean same) {
         var selected = ChatRows.select(rows, before, row -> !dialogs.containsKey(row.id()) || ChatFolders.contains(currentAccount, folder, dialogs.get(row.id())), onlyUnread, query);
+        Collections.sort(selected, (a, b) -> Boolean.compare(first.test(b.id()), first.test(a.id())));
         shown = same && touched ? ChatRows.keep(shown, rows, selected) : selected;
         touched &= same;
     }

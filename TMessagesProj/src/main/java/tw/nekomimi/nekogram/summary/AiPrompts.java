@@ -155,7 +155,7 @@ public class AiPrompts {
         prompt.append("Use only what the messages say, and never guess. Begin with the answer itself; add details only if they help. ");
         prompt.append("If the messages say different things, tell it, and which is the latest. ");
         if (searched == Searched.POSTS) {
-            prompt.append("The posts are found by words in all the channels that the user reads: many have nothing to do with the question, leave them out. ");
+            appendFound(prompt, personal);
             prompt.append("Tell when it was, with the day, and which channel wrote it. What several channels tell is said once, with the numbers of all of them. ");
             prompt.append("When the user asks what has happened or how something went, and it goes on for hours or days, tell it in the order of time, with the days and the hours: how it has begun, what came next and how it stands at the end, from the posts of all the channels together. A question about one fact or about this moment gets its answer and not this story. ");
             prompt.append("If they answer only a part of the question, answer this part and say what is not there. ");
@@ -174,7 +174,9 @@ public class AiPrompts {
         prompt.append(notes ? MessageGroups.ABOUT_NOTES + "\n" : INPUT);
         prompt.append(notes ? MessageGroups.LINKS_OF_NOTES : "End every line of the answer with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: "
                 + "all of them, but ten at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
-        if (personal) {
+        if (personal && searched == Searched.POSTS) {
+            appendMembers(prompt);
+        } else if (personal) {
             if (notes) {
                 SummaryPrompt.describeUserInNotes(prompt, selfName);
             } else {
@@ -190,6 +192,20 @@ public class AiPrompts {
         return prompt.toString();
     }
 
+    private static void appendFound(StringBuilder prompt, boolean groups) {
+        prompt.append(groups ? "The messages are found by words in the channels and in the groups of the user, those of the groups with what was written around them" : "The posts are found by words in all the channels that the user reads");
+        prompt.append(": many have nothing to do with the question, leave them out. ");
+    }
+
+    /** See {@link GroupSearch}. */
+    private static void appendMembers(StringBuilder prompt) {
+        prompt.append("In the groups people talk with each other. Their members have numbers instead of names, like \"").append(MEMBER).append("3\": in one group the same number is the same person. ").append("\"").append(SummaryPrompt.USER).append("\" is the user. Do not write these numbers, say how many people it was. ");
+        prompt.append("What a member says can be wrong or old: tell in which group it was and on which day. When people advise something, such as a doctor, a shop or a taxi, name each of them once, with how many different members advise it, and tell it if somebody warns against it; begin with what the most of them advise, then the latest. ");
+        prompt.append("Write a phone number only as a message has it, digit by digit.\n");
+    }
+
+    static final String MEMBER = "member ";
+
     private static final String INPUT = "Input format: every message is one line \"[time] {number} sender (reply to someone): text\", "
             + "the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, "
             + "lines \"[time] * ...\" are events such as someone joining.\n";
@@ -201,7 +217,7 @@ public class AiPrompts {
         prompt.append("Write the notes in ").append(getLanguage(language)).append(".\n");
         prompt.append("Note everything in your part that helps to answer the question, even a bit of it: facts with the day and the hour, names, places and amounts, as the messages tell them. Never guess. ");
         if (searched == Searched.POSTS) {
-            prompt.append("The posts are found by words in all the channels that the user reads: many have nothing to do with the question, leave them out. ");
+            appendFound(prompt, personal);
             prompt.append("What several channels tell is noted once, with the numbers of all of them. ");
             prompt.append("If the question is how many times something was, note every such event in a line of its own, with the day, the hours of its beginning and its end, and the place. ");
             prompt.append("If it names nothing certain, such as what is going on, note the main things, with their hours and with the channels that write about them. ");
@@ -213,7 +229,9 @@ public class AiPrompts {
         prompt.append("Format: plain text only, no Markdown. Short lines that start with \"• \", in the order of time.\n");
         prompt.append(INPUT);
         prompt.append(MessageGroups.LINKS_OF_GROUP);
-        if (personal) {
+        if (personal && searched == Searched.POSTS) {
+            appendMembers(prompt);
+        } else if (personal) {
             SummaryPrompt.describeUser(prompt, selfName, "in the notes");
             SummaryPrompt.askForNames(prompt);
         }

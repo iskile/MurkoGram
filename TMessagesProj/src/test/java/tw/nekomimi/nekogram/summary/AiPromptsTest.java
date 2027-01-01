@@ -413,4 +413,15 @@ public class AiPromptsTest {
         assertTrue(AiPrompts.question("Ukrainian", "", true, false, AiPrompts.Searched.POSTS, MessageGroups.Stage.GROUP).contains("note every such event"));
         assertFalse(AiPrompts.question("Ukrainian", "", false, true, AiPrompts.Searched.CHAT).contains("count the events"));
     }
+
+    @Test
+    public void membersOfGroupsHaveNoNames() {
+        for (var stage : MessageGroups.Stage.values()) {
+            var system = AiPrompts.question("Ukrainian", "Taras", true, true, AiPrompts.Searched.POSTS, stage);
+            assertTrue(system, system.contains("like \"member 3\"") && system.contains("in the groups of the user"));
+            assertFalse(system, system.contains("Taras") || system.contains("[[Ann]]"));
+            assertFalse(AiPrompts.question("Ukrainian", "Taras", true, false, AiPrompts.Searched.POSTS, stage).contains("member 3"));
+            assertFalse(AiPrompts.question("Ukrainian", "Taras", true, true, AiPrompts.Searched.CHAT, stage).contains("member 3"));
+        }
+    }
 }

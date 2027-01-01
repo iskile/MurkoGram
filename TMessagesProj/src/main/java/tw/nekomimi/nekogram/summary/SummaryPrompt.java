@@ -52,7 +52,7 @@ public class SummaryPrompt {
     /** See {@link #halve}. */
     private static final int MIN_HALF_MESSAGES = 5;
     /** The sender of the user's own messages. */
-    private static final String USER = "THE USER";
+    static final String USER = "THE USER";
     /** Stands for the user in the lists of people with one name. */
     private static final long USER_ID = Long.MIN_VALUE;
 
@@ -64,6 +64,8 @@ public class SummaryPrompt {
         /** Tells apart people with the same name, 0 if unknown. */
         public long senderId;
         public String sender;
+        /** What a model gets instead of the name of somebody who writes in a group and does not know about it; null if it gets the name. */
+        public String alias;
         /** What the sender is called in the prompt, see {@link People}. */
         public String name;
         /** Written by the user. Names do not tell it: another member can have the same one. */
@@ -98,6 +100,10 @@ public class SummaryPrompt {
         /** Stands out, see {@link PopularPosts}. */
         public boolean popular;
 
+        String getSender() {
+            return alias == null ? sender : alias;
+        }
+
         public int getFirstId() {
             return albumFirstId == 0 ? id : Math.min(id, albumFirstId);
         }
@@ -110,6 +116,7 @@ public class SummaryPrompt {
             copy.replyToId = replyToId;
             copy.senderId = senderId;
             copy.sender = sender;
+            copy.alias = alias;
             copy.own = own;
             copy.toUser = toUser;
             copy.body = body;
@@ -184,7 +191,7 @@ public class SummaryPrompt {
                 var cleaned = new HashMap<String, String>();
                 for (var entry : sorted) {
                     if (!entry.own) {
-                        getName(cleaned.computeIfAbsent(entry.sender, SummaryPrompt::cleanName), entry.senderId, names);
+                        getName(cleaned.computeIfAbsent(entry.getSender(), SummaryPrompt::cleanName), entry.senderId, names);
                     }
                 }
             }
@@ -713,7 +720,7 @@ public class SummaryPrompt {
             var cleaned = new HashMap<String, String>();
             var section = new Section(chat);
             for (var entry : entries) {
-                var sender = entry.own ? USER : getName(cleaned.computeIfAbsent(entry.sender, SummaryPrompt::cleanName), entry.senderId, names);
+                var sender = entry.own ? USER : getName(cleaned.computeIfAbsent(entry.getSender(), SummaryPrompt::cleanName), entry.senderId, names);
                 var line = new StringBuilder();
                 line.append('[').append(timeFormat.format(new Date(entry.date * 1000L))).append("] ");
                 if (entry.number > 0) {

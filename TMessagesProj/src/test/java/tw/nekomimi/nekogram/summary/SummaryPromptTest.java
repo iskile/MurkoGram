@@ -790,4 +790,23 @@ public class SummaryPromptTest {
         options.stage = MessageGroups.Stage.NOTES;
         assertFalse(SummaryPrompt.system("Ukrainian", "Ann", options).contains("have no number"));
     }
+
+    @Test
+    public void modelGetsTheAliasInsteadOfTheName() {
+        var asked = entry(1, 100, "Ann Smith", "who knows a taxi?");
+        asked.alias = "member 1";
+        asked.senderId = 5;
+        var reply = entry(2, 200, "Bob Brown", "050 123 45 67", 1);
+        reply.alias = "member 2";
+        reply.senderId = 6;
+        var chat = new Chat("Town", "group", List.of(asked, reply), "Ann Smith");
+        SummaryPrompt.setNumbers(List.of(chat));
+        var text = SummaryPrompt.build(List.of(chat), UTC, 10000).text;
+        assertTrue(text, text.contains("{1} member 1: who knows a taxi?"));
+        assertTrue(text, text.contains("{2} member 2 (reply to member 1): 050 123 45 67"));
+        assertFalse(text, text.contains("Smith") || text.contains("Brown"));
+        // the list of the messages in the app still has it
+        assertEquals("Bob Brown", reply.copy().sender);
+        assertEquals("member 2", reply.copy().alias);
+    }
 }

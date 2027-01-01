@@ -631,4 +631,16 @@ public class SearchPlanTest {
         assertTrue(user, user.endsWith("=== The question of the user ===\nЧому тривога?"));
         assertFalse(SearchPlan.userForPosts(DAY, UTC, "", "", "Чому тривога?", List.of()).contains("The town of"));
     }
+
+    @Test
+    public void groupsAreSearchedForSingleWords() {
+        var plan = SearchPlan.parse("WORDS: таксі Вінниця; такси\nGROUPS: таксі; такси Винница, **трансфер**; таксі\nLATEST: now", "Яке таксі?", List.of(), List.of(), UTC);
+        assertEquals(List.of("таксі", "такси", "трансфер"), plan.groups);
+        assertEquals(List.of("таксі Вінниця", "такси"), plan.words);
+        assertEquals(List.of(), SearchPlan.parse("WORDS: -\nGROUPS: -\nLATEST: now", "Що зараз?", List.of(), List.of(), UTC).groups);
+        var system = SearchPlan.systemForPosts(10, List.of("Ukrainian"), false, true);
+        assertTrue(system, system.contains("six lines") && system.contains("\nGROUPS: up to 6 single words") && system.contains("By turns in Ukrainian and Russian"));
+        assertTrue(SearchPlan.systemForPosts(10, List.of("Polish"), false, true).contains(" In Polish, without"));
+        assertFalse(SearchPlan.systemForPosts(10, List.of("Ukrainian"), false).contains("GROUPS"));
+    }
 }

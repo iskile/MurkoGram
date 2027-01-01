@@ -96,6 +96,7 @@ public class UnreadSummaryHelper {
 
     // a small model mixes up the chats when there are many of them in one prompt
     private static final int DEVICE_CHATS_PER_PROMPT = 8;
+    private static final int MAX_GROUP_TITLES = 3;
     // how many questions of a summary are asked again in halves: AICore limits the number of questions
     private static final int MAX_HALVED = 8;
     // the marks of the turns that the model's template adds
@@ -529,7 +530,12 @@ public class UnreadSummaryHelper {
         new Job(fragment, getQuestionsKey(dialogId, topicId), sources, title, KIND_QUESTIONS, false).openQuestions();
     }
 
-    /** Finds posts in all the channels by a description. */
+    /** What {@link #askChannels} is called. */
+    static int getFindTitle() {
+        return NekoConfig.aiSearchGroups ? R.string.AiFindGroups : R.string.AiFindPosts;
+    }
+
+    /** Finds posts in all the channels by a description, and what is told about it in the groups. */
     public static void askChannels(BaseFragment fragment) {
         if (!isShown(fragment)) {
             return;
@@ -541,7 +547,7 @@ public class UnreadSummaryHelper {
         if (!checkReady(fragment, target)) {
             return;
         }
-        var title = LocaleController.getString(R.string.AiFindPostsSubtitle);
+        var title = LocaleController.getString(NekoConfig.aiSearchGroups ? R.string.AiFindGroupsSubtitle : R.string.AiFindPostsSubtitle);
         new Job(fragment, getQuestionsKey(ALL_CHANNELS, 0), getChannels(target, title), title, KIND_QUESTIONS, false).openQuestions();
     }
 
@@ -1584,7 +1590,7 @@ public class UnreadSummaryHelper {
         return count;
     }
 
-    private static int getReplyToId(TLRPC.Message message) {
+    static int getReplyToId(TLRPC.Message message) {
         var reply = message.reply_to;
         if (reply == null || reply.reply_to_peer_id != null) {
             // an id from another chat can match a message of this one
@@ -1836,6 +1842,10 @@ public class UnreadSummaryHelper {
         Map<Integer, Integer> ranks = Collections.emptyMap();
         // what the models have got in all the rounds of the search
         private int read;
+        // the messages of the groups apart, and the groups that they are from
+        private int groupsCount;
+        private int groupsRead;
+        final Set<String> groupTitles = new LinkedHashSet<>();
         private int readFrom;
         private int readTo;
 
@@ -1871,6 +1881,8 @@ public class UnreadSummaryHelper {
 
         /** At the end of a round. */
         void addRead() {
+            groupsRead += groupsCount;
+            groupsCount = 0;
             if (count > 0) {
                 readFrom = read == 0 ? super.from : Math.min(readFrom, super.from);
                 readTo = Math.max(readTo, to);
@@ -2348,7 +2360,7 @@ public class UnreadSummaryHelper {
         }
 
         private int getHeading() {
-            return kind != KIND_QUESTIONS ? R.string.AiSummary : isAboutChannels() ? R.string.AiFindPosts : sources.get(0).topicId != 0 ? R.string.AiAskTopic : R.string.AiAskChat;
+            return kind != KIND_QUESTIONS ? R.string.AiSummary : isAboutChannels() ? getFindTitle() : sources.get(0).topicId != 0 ? R.string.AiAskTopic : R.string.AiAskChat;
         }
 
         /** The questions are not about one chat. */
@@ -3167,6 +3179,12 @@ public class UnreadSummaryHelper {
             for (var part : portion.parts) {
                 included.addAll(part.prompt.included);
             }
+            int inGroups = included.size();
+            if (asking != null) {
+                // these are told apart: the number of the posts is of all that is found
+                included.removeIf(entry -> entry.alias != null);
+                inGroups -= included.size();
+            }
             portion.from = Integer.MAX_VALUE;
             portion.to = 0;
             for (var entry : included) {
@@ -3175,6 +3193,14 @@ public class UnreadSummaryHelper {
             }
             if (asking != null) {
                 asking.count = included.size();
+                asking.groupsCount = inGroups;
+                for (var sources : asking.groups.values()) {
+                    for (var source : sources) {
+                        if (!"channel".equals(source.type) && isAboutChannels()) {
+                            asking.groupTitles.add(source.title);
+                        }
+                    }
+                }
                 return;
             }
             portion.count = 0;
@@ -3453,6 +3479,19 @@ public class UnreadSummaryHelper {
             });
         }
 
+        /** Where a phone number of the answer can come from. */
+        private List<String> getKnownTexts(Part part) {
+            var texts = new ArrayList<String>();
+            texts.add(asking.text);
+            for (var entry : part.prompt.included) {
+                texts.add(entry.body);
+            }
+            for (var asked : getAsked(part.target)) {
+                texts.add(asked.answer());
+            }
+            return texts;
+        }
+
         /** Nothing has been found, or nobody knows what is in the rest: then only the rest is read by another try. */
         private void setNoAnswer(Part part) {
             if (part.reader == null || part.reader.isWhole()) {
@@ -3506,6 +3545,9 @@ public class UnreadSummaryHelper {
                     text = part.reader.check(text);
                 }
                 part.answer = SummaryPrompt.nameUser(part.target.isDevice ? SummaryPrompt.nameSigns(text, part.prompt.included) : text, selfName);
+                if (asking != null && asking.search != null && isAboutChannels()) {
+                    part.answer = PhoneNumbers.hideUnknown(part.answer, getKnownTexts(part), LocaleController.getString(R.string.AiFindGroupsNoPhone));
+                }
                 part.cut = answer.getCut() || part.reader != null && part.reader.isCut();
                 if (!part.cut && (part.reader == null || part.reader.isWhole())) {
                     // a cut answer is not cached: asking again can give the whole one
@@ -4049,6 +4091,10 @@ public class UnreadSummaryHelper {
             boolean channels = isAboutChannels();
             var view = window.getView();
             appendGray(text, period != null ? LocaleController.formatString(R.string.AiAskPeriodInfo, PeriodPicker.describe(period)) : LocaleController.getString(channels ? R.string.AiFindPostsInfo : sources.get(0).topicId != 0 ? R.string.AiAskTopicInfo : R.string.AiAskChatInfo));
+            if (channels && NekoConfig.aiSearchGroups) {
+                text.append("\n\n");
+                appendGray(text, LocaleController.getString(R.string.AiFindGroupsInfo));
+            }
             for (int example : channels ? new int[]{R.string.AiAskChatNews, R.string.AiFindPostsWhen, R.string.AiFindPostsSaid}
                     : new int[]{R.string.AiAskChatNews, R.string.AiAskChatSaid, R.string.AiAskChatDecided, R.string.AiAskChatWho}) {
                 text.append("\n\n");
@@ -4107,6 +4153,12 @@ public class UnreadSummaryHelper {
             if (question.timed) {
                 question.search.ignoreTime();
             }
+            if (question.search instanceof PostSearch posts && NekoConfig.aiSearchGroups) {
+                var groups = AiClient.getTarget(NekoConfig.AI_CHATS_GROUPS);
+                if (groups.isReady()) {
+                    posts.withGroups(groups);
+                }
+            }
             if (kind == KIND_QUESTIONS) {
                 // the window can be closed before the answer
                 keep();
@@ -4119,14 +4171,20 @@ public class UnreadSummaryHelper {
             kept.put(getKey(account, key), this);
         }
 
-        /** The posts of the channels become lines for a model: every channel is a chat of its own. */
+        /** The posts of the channels become lines for a model: every channel is a chat of its own, and so is every group. */
         private void readPosts(AiClient.Target target, TLRPC.messages_Messages found, Consumer<ArrayList<Source>> next) {
             var controller = MessagesController.getInstance(account);
             var channels = new LinkedHashMap<Long, Source>();
             var results = new HashMap<Long, TLRPC.messages_Messages>();
+            // the app may not know a group yet that has been silent for long
+            controller.putUsers(found.users, false);
+            controller.putChats(found.chats, false);
             for (var message : found.messages) {
                 long dialogId = MessageObject.getDialogId(message);
-                channels.computeIfAbsent(dialogId, id -> new Source(target, id, 0, getDialogTitle(controller, id), getDialogType(controller, id), 0, 1, 0, false));
+                channels.computeIfAbsent(dialogId, id -> {
+                    String type = getDialogType(controller, id);
+                    return new Source("channel".equals(type) ? target : AiClient.getTarget(NekoConfig.AI_CHATS_GROUPS), id, 0, getDialogTitle(controller, id), type, 0, 1, 0, false);
+                });
                 results.computeIfAbsent(dialogId, id -> {
                     var result = new TLRPC.TL_messages_messages();
                     result.users = found.users;
@@ -4145,6 +4203,9 @@ public class UnreadSummaryHelper {
                         FileLog.e(e);
                     }
                     Collections.sort(page.entries, (a, b) -> Integer.compare(a.id, b.id));
+                    if (!"channel".equals(source.type)) {
+                        hideNames(page.entries);
+                    }
                     pages.put(source.dialogId, page);
                 }
                 AndroidUtilities.runOnUIThread(() -> {
@@ -4172,6 +4233,15 @@ public class UnreadSummaryHelper {
                     next.accept(read);
                 });
             });
+        }
+
+        /** Those who write in a group have not agreed to be read by a model: it only has to know who is the same person. */
+        private static void hideNames(List<SummaryPrompt.Entry> entries) {
+            var members = new HashMap<Long, String>();
+            entries.removeIf(entry -> entry.service);
+            for (var entry : entries) {
+                entry.alias = members.computeIfAbsent(entry.senderId, id -> AiPrompts.MEMBER + (members.size() + 1));
+            }
         }
 
         /** The messages become lines for a model. */
@@ -4361,6 +4431,12 @@ public class UnreadSummaryHelper {
             return asked;
         }
 
+        private static String describeGroups(Question question) {
+            var titles = new ArrayList<>(question.groupTitles);
+            String names = TextUtils.join(", ", titles.subList(0, Math.min(MAX_GROUP_TITLES, titles.size())));
+            return LocaleController.formatString(titles.size() > MAX_GROUP_TITLES ? R.string.AiFindGroupsReadMore : R.string.AiFindGroupsRead, question.groupsRead, names, titles.size() - MAX_GROUP_TITLES);
+        }
+
         private void showAnswer() {
             var question = asking;
             if (question.search != null) {
@@ -4379,9 +4455,19 @@ public class UnreadSummaryHelper {
                 if (question.read > 0 && question.search.getCount() != null) {
                     addNote(describeRead(question.read, question.search.getCount(), question.readFrom, question.readTo));
                 }
+                if (question.groupsRead > 0) {
+                    addNote(describeGroups(question));
+                }
                 String searched = question.search.describe();
                 if (!searched.isEmpty()) {
                     addNote(LocaleController.formatString(R.string.AiAskSearched, searched));
+                }
+                if (question.search instanceof PostSearch posts) {
+                    if (posts.describeGroups() != null) {
+                        addNote(LocaleController.formatString(question.groupsRead > 0 ? R.string.AiFindGroupsSearched : R.string.AiFindGroupsNothing, posts.describeGroups()));
+                    } else if (NekoConfig.aiSearchGroups && !AiClient.getTarget(NekoConfig.AI_CHATS_GROUPS).isReady()) {
+                        addNote(LocaleController.getString(R.string.AiFindGroupsNoModel));
+                    }
                 }
                 if (question.search.isCut()) {
                     addNote(LocaleController.getString(R.string.AiAskChannelsWait));

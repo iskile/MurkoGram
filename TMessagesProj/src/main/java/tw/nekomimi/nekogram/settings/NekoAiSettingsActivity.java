@@ -4,6 +4,7 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.View;
 
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.ui.Cells.TextCheckCell;
@@ -12,12 +13,16 @@ import org.telegram.ui.Components.UniversalAdapter;
 
 import java.util.ArrayList;
 import java.util.Currency;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.picker.ChatPickerActivity;
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.ExchangeRates;
+import tw.nekomimi.nekogram.summary.GroupSearch;
 import tw.nekomimi.nekogram.summary.MessageGroups;
+import tw.nekomimi.nekogram.summary.SearchGroups;
 import tw.nekomimi.nekogram.summary.SummaryPrompt;
 import tw.nekomimi.nekogram.summary.Watcher;
 
@@ -47,6 +52,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int currencyRow = rowId++;
     private final int skipOwnRow = rowId++;
     private final int townRow = rowId++;
+    private final int searchGroupsRow = rowId++;
+    private final int chooseGroupsRow = rowId++;
 
     @Override
     public void onResume() {
@@ -59,6 +66,40 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
     private static String getCount(int count) {
         return count == 0 ? LocaleController.getString(R.string.AiListEmpty) : String.valueOf(count);
+    }
+
+    /** @param on only the ones that the search may read */
+    private LinkedHashSet<Long> getGroups(boolean on) {
+        var allowed = NekoConfig.getAiSearchGroups(getUserConfig().getClientUserId());
+        var groups = new LinkedHashSet<Long>();
+        for (var dialog : new ArrayList<>(getMessagesController().getAllDialogs())) {
+            var chat = dialog.id < 0 ? getMessagesController().getChat(-dialog.id) : null;
+            if (on ? GroupSearch.canRead(currentAccount, allowed, dialog.id, chat) : GroupSearch.isGroup(chat)) {
+                groups.add(dialog.id);
+            }
+        }
+        return groups;
+    }
+
+    private void chooseGroups() {
+        var controller = getMessagesController();
+        // a group that comes into the list later has not been left out by the user
+        var offered = getGroups(false);
+        String town = SearchGroups.getStem(NekoConfig.aiTown);
+        presentFragment(new ChatPickerActivity(LocaleController.getString(R.string.AiSearchGroupsChoose), getGroups(true), marked -> {
+            offered.addAll(marked);
+            var open = new LinkedHashSet<Long>();
+            for (long id : offered) {
+                if (ChatObject.isPublic(controller.getChat(-id))) {
+                    open.add(id);
+                }
+            }
+            long user = getUserConfig().getClientUserId();
+            NekoConfig.setAiSearchGroups(user, SearchGroups.choose(NekoConfig.getAiSearchGroups(user), marked, offered, open));
+        }).setOffered(id -> id < 0 && GroupSearch.isGroup(controller.getChat(-id)), id -> {
+            var chat = controller.getChat(-id);
+            return chat != null && SearchGroups.isOfTown(chat.title, town);
+        }));
     }
 
     private static CharSequence getTownValue() {
@@ -104,6 +145,12 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         int volume = NekoConfig.aiSummaryVolume;
         int groups = NekoConfig.aiSummaryGroups ? MessageGroups.MAX : 1;
         items.add(UItem.asShadow(LocaleController.formatString(R.string.AiAskChannelsAbout, SummaryPrompt.VOLUME_POSTS[volume] * groups, SummaryPrompt.VOLUME_DIGEST_POSTS[volume] * groups, SummaryPrompt.VOLUME_POSTS_ABOUT[volume])));
+
+        items.add(UItem.asCheck(searchGroupsRow, LocaleController.getString(R.string.AiSearchGroups)).slug("aiSearchGroups").setChecked(NekoConfig.aiSearchGroups));
+        if (NekoConfig.aiSearchGroups) {
+            items.add(TextSettingsCellFactory.of(chooseGroupsRow, LocaleController.getString(R.string.AiSearchGroupsChoose), getCount(getGroups(true).size())).slug("aiSearchGroupsChoose"));
+        }
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiSearchGroupsAbout)));
 
         items.add(TextSettingsCellFactory.of(townRow, LocaleController.getString(R.string.AiTown), getTownValue()).slug("aiTown"));
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiTownAbout)));
@@ -169,6 +216,15 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipOwn);
             }
+        } else if (id == searchGroupsRow) {
+            NekoConfig.toggleAiSearchGroups();
+            item.checked = NekoConfig.aiSearchGroups;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiSearchGroups);
+            }
+            listView.adapter.update(true);
+        } else if (id == chooseGroupsRow) {
+            chooseGroups();
         } else if (id == townRow) {
             showInput(LocaleController.getString(R.string.AiTown), NekoConfig.aiTown, LocaleController.getString(R.string.AiTownHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false, null, value -> {
                 NekoConfig.setAiTown(value);

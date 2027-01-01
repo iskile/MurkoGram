@@ -33,7 +33,10 @@ final class EntryJson {
                 .put("topicId", entry.topicId)
                 .put("context", entry.context)
                 .put("number", entry.number)
-                .put("popular", entry.popular);
+                .put("popular", entry.popular)
+                .put("aside", entry.aside)
+                // null is left out
+                .put("alias", entry.alias);
     }
 
     static SummaryPrompt.Entry read(JSONObject json) throws JSONException {
@@ -59,6 +62,8 @@ final class EntryJson {
         entry.context = json.getBoolean("context");
         entry.number = json.getInt("number");
         entry.popular = json.getBoolean("popular");
+        entry.aside = json.optBoolean("aside");
+        entry.alias = json.has("alias") ? json.getString("alias") : null;
         return entry;
     }
 }

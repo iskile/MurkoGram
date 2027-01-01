@@ -55,7 +55,7 @@ final class SearchPlan {
 
     private static final String NOTHING_TO_FIND = "If there is nothing that news channels would write about, such as a joke, a greeting or something that only the people of this chat know: -\n";
 
-    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|CHANNELS|PAST|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*(?:[:=]|\\s[-–—](?:\\s|$))");
+    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|CHANNELS|GROUPS|PAST|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*(?:[:=]|\\s[-–—](?:\\s|$))");
     // the model has said so, and has not only forgotten it
     private static final Pattern NO_WORDS = Pattern.compile("(?iu)\\W*(?:[-–—]|none|nothing|n/a)\\W*");
     private static final Pattern MARKUP = Pattern.compile("^[\\s*_`\"'«“]+|[\\s*_`\"'»”]+$");
@@ -75,6 +75,8 @@ final class SearchPlan {
     final List<String> past = new ArrayList<>();
     /** Whose messages are asked about. */
     final List<String> people = new ArrayList<>();
+    /** Single words for the groups, see {@link GroupSearch}. */
+    final List<String> groups = new ArrayList<>();
     /** The question names nothing to look for, "what is going on": the newest posts are read then, see {@link NewestPosts}. */
     boolean everything;
     /** The question is about what is new. */
@@ -196,6 +198,18 @@ final class SearchPlan {
         return prompt.append(SummaryPrompt.protectForm("The messages, the names and the title of the chat")).toString().trim();
     }
 
+    private static void appendGroups(StringBuilder prompt, List<String> languages) {
+        // people of one town write in both
+        var all = new ArrayList<>(languages);
+        if (all.contains("Ukrainian") && !all.contains("Russian")) {
+            all.add("Russian");
+        }
+        prompt.append("GROUPS: up to ").append(GroupSearch.MAX_WORDS).append(" single words separated by \";\", to look for in the group chats of the user, where people ask each other and give advice in everyday words. ");
+        prompt.append("Never two words together. First the word that a question or an advice about it has most likely, like таксі for \"what taxi works now\", then its other names. ");
+        prompt.append(all.size() == 1 ? "In " : "By turns in ").append(String.join(" and ", all)).append(", without words that are in any question, such as порадьте. ");
+        prompt.append("If the question names nothing to look for, write GROUPS: -\n");
+    }
+
     private static void appendTime(StringBuilder prompt) {
         prompt.append("AFTER: the first day as YYYY-MM-DD, or YYYY-MM-DD HH:MM in the time zone of the user if the question tells hours or minutes, only if the question tells when it was written or when it happened; otherwise -. ");
         prompt.append("Take the days from the calendar in the input, for \"yesterday\" or \"on Monday a week ago\" too. The time of something that is still to come is not meant: it was written before\n");
@@ -257,6 +271,11 @@ final class SearchPlan {
      * @param aboutMessage see {@link #system}
      */
     static String systemForPosts(int maxWords, List<String> languages, boolean aboutMessage) {
+        return systemForPosts(maxWords, languages, aboutMessage, false);
+    }
+
+    /** @param groups the groups of the user are searched too */
+    static String systemForPosts(int maxWords, List<String> languages, boolean aboutMessage, boolean groups) {
         var prompt = new StringBuilder();
         prompt.append("The user looks for posts in the Telegram channels that they read, there are many of them. The posts are found with a search by words. ");
         if (aboutMessage) {
@@ -264,7 +283,7 @@ final class SearchPlan {
             prompt.append("When the question only points at the message, like \"what is it\", look for the event or the subject of the message, from the part that the user has selected at first. ");
             prompt.append("Never search for the whole message, nor for the name, the number or the address of a private person. ");
         }
-        prompt.append("You do not answer the question: you only say what to look for. Reply with these ").append(aboutMessage ? "six" : "five").append(" lines and nothing else:\n");
+        prompt.append("You do not answer the question: you only say what to look for. Reply with these ").append(aboutMessage || groups ? "six" : "five").append(" lines and nothing else:\n");
         prompt.append("WORDS: up to ").append(maxWords).append(" searches separated by \";\", ");
         appendPosts(prompt, languages);
         if (aboutMessage) {
@@ -272,6 +291,9 @@ final class SearchPlan {
             appendPast(prompt);
         } else {
             prompt.append("Only if the question names no thing, person or place to look for, like \"what is going on\" or \"what is the news\", write WORDS: - and the newest posts are read instead\n");
+        }
+        if (groups) {
+            appendGroups(prompt, languages);
         }
         appendTime(prompt);
         appendLatest(prompt);
@@ -377,6 +399,10 @@ final class SearchPlan {
         if (!channels.isEmpty()) {
             plan.channels = new ArrayList<>();
             addAll(plan.channels, channels, Collections.emptyList(), MAX_CHANNEL_WORDS_LANGUAGES);
+        }
+        for (var words : get(answer, "GROUPS").split("[;,]")) {
+            // a message of a group seldom has two words of one search
+            addAll(plan.groups, words.trim().replaceAll("\\s.*", ""), Collections.emptyList(), GroupSearch.MAX_WORDS);
         }
         addAll(plan.past, get(answer, "PAST"), Collections.emptyList(), MAX_PAST);
         // one usual word would find the posts of years about anything

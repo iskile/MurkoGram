@@ -93,6 +93,7 @@ final class PostSearch implements MessageSearch {
     private static final int FEW = 5;
     private static final int MAX_MAIN_WORDS = 3;
     private static final int SHORT_NOW = 3 * 60 * 60;
+    private static final double GROUPS_PART = 0.35;
 
     private final int account;
     private final AiClient.Target target;
@@ -146,6 +147,11 @@ final class PostSearch implements MessageSearch {
     // when they were read, 0 if they were not
     private int newestRound;
     private int mainWordsRound;
+    // who reads the groups, null if they are not searched
+    private AiClient.Target groupTarget;
+    private GroupSearch groupSearch;
+    private final LinkedHashSet<String> groupWords = new LinkedHashSet<>();
+    private boolean groupsRefused;
     private int round;
     private int answered;
     private String lastError;
@@ -185,6 +191,21 @@ final class PostSearch implements MessageSearch {
         return this;
     }
 
+    /**
+     * The groups of the user are searched too, see {@link GroupSearch}.
+     *
+     * @param target who reads them: what people write there goes only to the model that is chosen for groups
+     */
+    PostSearch withGroups(AiClient.Target target) {
+        groupTarget = target;
+        return this;
+    }
+
+    /** What has been looked for in the groups, null if they have not been searched. */
+    String describeGroups() {
+        return groupWords.isEmpty() ? null : String.join(", ", groupWords);
+    }
+
     /** The best ones first, or the newest ones if the time has parts. */
     List<Post> getPosts() {
         if (parts == null) {
@@ -198,7 +219,7 @@ final class PostSearch implements MessageSearch {
 
     @Override
     public boolean isBusy() {
-        return !cancelled && (requestToken != 0 || aiTask != null || newest != null || preparing || comparing);
+        return !cancelled && (requestToken != 0 || aiTask != null || newest != null || groupSearch != null || preparing || comparing);
     }
 
     @Override
@@ -208,7 +229,7 @@ final class PostSearch implements MessageSearch {
 
     @Override
     public boolean isCut() {
-        return refused;
+        return refused || groupsRefused;
     }
 
     @Override
@@ -276,6 +297,10 @@ final class PostSearch implements MessageSearch {
             newest.cancel();
             newest = null;
         }
+        if (groupSearch != null) {
+            groupSearch.cancel();
+            groupSearch = null;
+        }
     }
 
     @Override
@@ -301,7 +326,7 @@ final class PostSearch implements MessageSearch {
         // what the pairs have found has not all been read, so the model may name them
         var tried = getNamed();
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false), SearchPlan.userForPosts(now, TimeZone.getDefault(), digest ? "" : NekoConfig.aiTown, earlier, question, tried), (answer, error) -> {
+        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false, groupTarget != null), SearchPlan.userForPosts(now, TimeZone.getDefault(), digest ? "" : NekoConfig.aiTown, earlier, question, tried), (answer, error) -> {
             if (cancelled) {
                 return;
             }
@@ -570,8 +595,14 @@ final class PostSearch implements MessageSearch {
 
     /** One search in all the channels, the newest posts first. Telegram never makes it wait: too many of them fail at once. */
     static int request(int account, String words, SearchPlan.Range time, int limit, RequestDelegate callback) {
+        return ConnectionsManager.getInstance(account).sendRequest(createRequest(true, words, time, limit), (response, error) -> AndroidUtilities.runOnUIThread(() -> callback.run(response, error)), ConnectionsManager.RequestFlagDoNotWaitFloodWait);
+    }
+
+    /** @param channels or all the groups */
+    static TLRPC.TL_messages_searchGlobal createRequest(boolean channels, String words, SearchPlan.Range time, int limit) {
         var request = new TLRPC.TL_messages_searchGlobal();
-        request.broadcasts_only = true;
+        request.broadcasts_only = channels;
+        request.groups_only = !channels;
         request.q = words;
         request.filter = new TLRPC.TL_inputMessagesFilterEmpty();
         // only what is later than this comes, and posts are often planned for a full hour
@@ -579,7 +610,7 @@ final class PostSearch implements MessageSearch {
         request.max_date = time.before();
         request.offset_peer = new TLRPC.TL_inputPeerEmpty();
         request.limit = limit;
-        return ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> callback.run(response, error)), ConnectionsManager.RequestFlagDoNotWaitFloodWait);
+        return request;
     }
 
     /** There have been too many searches: the next ones would fail too. */
@@ -685,14 +716,7 @@ final class PostSearch implements MessageSearch {
         }
         more |= TimeParts.hasMore(cuts, plan.getTimes());
         if (found.isEmpty()) {
-            // without the fewer words it would most likely not be refused now, so what the round before has given is not lost
-            if (lastError != null && (answered == 0 || refused) && (digest || !fewerRefused)) {
-                listener.onFailed(null, lastError);
-            } else if (canGoOn()) {
-                find();
-            } else {
-                listener.onFound(new TLRPC.TL_messages_messages(), Collections.emptyMap());
-            }
+            deliver(new TLRPC.TL_messages_messages());
             return;
         }
         boolean fits = countReadable(sorted, post -> post) == sorted.size() && (!canJudge(sorted.size()) || sorted.size() <= Decisions.getMaxItems(target));
@@ -902,8 +926,10 @@ final class PostSearch implements MessageSearch {
 
     /** What can be read for one question. */
     private final class Room {
-        private final int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8 * requests);
-        private final int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6 * requests);
+        // the groups need some of it if the same model reads them
+        private final double left = groupTarget != null && groupTarget.setup.equals(target.setup) ? 1 - GROUPS_PART : 1;
+        private final int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8 * requests * left);
+        private final int maxTokens = target.getMaxPromptTokens() == 0 ? Integer.MAX_VALUE : (int) (target.getMaxPromptTokens() * 0.6 * requests * left);
         private final PostPlaces places = new PostPlaces(maxPosts * requests);
         private final HashSet<Long> channels = new HashSet<>();
         private int chars;
@@ -989,6 +1015,58 @@ final class PostSearch implements MessageSearch {
         }
         result.users.addAll(users.values());
         result.chats.addAll(chats.values());
-        listener.onFound(result, Collections.emptyMap());
+        deliver(result);
+    }
+
+    /** With what the groups know about it. */
+    private void deliver(TLRPC.messages_Messages result) {
+        var words = groupTarget == null || refused || fewerRefused ? Collections.<String>emptyList() : getGroupWords();
+        if (words.isEmpty()) {
+            end(result);
+            return;
+        }
+        groupWords.addAll(words);
+        boolean same = groupTarget.setup.equals(target.setup);
+        int groupRequests = same ? requests : 1;
+        int maxChars = (int) (SummaryPrompt.VOLUME_CHARS[NekoConfig.aiSummaryVolume] * 0.8 * groupRequests * (same ? GROUPS_PART : 1));
+        int maxTokens = (int) (groupTarget.getMaxPromptTokens() * 0.6 * groupRequests * (same ? GROUPS_PART : 1));
+        groupSearch = new GroupSearch(account, groupTarget.isDevice, maxChars, maxTokens, message -> !given.contains(new Key(MessageObject.getDialogId(message), message.id)), new GroupSearch.Listener() {
+            @Override
+            public void onProgress(String status) {
+                listener.onProgress(status);
+            }
+
+            @Override
+            public void onEnd(TLRPC.messages_Messages messages, boolean isRefused) {
+                groupSearch = null;
+                groupsRefused |= isRefused;
+                result.messages.addAll(messages.messages);
+                result.users.addAll(messages.users);
+                result.chats.addAll(messages.chats);
+                end(result);
+            }
+        });
+        groupSearch.find(words, plan.getTimes());
+    }
+
+    private List<String> getGroupWords() {
+        if (plan.everything) {
+            return Collections.emptyList();
+        }
+        var some = new ArrayList<>(plan.groups);
+        some.removeAll(groupWords);
+        // a small model can forget them
+        return some.isEmpty() && plan.groups.isEmpty() ? FewerWords.getMain(getNamed(), groupWords, MAX_MAIN_WORDS) : some;
+    }
+
+    private void end(TLRPC.messages_Messages result) {
+        // without the fewer words it would most likely not be refused now, so what the round before has given is not lost
+        if (result.messages.isEmpty() && lastError != null && (answered == 0 || refused) && (digest || !fewerRefused)) {
+            listener.onFailed(null, lastError);
+        } else if (result.messages.isEmpty() && canGoOn()) {
+            find();
+        } else {
+            listener.onFound(result, Collections.emptyMap());
+        }
     }
 }

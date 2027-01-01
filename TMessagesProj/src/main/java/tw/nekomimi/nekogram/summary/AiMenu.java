@@ -26,7 +26,7 @@ public final class AiMenu {
         add(menu, page, color, R.drawable.ai_summary, R.string.AiSummaryUnread, unread);
         add(menu, page, color, R.drawable.msg_calendar2, R.string.AiSummaryPeriod, period);
         add(menu, page, color, R.drawable.msg_select, R.string.AiSummaryChosen, () -> UnreadSummaryHelper.chooseDialogs(fragment));
-        add(menu, page, color, R.drawable.msg_search, R.string.AiFindPosts, () -> UnreadSummaryHelper.askChannels(fragment));
+        add(menu, page, color, R.drawable.msg_search, UnreadSummaryHelper.getFindTitle(), () -> UnreadSummaryHelper.askChannels(fragment));
         menu.setSwipebackGravity(true, false);
         menu.add(R.drawable.ai_summary, LocaleController.getString(R.string.AiSettings), () -> menu.openSwipeback(page));
         menu.getLast().setRightIcon(R.drawable.msg_arrowright);

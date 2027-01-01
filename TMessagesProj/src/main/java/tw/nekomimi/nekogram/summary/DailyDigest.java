@@ -236,6 +236,7 @@ public final class DailyDigest {
             UnreadSummaryHelper.forgetUser(user);
             MessageExplainer.forgetUser(user);
             NekoConfig.setAiSummaryChats(user, Collections.emptySet());
+            NekoConfig.setAiSearchGroups(user, null);
             for (var digest : new ArrayList<>(getAll())) {
                 if (digest.user == user) {
                     delete(digest);

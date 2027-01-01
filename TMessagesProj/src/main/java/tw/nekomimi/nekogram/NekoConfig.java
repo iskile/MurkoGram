@@ -28,6 +28,7 @@ import tw.nekomimi.nekogram.summary.AiEffort;
 import tw.nekomimi.nekogram.summary.ChatGptClient;
 import tw.nekomimi.nekogram.summary.Digest;
 import tw.nekomimi.nekogram.summary.OpenRouter;
+import tw.nekomimi.nekogram.summary.SearchGroups;
 import tw.nekomimi.nekogram.summary.SearchLanguages;
 import tw.nekomimi.nekogram.translator.Translator;
 import tw.nekomimi.nekogram.translator.TranslatorApps;
@@ -260,6 +261,8 @@ public class NekoConfig {
     public static boolean aiSummarySkipAds = true;
     // the messages of the user are only the context of the replies to them
     public static boolean aiSummarySkipOwn = true;
+    // "Find in channels" reads the groups too, which ones: getAiSearchGroups
+    public static boolean aiSearchGroups = true;
     // for questions to the channels that name no place, empty if the user has not named any
     public static String aiTown = "";
     public static boolean aiSummaryGroups = true;
@@ -431,6 +434,7 @@ public class NekoConfig {
             aiSummarySkipAds = preferences.getBoolean("aiSummarySkipAds", true);
             aiSummarySkipOwn = preferences.getBoolean("aiSummarySkipOwn", true);
             aiTown = preferences.getString("aiTown", "");
+            aiSearchGroups = preferences.getBoolean("aiSearchGroups", true);
             aiSummaryGroups = preferences.getBoolean("aiSummaryGroups", true);
             aiSummaryByTopics = preferences.getBoolean("aiSummaryByTopics", true);
             aiSummaryVoices = preferences.getBoolean("aiSummaryVoices", true);
@@ -1605,6 +1609,24 @@ public class NekoConfig {
     public static void toggleAiSummarySkipOwn() {
         aiSummarySkipOwn = !aiSummarySkipOwn;
         preferences.edit().putBoolean("aiSummarySkipOwn", aiSummarySkipOwn).apply();
+    }
+
+    public static void toggleAiSearchGroups() {
+        aiSearchGroups = !aiSearchGroups;
+        preferences.edit().putBoolean("aiSearchGroups", aiSearchGroups).apply();
+    }
+
+    public static SearchGroups getAiSearchGroups(long user) {
+        return SearchGroups.read(preferences.getString("aiSearchGroups" + user, ""));
+    }
+
+    /** @param groups null to forget them */
+    public static void setAiSearchGroups(long user, SearchGroups groups) {
+        if (groups == null) {
+            preferences.edit().remove("aiSearchGroups" + user).apply();
+        } else {
+            preferences.edit().putString("aiSearchGroups" + user, groups.write()).apply();
+        }
     }
 
     public static void setAiTown(String value) {

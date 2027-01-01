@@ -323,6 +323,14 @@ final class PostSearch implements MessageSearch {
             listener.onFailed(null, pause);
             return;
         }
+        if (plan != null && plan.everything) {
+            // no words have been tried, so the model would only be asked the same once more
+            plan.limitAgain(NEW_SECONDS, getPresent());
+            // they are of the last day only
+            parts = null;
+            searchNext();
+            return;
+        }
         listener.onProgress(LocaleController.getString(R.string.AiAskPlanning));
         preparing = true;
         ChannelLanguages.getNames(account, languages -> {
@@ -361,8 +369,7 @@ final class PostSearch implements MessageSearch {
             if (plan.everything) {
                 // some of them can be there, if it has not understood what the question is about
                 plan.words.clear();
-                // in vain, so further back
-                plan.limitTo(round == 1 ? DAY : NEW_SECONDS, (int) now);
+                plan.limitTo(DAY, (int) now);
             } else if (plan.words.isEmpty() && words.isEmpty()) {
                 plan.addWordsOf(question);
             }

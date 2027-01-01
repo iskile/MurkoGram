@@ -650,15 +650,33 @@ public class SearchPlanTest {
         var second = SearchPlan.parse("WORDS: -\nGROUPS: -\nLATEST: no", "Коли відкриють міст Патона?", List.of(), List.of("міст Патона", "мост Патона"), UTC);
         second.takeTime(first);
         assertFalse(second.everything);
-        first = SearchPlan.parse("WORDS: -\nLATEST: yes", "Які новини?", List.of(), List.of(), UTC);
-        first.limit(0, 0, (int) DAY, UTC);
-        first.limitTo(24 * 60 * 60, (int) DAY);
-        // in vain: the next round goes further back, and other words are not looked for in one day only
-        second = SearchPlan.parse("WORDS: -\nLATEST: yes", "Які новини?", List.of(), List.of(), UTC);
-        second.takeTime(first);
-        assertTrue(second.everything && !second.isTimed());
-        second.limitTo(7 * 24 * 60 * 60, (int) DAY);
-        assertEquals((int) DAY - 7 * 24 * 60 * 60, second.getTimes().get(0).after());
+    }
+
+    @Test
+    public void newestPostsGoFurtherBack() {
+        int present = (int) DAY;
+        var plan = SearchPlan.parse("WORDS: -\nLATEST: yes", "Які новини?", List.of(), List.of(), UTC);
+        plan.limit(0, 0, present, UTC);
+        plan.limitTo(24 * 60 * 60, present);
+        plan.limitAgain(7 * 24 * 60 * 60, present);
+        assertTrue(plan.everything);
+        assertEquals(List.of(new SearchPlan.Range(present - 7 * 24 * 60 * 60, 0)), plan.getTimes());
+        assertEquals(null, plan.getToldTime());
+        // the time of the question stays
+        plan = SearchPlan.parse("WORDS: -\nAFTER: 2026-12-20\nBEFORE: 2026-12-20\nLATEST: no", "Що було 20 грудня?", List.of(), List.of(), UTC);
+        plan.limit(0, 0, present, UTC);
+        plan.limitTo(24 * 60 * 60, present);
+        var times = plan.getTimes();
+        plan.limitAgain(7 * 24 * 60 * 60, present);
+        assertEquals(times, plan.getTimes());
+        // also if there was much in the last hours
+        plan = SearchPlan.parse("WORDS: -\nLATEST: now", "Що зараз?", List.of(), List.of(), UTC);
+        plan.limit(0, 0, present, UTC);
+        plan.limitTo(24 * 60 * 60, present);
+        plan.narrow(3 * 60 * 60, present);
+        assertTrue(plan.isTimed());
+        plan.limitAgain(7 * 24 * 60 * 60, present);
+        assertFalse(plan.isTimed());
     }
 
     @Test

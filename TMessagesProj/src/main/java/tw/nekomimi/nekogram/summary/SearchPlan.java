@@ -590,6 +590,16 @@ final class SearchPlan {
         }
     }
 
+    /** The newest posts have not answered the question, so that older ones are read too. @param length see {@link #limitTo} */
+    void limitAgain(int length, int present) {
+        if (limited) {
+            asked = Collections.emptyList();
+        }
+        // not the last hours that "now" has been narrowed to
+        times = asked;
+        limitTo(length, present);
+    }
+
     /** The time that the question names does not count: the user has chosen another one for it. */
     void ignoreTime() {
         times = asked = told = Collections.emptyList();
@@ -600,12 +610,12 @@ final class SearchPlan {
 
     /** As in the round before: other words are looked for, and not another time. */
     void takeTime(SearchPlan last) {
-        times = asked = last.limited ? Collections.emptyList() : last.asked;
+        times = asked = last.asked;
         told = last.told;
         latest = last.latest;
         now = last.now;
-        // "-" means that there are no other words, and not that the question names nothing
-        everything &= last.everything;
+        // "-" means that there are no other words: nobody asks again about a question that names nothing
+        everything = false;
         // the chat has been searched in vain, and the other channels not yet
         if (last.channels != null) {
             channels = last.channels;

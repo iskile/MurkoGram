@@ -79,8 +79,8 @@ The commit of Nekogram that was merged last stands at the top of `Tools/fork_hoo
 - **Lists of chats.** `getDialogs()` of `MessagesController` holds only what has been scrolled to, and `DialogFilter.dialogs` is filled only for the folder that is open: take both from `ChatFolders`. A list that the user taps must not change its order while it is open.
 - **Windows of the AI.** A window that is left folds into the bar and goes on working; its answer can come when another screen, another account or no screen is there, so nothing in it may hold a screen (`fragment` is null in the bar). Two calls in upstream's files do it, `AiTabs.open` in `BottomSheetTabs` and `AiTabs.minimiseShown` in `LaunchActivity`. With `aiWindowTabs` off, or without the bar, a window closes as it did before.
 - **Logic without Android** goes into plain classes with a JVM test (`SummaryPrompt`, `Watch`, `Period`, `AiProtocol` and others); loading and windows stay thin.
-- **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. A failed unit test or a lost line of `Tools/fork_hooks.txt` stops the release. A branch `trial/...` is built without one. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
-- Push `main` and a working branch with the same commit in one command: then it is built once.
+- **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. A failed unit test or a lost line of `Tools/fork_hooks.txt` stops the release. A branch `trial/...` is built without one. Changes only in `.md` files do not build. Messages are in English, as in Nekogram. The update window shows the user the line `Whats-new: ...` of a commit, in Ukrainian, which says what changed for them; without it the first line is shown.
+- Push to `main` only. The same commit in a branch `claude/...` starts a second build, which is cancelled.
 
 ## The name and the icon
 

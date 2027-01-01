@@ -49,12 +49,15 @@ def describe(file, build, abi):
 
 
 def get_lines(messages):
-    """First lines of the commits, the newest first, without merges and repetitions."""
+    """What the commits change for the user, the newest first, without merges and repetitions.
+
+    A commit tells it in lines "Whats-new: ...", in the language of the user; without them its first line is taken.
+    """
     lines = []
     for message in reversed(messages):
-        line = message.strip().split("\n")[0].strip()
-        if line and not line.startswith("Merge ") and line not in lines:
-            lines.append(line)
+        title = message.strip().split("\n")[0].strip()
+        told = re.findall(r"^Whats-new:[ \t]*(\S.*?)\s*$", message, re.M) or ([] if title.startswith("Merge ") else [title])
+        lines += [line for line in dict.fromkeys(told) if line and line not in lines]
     return lines[:MAX_LINES]
 
 

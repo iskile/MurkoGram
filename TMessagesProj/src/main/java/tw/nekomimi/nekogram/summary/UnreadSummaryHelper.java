@@ -1817,6 +1817,10 @@ public class UnreadSummaryHelper {
         MessageSearch search;
         // in all the topics and not only in the one that is open
         boolean everywhere;
+        // the web is asked and not the messages: whom the user has sent the text to, null otherwise
+        AiClient.Target web;
+        String webAnswer;
+        List<AiProtocol.Source> webSources = Collections.emptyList();
         // the time that is searched, null for all of it
         Period period;
         int from;
@@ -1850,6 +1854,7 @@ public class UnreadSummaryHelper {
             // for the kind of it, asking makes another one
             copy.search = search;
             copy.everywhere = everywhere;
+            copy.web = web;
             copy.period = period;
             copy.timed = timed;
             copy.previous = error == null ? this : null;
@@ -2142,6 +2147,12 @@ public class UnreadSummaryHelper {
                 portions.add(question);
                 if (question.previous != null) {
                     portions.add(question.previous);
+                }
+                for (var source : question.webSources) {
+                    // the provider names the page: the model alone cannot make a link
+                    if (AiLinks.isKnown(url, source.url)) {
+                        return true;
+                    }
                 }
             }
             for (var portion : portions) {
@@ -2951,9 +2962,22 @@ public class UnreadSummaryHelper {
                 }
                 recent |= source.recentFallback;
                 var merged = SummaryPrompt.mergeAlbums(source.entries);
+                // what the user has written is no news for them; notes in Saved Messages are there to be read again
+                boolean skipOwn = NekoConfig.aiSummarySkipOwn && !found && source.dialogId != UserConfig.getInstance(account).getClientUserId();
                 boolean comments = false;
+                boolean onlyOwn = true;
                 for (var entry : merged) {
-                    comments |= !entry.context && !entry.service;
+                    onlyOwn &= entry.own;
+                    comments |= !entry.context && !entry.service && !(skipOwn && entry.own);
+                }
+                if (skipOwn && onlyOwn && kind != KIND_CHAT) {
+                    // there is nothing else to tell about this chat
+                    source.entries.clear();
+                    source.ids.clear();
+                    continue;
+                }
+                for (var entry : merged) {
+                    entry.aside = skipOwn && !onlyOwn && entry.own && !entry.service && !entry.context;
                 }
                 if (!comments) {
                     // nobody has commented: better the posts than nothing
@@ -3015,6 +3039,7 @@ public class UnreadSummaryHelper {
             boolean personal = false;
             boolean posts = false;
             boolean ads = false;
+            boolean aside = false;
             for (var source : group) {
                 personal |= !"channel".equals(source.type);
                 ads |= !"private chat".equals(source.type);
@@ -3022,6 +3047,7 @@ public class UnreadSummaryHelper {
                 for (var entry : source.entries) {
                     entry.popular = false;
                     posts |= entry.context;
+                    aside |= entry.aside;
                 }
             }
             String language = getLanguage();
@@ -3036,6 +3062,7 @@ public class UnreadSummaryHelper {
             options.byTopics = kind == KIND_DIGEST && !target.isDevice && (digest == null ? NekoConfig.aiSummaryByTopics : digest.topics);
             options.personal = personal;
             options.posts = posts;
+            options.aside = aside;
             options.continued = !told.isEmpty();
             options.period = period != null;
             options.skipAds = ads && NekoConfig.aiSummarySkipAds;
@@ -3833,6 +3860,10 @@ public class UnreadSummaryHelper {
                 return;
             }
             question.clear();
+            if (question.web != null) {
+                askWeb(question);
+                return;
+            }
             if (kind == KIND_QUESTIONS || question.search != null) {
                 search(question);
                 return;
@@ -3846,6 +3877,56 @@ public class UnreadSummaryHelper {
                 }
             }
             askAbout(copies.values());
+        }
+
+        /** Nothing of the chats goes there: the user has seen the text. */
+        private void askWeb(Question question) {
+            showProgress(LocaleController.getString(R.string.AiAskWebSearching));
+            String input = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), TimeZone.getDefault()) + AiPrompts.questionTail(question.text);
+            aiTask = AiClient.complete(question.web, AiPrompts.web(getLanguage()), input, Collections.emptyList(), true, 0, (answer, error) -> {
+                aiTask = null;
+                if (answer == null) {
+                    question.planLimit = error instanceof ChatGptClient.LimitException;
+                    fail(error == null ? null : error.getLocalizedMessage(), null);
+                    return;
+                }
+                question.webAnswer = AiPrompts.withoutMarkdown(answer.getText()).trim();
+                question.webSources = WebQuestion.limit(answer.sources);
+                question.note = LocaleController.formatString(R.string.AiAskWebBy, question.web.getTitle());
+                for (var note : new String[]{WebQuestion.describeQueries(answer), WebQuestion.describeRefusal(answer, question.web)}) {
+                    question.note += note == null ? "" : "\n" + note;
+                }
+                endQuestion();
+                keepQuestions();
+                present(presentedError, presentedRetry, getPosition(question));
+            });
+        }
+
+        /**
+         * Shows the text that goes to the web, and who gets it.
+         *
+         * @param old the question to the web that this one comes instead of, null for a new one
+         */
+        private void editWeb(Question old, String text) {
+            var target = AiClient.getWebTarget();
+            if (target == null || window == null || window.getView() == null || !canAsk()) {
+                return;
+            }
+            WebQuestion.edit(window.getView(), target, text, asked -> {
+                if (!canAsk()) {
+                    return;
+                }
+                var question = new Question(asked);
+                question.web = target;
+                int index = old == null ? -1 : questions.indexOf(old);
+                if (index >= 0) {
+                    question.previous = old.error == null ? old : null;
+                    questions.set(index, question);
+                } else {
+                    questions.add(question);
+                }
+                ask(question);
+            });
         }
 
         private boolean canAsk() {
@@ -3887,13 +3968,18 @@ public class UnreadSummaryHelper {
         }
 
         private QuestionActions getActions(Question question) {
+            if (question.web != null) {
+                return new QuestionActions(this::canAsk, () -> editWeb(question, question.text), null, null, null, null, () -> remove(question));
+            }
+            // what the chats do not tell is no question to the web, and what the channels do not can be there
+            Runnable web = isAboutChannels() && AiClient.getWebTarget() != null ? () -> editWeb(null, AiPrompts.webQuestion(question.text, NekoConfig.aiTown)) : null;
             // a question about a summary is about its messages, whatever their time is
             boolean searched = kind == KIND_QUESTIONS || question.search != null;
             return new QuestionActions(this::canAsk, () -> repeat(question), !searched ? null : () -> {
                 if (canAsk()) {
                     QuestionActions.pickTime(fragment, window.getView(), question.period, chosen -> repeat(question, chosen));
                 }
-            }, null, () -> {
+            }, null, web, () -> {
                 if (window != null && window.getView() != null) {
                     window.getView().suggest(question.text);
                 }
@@ -4214,7 +4300,8 @@ public class UnreadSummaryHelper {
             String limited = asking.search == null ? "" : AiPrompts.limited(asking.search.getTime(), asking.timed, TimeZone.getDefault());
             var texts = getTexts(group);
             String today = getToday(texts, asking.text, target);
-            String after = "\n" + (target.isDevice ? "" : earlier) + today + ExchangeRates.describe(asking.text, TimeZones.Text.plain(texts)) + limited + AiPrompts.questionTail(asking.text);
+            String town = searched == AiPrompts.Searched.POSTS ? AiPrompts.town(NekoConfig.aiTown) : "";
+            String after = "\n" + (target.isDevice ? "" : earlier) + today + ExchangeRates.describe(asking.text, TimeZones.Text.plain(texts)) + limited + town + AiPrompts.questionTail(asking.text);
             if (target.isDevice) {
                 before = SummaryPrompt.basicPlane(before);
                 after = SummaryPrompt.basicPlane(after);
@@ -4249,6 +4336,11 @@ public class UnreadSummaryHelper {
             for (var question : questions) {
                 if (question == asking) {
                     break;
+                }
+                if (question.webAnswer != null) {
+                    // nothing of the chats is in it, so every model may have it
+                    asked.add(new AiPrompts.Asked(question.text, MessageMarks.plain(question.webAnswer), ""));
+                    continue;
                 }
                 var answer = new StringBuilder();
                 var found = question.getFound();
@@ -4343,6 +4435,13 @@ public class UnreadSummaryHelper {
         }
 
         private void appendAnswer(SpannableStringBuilder text, Question question) {
+            if (question.web != null) {
+                text.append(question.webAnswer == null ? "" : MessageMarks.plain(question.webAnswer));
+                WebQuestion.appendSources(text, question.webSources, window.getView());
+                text.append("\n");
+                appendGray(text, question.note);
+                return;
+            }
             var found = question.getFound();
             boolean first = true;
             for (var part : found) {

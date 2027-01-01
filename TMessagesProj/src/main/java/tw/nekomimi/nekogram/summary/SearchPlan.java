@@ -56,6 +56,8 @@ final class SearchPlan {
     private static final String NOTHING_TO_FIND = "If there is nothing that news channels would write about, such as a joke, a greeting or something that only the people of this chat know: -\n";
 
     private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|CHANNELS|PAST|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*(?:[:=]|\\s[-–—](?:\\s|$))");
+    // the model has said so, and has not only forgotten it
+    private static final Pattern NO_WORDS = Pattern.compile("(?iu)\\W*(?:[-–—]|none|nothing|n/a)\\W*");
     private static final Pattern MARKUP = Pattern.compile("^[\\s*_`\"'«“]+|[\\s*_`\"'»”]+$");
     private static final Pattern POINT = Pattern.compile("^\\s*(?:\\d{1,2}[.)]|[-•*])\\s+");
     private static final Pattern TIME = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})(?:[ T]+(\\d{1,2}:\\d{2}))?");
@@ -73,6 +75,8 @@ final class SearchPlan {
     final List<String> past = new ArrayList<>();
     /** Whose messages are asked about. */
     final List<String> people = new ArrayList<>();
+    /** The question names nothing to look for, "what is going on": the newest posts are read then, see {@link NewestPosts}. */
+    boolean everything;
     /** The question is about what is new. */
     boolean latest;
     /** It is about what goes on at this moment, see {@link #narrow}. */
@@ -266,6 +270,8 @@ final class SearchPlan {
         if (aboutMessage) {
             prompt.append(NOTHING_TO_FIND);
             appendPast(prompt);
+        } else {
+            prompt.append("Only if the question names no thing, person or place to look for, like \"what is going on\" or \"what is the news\", write WORDS: - and the newest posts are read instead\n");
         }
         appendTime(prompt);
         appendLatest(prompt);
@@ -273,9 +279,13 @@ final class SearchPlan {
         return (aboutMessage ? prompt.append(SummaryPrompt.protectForm("The message and the names")) : prompt).toString().trim();
     }
 
-    /** As {@link #user}. */
-    static String userForPosts(long now, TimeZone timeZone, String earlier, String question, Collection<String> tried) {
-        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(calendar(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone)).append(earlier);
+    /**
+     * As {@link #user}.
+     *
+     * @param town see {@link AiPrompts#town}
+     */
+    static String userForPosts(long now, TimeZone timeZone, String town, String earlier, String question, Collection<String> tried) {
+        var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(calendar(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone)).append(AiPrompts.town(town)).append(earlier);
         appendTried(prompt, tried);
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
     }
@@ -362,6 +372,7 @@ final class SearchPlan {
         }
         // the caller takes as many as it needs
         addAll(plan.words, get(answer, "WORDS"), tried, MAX_SEARCHES);
+        plan.everything = plan.words.isEmpty() && NO_WORDS.matcher(get(answer, "WORDS")).matches();
         String channels = get(answer, "CHANNELS");
         if (!channels.isEmpty()) {
             plan.channels = new ArrayList<>();
@@ -525,6 +536,13 @@ final class SearchPlan {
             parts = chosen.isEmpty() ? new ArrayList<>(Collections.singletonList(new Range(from, to))) : chosen;
         }
         times = asked = parts.size() == 1 && parts.get(0).after <= 0 && parts.get(0).before == 0 ? Collections.emptyList() : parts;
+    }
+
+    /** Of the newest posts nobody needs those of a week ago, if the question tells no time. */
+    void limitToDay(int present) {
+        if (times.isEmpty() && !now) {
+            times = asked = Collections.singletonList(new Range(present - DAY, 0));
+        }
     }
 
     /** The time that the question names does not count: the user has chosen another one for it. */

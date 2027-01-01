@@ -75,10 +75,7 @@ public final class MessageExplainer implements AiWindow.Owner {
     private static final int POST_HEADING_TOKENS = 45;
     // models whose provider has refused the search since the app started: they are not asked for it again and again
     private static final Set<String> webRefused = Collections.synchronizedSet(new HashSet<>());
-    private static final int MAX_REFUSAL_CHARS = 200;
     // pages of the web below an answer, and the letters of the name of each
-    private static final int MAX_SOURCES = 6;
-    private static final int MAX_SOURCE_TITLE = 48;
     // what the button asks: for the model that says what to look for, and among the earlier questions
     private static final String EXPLAIN = "Explain this message: what is meant in it, and what do its words and names stand for here?";
 
@@ -993,7 +990,7 @@ public final class MessageExplainer implements AiWindow.Owner {
             var again = question.copy();
             again.channels = true;
             replace(question, again);
-        }, question.explain ? null : () -> {
+        }, null, question.explain ? null : () -> {
             if (window != null && window.getView() != null) {
                 window.getView().suggest(question.text);
             }
@@ -1447,13 +1444,12 @@ public final class MessageExplainer implements AiWindow.Owner {
                 addNote(question.searched.isEmpty() ? null : LocaleController.formatString(R.string.AiAskSearched, question.searched));
                 addNote(question.looked == null || question.looked.words.isEmpty() ? null : LocaleController.formatString(R.string.AiAskChannelsSearched, TextUtils.join(", ", question.looked.words)));
                 addNote(question.locks ? LocaleController.getString(R.string.AiAskChannelsLocked) : null);
-                question.sources = answer.sources.size() > MAX_SOURCES ? new ArrayList<>(answer.sources.subList(0, MAX_SOURCES)) : answer.sources;
+                question.sources = WebQuestion.limit(answer.sources);
                 // what the model has written to the search, as it is
-                addNote(answer.queries.isEmpty() ? null : LocaleController.formatString(R.string.AiWebSearched, "«" + TextUtils.join("», «", answer.queries) + "»"));
+                addNote(WebQuestion.describeQueries(answer));
                 if (answer.noSearch != null) {
                     webRefused.add(asked.key);
-                    String reason = answer.noSearch.length() > MAX_REFUSAL_CHARS ? answer.noSearch.substring(0, MAX_REFUSAL_CHARS).trim() + "…" : answer.noSearch;
-                    warning = (LocaleController.formatString(R.string.AiWebRefused, asked.getDestination()) + " " + reason).trim();
+                    warning = WebQuestion.describeRefusal(answer, asked);
                 }
                 // the ones that the answer can name are kept
                 question.found = question.posts = Collections.emptyList();
@@ -1652,7 +1648,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         text.append("\n");
         SummaryBottomSheet.appendGray(text, told, 13, fragment.getResourceProvider());
         if (!read.isEmpty()) {
-            appendSmallAction(text, LocaleController.formatString(R.string.AiAskChannelsRead, read.size()), () -> showRead(read, looked.words));
+            WebQuestion.appendSmallAction(text, LocaleController.formatString(R.string.AiAskChannelsRead, read.size()), () -> showRead(read, looked.words));
         }
         if (!after.isEmpty()) {
             SummaryBottomSheet.appendGray(text, after, 13, fragment.getResourceProvider());
@@ -1675,12 +1671,6 @@ public final class MessageExplainer implements AiWindow.Owner {
         window.getView().showChild(new SourcesBottomSheet(context, fragment.getResourceProvider(), LocaleController.getString(R.string.AiAskChannelsReadTitle), TextUtils.join(", ", words), rows, noforwards));
     }
 
-    private static void appendSmallAction(SpannableStringBuilder text, String name, Runnable action) {
-        int start = text.length();
-        SummaryBottomSheet.appendAction(text, name, action);
-        text.setSpan(new AbsoluteSizeSpan(AndroidUtilities.dp(SummaryBottomSheet.getTextSize(13))), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    }
-
     private void appendNote(SpannableStringBuilder text, Question question) {
         if (question == noted) {
             SummaryBottomSheet.appendAbout(text, note, fragment.getResourceProvider());
@@ -1692,7 +1682,7 @@ public final class MessageExplainer implements AiWindow.Owner {
         boolean marked = People.isMarked(question.answer);
         if (question.read.isEmpty()) {
             SummaryBottomSheet.appendNamed(text, question.answer, people, marked, fragment, this::openPerson);
-            appendSources(text, question);
+            WebQuestion.appendSources(text, question.sources, window.getView());
             return;
         }
         int now = ConnectionsManager.getInstance(account).getCurrentTime();
@@ -1715,27 +1705,7 @@ public final class MessageExplainer implements AiWindow.Owner {
                 }), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
-        appendSources(text, question);
-    }
-
-    /** The pages of the web that the provider names for the answer: each opens after its address is shown in full. */
-    private void appendSources(SpannableStringBuilder text, Question question) {
-        if (question.sources.isEmpty()) {
-            return;
-        }
-        var view = window.getView();
-        text.append("\n");
-        SummaryBottomSheet.appendGray(text, LocaleController.getString(R.string.AiWebSources), 13, fragment.getResourceProvider());
-        boolean first = true;
-        for (var source : question.sources) {
-            String host = Uri.parse(source.url).getHost();
-            // a link into Telegram opens without a question: the page does not choose how it is called
-            boolean named = !source.title.isEmpty() && !Browser.isInternalUrl(source.url, null);
-            String title = named ? source.title : host == null || Browser.isInternalUrl(source.url, null) ? source.url.replaceFirst("^https?://", "") : host;
-            SummaryBottomSheet.appendGray(text, first ? " " : " · ", 13, fragment.getResourceProvider());
-            first = false;
-            appendSmallAction(text, title.length() > MAX_SOURCE_TITLE ? title.substring(0, MAX_SOURCE_TITLE).trim() + "…" : title, () -> view.openLink(source.url));
-        }
+        WebQuestion.appendSources(text, question.sources, window.getView());
     }
 
     /** The people of the message and of the found ones, as the model knows them. */

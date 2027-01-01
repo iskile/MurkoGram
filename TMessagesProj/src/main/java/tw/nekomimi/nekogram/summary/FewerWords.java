@@ -3,6 +3,7 @@ package tw.nekomimi.nekogram.summary;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -89,6 +90,56 @@ final class FewerWords {
             }
         }
         return taken;
+    }
+
+    /**
+     * The words that the most of the searches have, each alone: what is called in another way than the model thinks, or
+     * in a few words, is found so. They find much else too.
+     *
+     * @param known the searches that have been made
+     */
+    static List<String> getMain(Collection<String> searches, Collection<String> known, int max) {
+        // the first form of a word stands for the others
+        var counts = new LinkedHashMap<String, Integer>();
+        for (var search : searches) {
+            var seen = new HashSet<String>();
+            for (var word : split(search)) {
+                if (word.length() < MIN_HALF || PREPOSITIONS.contains(word.toLowerCase(Locale.ROOT)) || !Character.isLetter(word.charAt(0))) {
+                    continue;
+                }
+                String same = word;
+                for (var other : counts.keySet()) {
+                    if (isSame(other, word)) {
+                        same = other;
+                        break;
+                    }
+                }
+                if (seen.add(same)) {
+                    Integer count = counts.get(same);
+                    counts.put(same, count == null ? 1 : count + 1);
+                }
+            }
+        }
+        var sorted = new ArrayList<>(counts.keySet());
+        Collections.sort(sorted, (a, b) -> Integer.compare(counts.get(b), counts.get(a)));
+        var keys = new HashSet<Set<String>>();
+        for (var words : known) {
+            keys.add(getKey(words));
+        }
+        var main = new ArrayList<String>();
+        for (var word : sorted) {
+            // one that only a single search has is a detail, if there are others
+            if (main.size() < max && (counts.get(word) > 1 || searches.size() == 1) && keys.add(getKey(word))) {
+                main.add(word);
+            }
+        }
+        return main;
+    }
+
+    /** "тривога" and "тривоги": the beginning is the same, and the ends are short. */
+    private static boolean isSame(String word, String other) {
+        int length = Math.min(word.length(), other.length());
+        return Math.max(word.length(), other.length()) - length < MIN_HALF && word.regionMatches(true, 0, other, 0, Math.max(3, length - 2));
     }
 
     /** The same for searches that find the same: a hyphen is a space, and a few short words say nothing. */

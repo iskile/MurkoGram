@@ -429,7 +429,7 @@ TMessagesProj/src/main/java/tw/nekomimi/nekogram/NekoConfig.java
 + public static final int[] aiChatsEffort = {AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.DEFAULT.id, AiEffort.LOW.id};
 + public static final int[] aiChatsDecisions = {AI_DECISIONS_OFF, AI_DECISIONS_OFF, AI_DECISIONS_OFF};
 + shareFolders = preferences.getBoolean("shareFolders", true);
-+ aiOpenAiVoiceModel = preferences.getString("aiOpenAiVoiceModel", AI_OPENAI_DEFAULT_VOICE_MODEL);
++ aiChatsEffort[i] = preferences.getInt("aiEffort" + AI_CHATS_KEYS[i], (i == AI_CHATS_TRANSLATION ? AiEffort.LOW : AiEffort.DEFAULT).id);
 + aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
 + var first = Digest.readFirst(preferences.getBoolean("aiDigest", false), preferences.getString("aiDigestUser", ""), preferences.getInt("aiDigestTime", Digest.DEFAULT_TIME), preferences.getString("aiDigestFolders", ""), preferences.getLong("aiDigestLast", 0));
 + private static boolean isForkKey(String key) {

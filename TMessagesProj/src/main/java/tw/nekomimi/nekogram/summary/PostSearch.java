@@ -89,6 +89,10 @@ final class PostSearch implements MessageSearch {
     private static final int MAX_SHOWN_CHARS = 400;
     // no more searches with fewer words then: without a time they find the posts of years about anything
     private static final int ENOUGH = 10;
+    // with fewer posts than this single words are looked for too
+    private static final int FEW = 5;
+    private static final int MAX_MAIN_WORDS = 3;
+    private static final int SHORT_NOW = 3 * 60 * 60;
 
     private final int account;
     private final AiClient.Target target;
@@ -138,6 +142,10 @@ final class PostSearch implements MessageSearch {
     private SearchPlan plan;
     // how long "now" was in this round, see SearchPlan.getNow
     private int nowLength;
+    private NewestPosts newest;
+    // when they were read, 0 if they were not
+    private int newestRound;
+    private int mainWordsRound;
     private int round;
     private int answered;
     private String lastError;
@@ -190,7 +198,7 @@ final class PostSearch implements MessageSearch {
 
     @Override
     public boolean isBusy() {
-        return !cancelled && (requestToken != 0 || aiTask != null || preparing || comparing);
+        return !cancelled && (requestToken != 0 || aiTask != null || newest != null || preparing || comparing);
     }
 
     @Override
@@ -264,6 +272,10 @@ final class PostSearch implements MessageSearch {
             aiTask.cancel();
             aiTask = null;
         }
+        if (newest != null) {
+            newest.cancel();
+            newest = null;
+        }
     }
 
     @Override
@@ -289,7 +301,7 @@ final class PostSearch implements MessageSearch {
         // what the pairs have found has not all been read, so the model may name them
         var tried = getNamed();
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false), SearchPlan.userForPosts(now, TimeZone.getDefault(), earlier, question, tried), (answer, error) -> {
+        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false), SearchPlan.userForPosts(now, TimeZone.getDefault(), digest ? "" : NekoConfig.aiTown, earlier, question, tried), (answer, error) -> {
             if (cancelled) {
                 return;
             }
@@ -309,7 +321,11 @@ final class PostSearch implements MessageSearch {
                 }
                 plan.limit(from, to, (int) now, TimeZone.getDefault());
             }
-            if (plan.words.isEmpty() && words.isEmpty()) {
+            if (plan.everything) {
+                // some of them can be there, if it has not understood what the question is about
+                plan.words.clear();
+                plan.limitToDay((int) now);
+            } else if (plan.words.isEmpty() && words.isEmpty()) {
                 plan.addWordsOf(question);
             }
             for (var set : plan.words.subList(0, Math.min(plan.words.size(), plan.getMaxWords(maxWords)))) {
@@ -346,15 +362,55 @@ final class PostSearch implements MessageSearch {
             }
         }
         if (step == null) {
-            if (goFurther() || addFewerWords()) {
+            if (goFurther() || addFewerWords() || addMainWords()) {
                 searchNext();
-                return;
+            } else if (needsNewest()) {
+                readNewest();
+            } else {
+                narrow();
+                merge();
             }
-            narrow();
-            merge();
             return;
         }
         search(step);
+    }
+
+    /**
+     * What goes on at this moment can be called in another way than the model thinks: then the posts of the last hours
+     * are read too, in the places that are left.
+     */
+    private boolean needsNewest() {
+        return newestRound != round && (plan.everything || newestRound == 0 && plan.now && !digest && getFound(true).size() < maxPosts);
+    }
+
+    private void readNewest() {
+        newestRound = round;
+        int present = getPresent();
+        int since = plan.everything ? present - (round == 1 ? DAY : NEW_SECONDS) : present - SHORT_NOW;
+        var times = plan.now ? Collections.singletonList(new SearchPlan.Range(Math.max(since, plan.getTimes().get(0).after()), 0)) : plan.getTimes();
+        listener.onProgress(LocaleController.getString(R.string.AiFindPostsNewest));
+        newest = new NewestPosts(account, times, new NewestPosts.Listener() {
+            @Override
+            public void onPosts(TLRPC.messages_Messages posts, int channel, int channels) {
+                answered++;
+                listener.onProgress(LocaleController.formatString(R.string.AiFindPostsNewestOf, channel, channels));
+                add(posts, plan.everything);
+            }
+
+            @Override
+            public void onEnd(boolean isMore, boolean isRefused) {
+                newest = null;
+                if (plan.everything) {
+                    more |= isMore;
+                    refused |= isRefused;
+                    if (isRefused) {
+                        lastError = LocaleController.getString(R.string.AiFindPostsWait);
+                    }
+                }
+                searchNext();
+            }
+        });
+        newest.load();
     }
 
     private void search(TimeParts.Step step) {
@@ -428,6 +484,25 @@ final class PostSearch implements MessageSearch {
             fewerWords.add(set);
             for (var time : plan.getTimes()) {
                 queue.add(new TimeParts.Step(set, time));
+            }
+        }
+        return !queue.isEmpty();
+    }
+
+    /**
+     * Still next to nothing: the main words, each alone.
+     *
+     * @return whether there are any
+     */
+    private boolean addMainWords() {
+        if (refused || fewerRefused || digest || plan.everything || splitRound == round || mainWordsRound == round || found.size() >= FEW) {
+            return false;
+        }
+        mainWordsRound = round;
+        for (var word : FewerWords.getMain(getNamed(), words, Math.min(MAX_MAIN_WORDS, SearchPlan.MAX_SEARCHES / plan.getTimes().size()))) {
+            fewerWords.add(word);
+            for (var time : plan.getTimes()) {
+                queue.add(new TimeParts.Step(word, time));
             }
         }
         return !queue.isEmpty();
@@ -681,6 +756,10 @@ final class PostSearch implements MessageSearch {
                 copied.removeIf(group -> getScore(compared, group) == 0 && last.add(group));
                 Collections.sort(last, (a, b) -> Integer.compare(others.indexOf(compared.get(a.get(0))), others.indexOf(compared.get(b.get(0)))));
             }
+            if (plan.everything && parts == null) {
+                // what several channels have at once matters more than what comes last
+                Collections.sort(copied, (a, b) -> Integer.compare(Math.min(3, countChannels(compared, b)), Math.min(3, countChannels(compared, a))));
+            }
             var groups = parts == null ? copied : TimeParts.share(copied, group -> getDate(compared, group), group -> countChannels(compared, group) + getScore(compared, group), group -> getScore(compared, group), maxPosts * requests / 3, plan.getTimes(), parts);
             for (int i = start; i < compared.size(); i++) {
                 groups.add(Collections.singletonList(i));
@@ -766,7 +845,7 @@ final class PostSearch implements MessageSearch {
 
     /** A digest tells about all that is found. */
     private boolean canJudge(int count) {
-        return !digest && count > DecisionPrompts.MIN_KEPT && Decisions.isAllowed(target, 0);
+        return !digest && !plan.everything && count > DecisionPrompts.MIN_KEPT && Decisions.isAllowed(target, 0);
     }
 
     /** Fast decisions leave out what the words have found by chance. Without them the number of the searches decides. */
@@ -886,8 +965,8 @@ final class PostSearch implements MessageSearch {
                 }
             }
             boolean isRead = canRead && room.take(first);
-            if (!isRead && getScore(compared, group) == 0) {
-                // only fewer words have found it
+            if (!isRead && (plan.everything || getScore(compared, group) == 0)) {
+                // nothing but the time or fewer words has found it
                 continue;
             }
             known.add(first.getKey());

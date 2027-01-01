@@ -230,6 +230,8 @@
     <string name="AiFindPostsWhen">Коли буде</string>
     <string name="AiFindPostsSaid">Чи був допис про</string>
     <string name="AiFindPostsFinding">Шукаю в каналах: %1$s…</string>
+    <string name="AiFindPostsNewest">Читаю найновіші дописи каналів…</string>
+    <string name="AiFindPostsNewestOf">Читаю найновіші дописи каналів: %1$d із %2$d…</string>
     <string name="AiFindPostsAll">Усі знайдені дописи: %1$d</string>
     <string name="AiFindPostsAlso">Те саме в: %1$s</string>
     <string name="AiFindPostsNoAnswer">У знайдених дописах AI відповіді не побачив.</string>
@@ -267,6 +269,10 @@
     <string name="AiSearchLanguagesAnswer">Як мова відповідей</string>
     <string name="AiSearchLanguagesFinding">Переглядаю останні дописи…</string>
     <string name="AiSearchLanguagesMax">Щонайбільше %1$d мови. Спершу приберіть одну з них.</string>
+    <string name="AiTown">Моє місто</string>
+    <string name="AiTownHint">Наприклад, Київ</string>
+    <string name="AiTownEmpty">Не вказано</string>
+    <string name="AiTownAbout">Якщо питання в «Знайти в каналах» не називає місця («чому тривога», «де замовити піцу»), AI шукатиме про це місто. Його назва йде до моделі разом із кожним таким пошуком.</string>
     <string name="AiDecisions">Швидкі рішення</string>
     <string name="AiDecisionsOff">Вимкнено</string>
     <string name="AiDecisionsAbout">Спеціальна модель каже, наскільки ймовірна відповідь «так» на запитання, і нічого не пише: це швидше й дешевше за звичайну відповідь. Якщо вона не відповість, усе працюватиме як без неї. Вона отримає дописи підписок з увімкненим «Перевіряти через AI» і повідомлення, знайдені для вашого запитання про чат, повідомлення чи канали. Хто саме вирішує, вибирають вище для кожного типу чатів. Текст із секретних чатів ніколи не надсилається сервісам.</string>
@@ -299,6 +305,11 @@
     <string name="AiWebSources">З інтернету:</string>
     <string name="AiWebSearched">Шукали в інтернеті: %1$s</string>
     <string name="AiWebRefused">%1$s: відповідь без пошуку в інтернеті.</string>
+    <string name="AiAskWeb">Пошукати в інтернеті</string>
+    <string name="AiAskWebAbout">Модель **%1$s** отримає лише цей текст, без дописів і повідомлень. Вона шукає через пошук свого провайдера, і за це може бути окрема плата.</string>
+    <string name="AiAskWebSend">Шукати</string>
+    <string name="AiAskWebSearching">Шукаю в інтернеті…</string>
+    <string name="AiAskWebBy">Відповідь з інтернету: %1$s</string>
     <string name="FindOriginal">Знайти оригінал</string>
     <string name="FindOriginalChats">Шукаю у ваших чатах…</string>
     <string name="FindOriginalPublic">Шукаю в публічних каналах…</string>
@@ -381,6 +392,8 @@
     <string name="AiGroupsWaiting">Провайдер просить зачекати, продовжу за %1$d с</string>
     <string name="AiSummarySkipAds">Пропускати рекламу</string>
     <string name="AiSummarySkipAdsAbout">В усіх підсумках і дайджестах</string>
+    <string name="AiSummarySkipOwn">Не переказувати мої повідомлення</string>
+    <string name="AiSummarySkipOwnAbout">У підсумках і дайджестах вони лише пояснюють, на що вам відповіли</string>
     <string name="AiSummaryByTopics">Групувати за темами</string>
     <string name="AiSummaryByTopicsAbout">У підсумках папок і всіх чатів деталі з різних чатів збираються разом. Моделі на телефоні підсумовують кожен чат окремо.</string>
     <string name="AiAskPeriodInfo">Пошук іде лише серед повідомлень за цей час: %1$s. Наприклад:</string>

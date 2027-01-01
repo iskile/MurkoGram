@@ -35,7 +35,7 @@ public class PopularPosts {
         var posts = new ArrayList<Entry>();
         for (var entry : entries) {
             entry.popular = false;
-            if (!entry.service && !entry.context) {
+            if (!entry.service && !entry.context && !entry.aside) {
                 posts.add(entry);
             }
         }

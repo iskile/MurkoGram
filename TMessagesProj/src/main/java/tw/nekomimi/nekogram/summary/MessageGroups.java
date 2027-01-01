@@ -133,7 +133,7 @@ public final class MessageGroups {
             for (var entry : chat.entries) {
                 // the posts of a channel have no name in the prompt
                 var sender = "channel".equals(chat.type) && Objects.equals(entry.sender, chat.title) ? "" : entry.sender;
-                int chars = Math.min(entry.body.length(), entry.context ? SummaryPrompt.CONTEXT_CHARS : maxMessageChars);
+                int chars = Math.min(entry.body.length(), entry.context || entry.aside ? SummaryPrompt.CONTEXT_CHARS : maxMessageChars);
                 // the name of who is replied to is about as long as that of who writes
                 var line = sender + (entry.replyToId != 0 ? REPLY + sender : "") + entry.body.substring(0, chars);
                 double size = SummaryPrompt.getSize(line, false) / limits.maxChars();

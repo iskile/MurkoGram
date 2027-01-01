@@ -88,7 +88,12 @@ public class SummaryPrompt {
         public long topicId;
         /** A post of the channel in its discussion group: tells what the comments are about and is not summarized itself. */
         public boolean context;
-        /** Its number in the prompts, see {@link MessageMarks}; 0 for a service message and for the context. */
+        /**
+         * Written by the user, who knows it: only for the replies to it to be understood. Of one summary, so a copy for a
+         * question does not have it.
+         */
+        public boolean aside;
+        /** Its number in the prompts, see {@link MessageMarks}; 0 for a service message and for what is not summarized itself. */
         public int number;
         /** Stands out, see {@link PopularPosts}. */
         public boolean popular;
@@ -475,7 +480,7 @@ public class SummaryPrompt {
             var entries = new ArrayList<>(chat.entries);
             Collections.sort(entries, (a, b) -> Integer.compare(a.id, b.id));
             for (var entry : entries) {
-                entry.number = entry.service || entry.context ? 0 : ++number;
+                entry.number = entry.service || entry.context || entry.aside ? 0 : ++number;
             }
         }
     }
@@ -714,7 +719,7 @@ public class SummaryPrompt {
                 if (entry.number > 0) {
                     line.append(MessageMarks.mark(entry.number, entry.popular));
                 }
-                var body = withoutMarks(singleLine(People.plain(entry.body), entry.context ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars));
+                var body = withoutMarks(singleLine(People.plain(entry.body), entry.context || entry.aside ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars));
                 if (entry.service) {
                     line.append("* ").append(body);
                 } else {
@@ -898,6 +903,8 @@ public class SummaryPrompt {
         public boolean marked;
         /** There are messages with {@link Entry#context}. */
         public boolean posts;
+        /** There are messages with {@link Entry#aside}. */
+        public boolean aside;
         /** The prompt begins with {@link #told}. */
         public boolean continued;
         /** Of some time, also the messages that the user has read. */
@@ -990,6 +997,11 @@ public class SummaryPrompt {
             prompt.append(options.stage == MessageGroups.Stage.NOTES ? "" : "A message with \"(channel post)\" after the sender is such a post, it has no number. ");
             prompt.append("The user has read the posts, so never retell what a post says. ");
             prompt.append("Every point is about the comments: what people think, ask, argue about or add on their own, with a few words on which post it is about.\n");
+        }
+        if (options.aside && options.stage != MessageGroups.Stage.NOTES) {
+            prompt.append("The user knows what the user has written: messages of \"").append(USER).append("\" have no number and are here only so that the replies to them can be understood. ");
+            prompt.append("Never tell them as news and ").append(group ? "note nothing" : "write no point").append(" about them alone. ");
+            prompt.append("If somebody answers the user or asks something of them, tell this, with a few words on what it is about.\n");
         }
         if (options.skipAds) {
             describeAds(prompt, options.digest);

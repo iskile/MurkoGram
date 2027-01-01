@@ -363,6 +363,16 @@ object AiClient {
         }
     }
 
+    /**
+     * Who can answer with a search of the web: the model of the channels if it can, then the main one, then any other that
+     * is ready. Null if there is none. The user sees whom it is before the question is sent.
+     */
+    @JvmStatic
+    fun getWebTarget(): Target? {
+        val others = listOf(NekoConfig.aiProvider, NekoConfig.AI_PROVIDER_ANTHROPIC, NekoConfig.AI_PROVIDER_GEMINI, NekoConfig.AI_PROVIDER_CHATGPT)
+        return (sequenceOf(getTarget(NekoConfig.AI_CHATS_CHANNELS)) + others.asSequence().map { Target(it, NekoConfig.getAiModel(it)) }).firstOrNull { it.canSearch && it.isReady }
+    }
+
     /** What writes down voice messages. [provider]: AI_PROVIDER_OPENAI, with a model of its own for that, or AI_PROVIDER_GEMINI. */
     @JvmStatic
     fun getVoiceTarget(provider: Int): Target {

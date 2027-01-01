@@ -45,6 +45,8 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
     private final int searchLanguagesRow = rowId++;
     private final int webSearchRow = rowId++;
     private final int currencyRow = rowId++;
+    private final int skipOwnRow = rowId++;
+    private final int townRow = rowId++;
 
     @Override
     public void onResume() {
@@ -57,6 +59,10 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
     private static String getCount(int count) {
         return count == 0 ? LocaleController.getString(R.string.AiListEmpty) : String.valueOf(count);
+    }
+
+    private static CharSequence getTownValue() {
+        return TextUtils.isEmpty(NekoConfig.aiTown) ? LocaleController.getString(R.string.AiTownEmpty) : NekoConfig.aiTown;
     }
 
     private CharSequence getInstructionsValue() {
@@ -85,6 +91,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             items.add(UItem.asCheck(byTopicsRow, LocaleController.getString(R.string.AiSummaryByTopics), LocaleController.getString(R.string.AiSummaryByTopicsAbout)).slug("aiSummaryByTopics").setChecked(NekoConfig.aiSummaryByTopics));
         }
         items.add(UItem.asCheck(skipAdsRow, LocaleController.getString(R.string.AiSummarySkipAds), LocaleController.getString(R.string.AiSummarySkipAdsAbout)).slug("aiSummarySkipAds").setChecked(NekoConfig.aiSummarySkipAds));
+        items.add(UItem.asCheck(skipOwnRow, LocaleController.getString(R.string.AiSummarySkipOwn), LocaleController.getString(R.string.AiSummarySkipOwnAbout)).slug("aiSummarySkipOwn").setChecked(NekoConfig.aiSummarySkipOwn));
         items.add(UItem.asCheck(skipMutedRow, LocaleController.getString(R.string.AiSummarySkipMuted), LocaleController.getString(R.string.AiSummarySkipMutedAbout)).slug("aiSummarySkipMuted").setChecked(NekoConfig.aiSummarySkipMuted));
         items.add(UItem.asCheck(skipPostsRow, LocaleController.getString(R.string.AiSummarySkipPosts), LocaleController.getString(R.string.AiSummarySkipPostsAbout)).slug("aiSummarySkipPosts").setChecked(NekoConfig.aiSummarySkipPosts));
         items.add(UItem.asCheck(voicesRow, LocaleController.getString(R.string.AiSummaryVoices)).slug("aiSummaryVoices").setChecked(NekoConfig.aiSummaryVoices));
@@ -97,6 +104,9 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         int volume = NekoConfig.aiSummaryVolume;
         int groups = NekoConfig.aiSummaryGroups ? MessageGroups.MAX : 1;
         items.add(UItem.asShadow(LocaleController.formatString(R.string.AiAskChannelsAbout, SummaryPrompt.VOLUME_POSTS[volume] * groups, SummaryPrompt.VOLUME_DIGEST_POSTS[volume] * groups, SummaryPrompt.VOLUME_POSTS_ABOUT[volume])));
+
+        items.add(TextSettingsCellFactory.of(townRow, LocaleController.getString(R.string.AiTown), getTownValue()).slug("aiTown"));
+        items.add(UItem.asShadow(LocaleController.getString(R.string.AiTownAbout)));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.AiAskMessage)));
         items.add(UItem.asCheck(webSearchRow, LocaleController.getString(R.string.AiWebSearch)).slug("aiWebSearch").setChecked(NekoConfig.aiWebSearch));
@@ -153,6 +163,18 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipAds);
             }
+        } else if (id == skipOwnRow) {
+            NekoConfig.toggleAiSummarySkipOwn();
+            item.checked = NekoConfig.aiSummarySkipOwn;
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.aiSummarySkipOwn);
+            }
+        } else if (id == townRow) {
+            showInput(LocaleController.getString(R.string.AiTown), NekoConfig.aiTown, LocaleController.getString(R.string.AiTownHint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false, null, value -> {
+                NekoConfig.setAiTown(value);
+                item.textValue = getTownValue();
+                listView.adapter.notifyItemChanged(position, PARTIAL);
+            });
         } else if (id == groupsRow) {
             NekoConfig.toggleAiSummaryGroups();
             item.checked = NekoConfig.aiSummaryGroups;

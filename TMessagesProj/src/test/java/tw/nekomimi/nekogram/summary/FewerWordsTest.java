@@ -148,4 +148,21 @@ public class FewerWordsTest {
         made.forEach(words -> fewer.add(words, 0));
         assertEquals(List.of(), fewer.take(12, made));
     }
+
+    @Test
+    public void mainWordsAreInMostOfTheSearches() {
+        var searches = List.of("тривога Київська", "тревога Киевская", "повітряна тривога", "воздушная тревога", "відбій тривоги", "ракетна небезпека");
+        assertEquals(List.of("тривога", "тревога"), FewerWords.getMain(searches, searches, 3));
+        // it has been looked for
+        assertEquals(List.of("тревога"), FewerWords.getMain(searches, List.of("Тривога"), 1));
+        // the forms of a short word
+        assertEquals(List.of("піца"), FewerWords.getMain(List.of("піца Вінниця", "доставка піци", "замовити піцу"), List.of(), 3));
+    }
+
+    @Test
+    public void oneSearchHasOnlyItsOwnWords() {
+        assertEquals(List.of("новий", "міст"), FewerWords.getMain(List.of("новий міст на 5 км"), List.of(), 3));
+        assertEquals(List.of(), FewerWords.getMain(List.of("новий міст", "рух авто"), List.of(), 3));
+        assertEquals(List.of(), FewerWords.getMain(List.of(), List.of(), 3));
+    }
 }

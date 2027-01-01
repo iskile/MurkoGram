@@ -760,4 +760,34 @@ public class SummaryPromptTest {
         assertEquals(text, SummaryPrompt.shorten(text, text.length()));
         assertEquals("a".repeat(10) + "…", SummaryPrompt.shorten("a".repeat(30), 10));
     }
+
+    @Test
+    public void ownMessagesAreOnlyTheContext() {
+        var mine = entry(1, 100, "Ann", "where do we meet? " + "x".repeat(2000));
+        mine.own = mine.aside = true;
+        var reply = entry(2, 200, "Bob", "at six", 1);
+        var chat = new Chat("Friends", "group", List.of(mine, reply), "Ann");
+        SummaryPrompt.setNumbers(List.of(chat));
+        assertEquals(0, mine.number);
+        assertEquals(1, reply.number);
+        var text = SummaryPrompt.build(List.of(chat), UTC, 10000).text;
+        assertTrue(text, text.contains("] THE USER: where do we meet?"));
+        assertTrue(text, text.contains("{1} Bob (reply to THE USER): at six"));
+        assertTrue(text, text.length() < 1200);
+        // a question is about all of them
+        assertFalse(mine.copy().aside);
+    }
+
+    @Test
+    public void modelIsToldNotToRetellTheUser() {
+        var options = new SummaryPrompt.Options();
+        options.personal = true;
+        assertFalse(SummaryPrompt.system("Ukrainian", "Ann", options).contains("The user knows what"));
+        options.aside = true;
+        assertTrue(SummaryPrompt.system("Ukrainian", "Ann", options).contains("write no point about them alone"));
+        options.stage = MessageGroups.Stage.GROUP;
+        assertTrue(SummaryPrompt.system("Ukrainian", "Ann", options).contains("note nothing about them alone"));
+        options.stage = MessageGroups.Stage.NOTES;
+        assertFalse(SummaryPrompt.system("Ukrainian", "Ann", options).contains("have no number"));
+    }
 }

@@ -258,6 +258,10 @@ public class NekoConfig {
     // the posts of the channel in its discussion group
     public static boolean aiSummarySkipPosts = true;
     public static boolean aiSummarySkipAds = true;
+    // the messages of the user are only the context of the replies to them
+    public static boolean aiSummarySkipOwn = true;
+    // for questions to the channels that name no place, empty if the user has not named any
+    public static String aiTown = "";
     public static boolean aiSummaryGroups = true;
     // of several chats; a daily digest has a setting of its own
     public static boolean aiSummaryByTopics = true;
@@ -425,6 +429,8 @@ public class NekoConfig {
             aiSummarySkipMuted = preferences.getBoolean("aiSummarySkipMuted", true);
             aiSummarySkipPosts = preferences.getBoolean("aiSummarySkipPosts", true);
             aiSummarySkipAds = preferences.getBoolean("aiSummarySkipAds", true);
+            aiSummarySkipOwn = preferences.getBoolean("aiSummarySkipOwn", true);
+            aiTown = preferences.getString("aiTown", "");
             aiSummaryGroups = preferences.getBoolean("aiSummaryGroups", true);
             aiSummaryByTopics = preferences.getBoolean("aiSummaryByTopics", true);
             aiSummaryVoices = preferences.getBoolean("aiSummaryVoices", true);
@@ -1594,6 +1600,16 @@ public class NekoConfig {
     public static void toggleAiSummaryButton() {
         aiSummaryButton = !aiSummaryButton;
         preferences.edit().putBoolean("aiSummaryButton", aiSummaryButton).apply();
+    }
+
+    public static void toggleAiSummarySkipOwn() {
+        aiSummarySkipOwn = !aiSummarySkipOwn;
+        preferences.edit().putBoolean("aiSummarySkipOwn", aiSummarySkipOwn).apply();
+    }
+
+    public static void setAiTown(String value) {
+        aiTown = value;
+        preferences.edit().putString("aiTown", value).apply();
     }
 
     public static void toggleAiSummarySkipAds() {

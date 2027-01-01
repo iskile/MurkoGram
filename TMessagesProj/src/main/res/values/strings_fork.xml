@@ -230,6 +230,8 @@
     <string name="AiFindPostsWhen">When will</string>
     <string name="AiFindPostsSaid">Was there a post about</string>
     <string name="AiFindPostsFinding">Searching channels: %1$s…</string>
+    <string name="AiFindPostsNewest">Reading the newest posts of the channels…</string>
+    <string name="AiFindPostsNewestOf">Reading the newest posts of the channels: %1$d of %2$d…</string>
     <string name="AiFindPostsAll">All posts found: %1$d</string>
     <string name="AiFindPostsAlso">The same in: %1$s</string>
     <string name="AiFindPostsNoAnswer">AI has found no answer in these posts.</string>
@@ -267,6 +269,10 @@
     <string name="AiSearchLanguagesAnswer">As in the answers</string>
     <string name="AiSearchLanguagesFinding">Looking at the last posts…</string>
     <string name="AiSearchLanguagesMax">%1$d languages at most. Remove one of them first.</string>
+    <string name="AiTown">My town</string>
+    <string name="AiTownHint">For example, Kyiv</string>
+    <string name="AiTownEmpty">Not set</string>
+    <string name="AiTownAbout">If a question in “Find in channels” names no place (“why is there an alert”, “where to order a pizza”), AI looks for this town. Its name goes to the model with every such search.</string>
     <string name="AiDecisions">Fast decisions</string>
     <string name="AiDecisionsOff">Off</string>
     <string name="AiDecisionsAbout">A special model says how likely the answer to a question is \"yes\", and writes nothing: this is faster and cheaper than a usual answer. If it does not answer, everything works as without it. It gets the posts of alerts with “Check with AI”, and what is found for your question about a chat, a message or your channels. Who decides is chosen above for every type of chats. Text from secret chats is never sent to a service.</string>
@@ -299,6 +305,11 @@
     <string name="AiWebSources">From the web:</string>
     <string name="AiWebSearched">Searched the web for: %1$s</string>
     <string name="AiWebRefused">%1$s has answered without the web search.</string>
+    <string name="AiAskWeb">Search the web</string>
+    <string name="AiAskWebAbout">The model **%1$s** gets only this text, without posts and messages. It searches with the search of its provider, which may charge for it apart.</string>
+    <string name="AiAskWebSend">Search</string>
+    <string name="AiAskWebSearching">Searching the web…</string>
+    <string name="AiAskWebBy">Answer from the web: %1$s</string>
     <string name="FindOriginal">Find the original</string>
     <string name="FindOriginalChats">Searching in your chats…</string>
     <string name="FindOriginalPublic">Searching in public channels…</string>
@@ -373,6 +384,8 @@
     <string name="AiGroupsWaiting">The provider asks to wait, going on in %1$d s</string>
     <string name="AiSummarySkipAds">Leave out advertising</string>
     <string name="AiSummarySkipAdsAbout">In all summaries and digests</string>
+    <string name="AiSummarySkipOwn">Do not retell my messages</string>
+    <string name="AiSummarySkipOwnAbout">In summaries and digests they only explain what you were answered to</string>
     <string name="AiSummaryByTopics">Group by topics</string>
     <string name="AiSummaryByTopicsAbout">In summaries of folders and of all chats, details from different chats come together. Models on the phone summarize every chat separately.</string>
     <string name="AiAskPeriodInfo">Only the messages from this time are searched: %1$s. For example:</string>

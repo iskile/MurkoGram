@@ -206,6 +206,11 @@ final class PostSearch implements MessageSearch {
         return groupWords.isEmpty() ? null : String.join(", ", groupWords);
     }
 
+    /** The groups would be searched, but the question names nothing to look for. */
+    boolean isWithoutGroups() {
+        return groupTarget != null && groupWords.isEmpty() && plan != null && plan.everything;
+    }
+
     /** The best ones first, or the newest ones if the time has parts. */
     List<Post> getPosts() {
         if (parts == null) {
@@ -311,6 +316,7 @@ final class PostSearch implements MessageSearch {
         cuts.clear();
         answered = 0;
         lastError = null;
+        fewerRefused = false;
         String pause = getPauseText(account);
         if (pause != null) {
             // the words would cost a request to the model, and nobody could look for them
@@ -332,7 +338,7 @@ final class PostSearch implements MessageSearch {
         // what the pairs have found has not all been read, so the model may name them
         var tried = getNamed();
         long now = ConnectionsManager.getInstance(account).getCurrentTime();
-        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false, groupTarget != null), SearchPlan.userForPosts(now, TimeZone.getDefault(), digest ? "" : NekoConfig.aiTown, earlier, question, tried), (answer, error) -> {
+        aiTask = AiClient.complete(target.forHelp(), SearchPlan.systemForPosts(maxWords, languages, false, groupTarget != null), SearchPlan.userForPosts(now, TimeZone.getDefault(), digest ? "" : NekoConfig.aiTown, earlier, question, tried, groupWords), (answer, error) -> {
             if (cancelled) {
                 return;
             }
@@ -355,7 +361,8 @@ final class PostSearch implements MessageSearch {
             if (plan.everything) {
                 // some of them can be there, if it has not understood what the question is about
                 plan.words.clear();
-                plan.limitToDay((int) now);
+                // in vain, so further back
+                plan.limitTo(round == 1 ? DAY : NEW_SECONDS, (int) now);
             } else if (plan.words.isEmpty() && words.isEmpty()) {
                 plan.addWordsOf(question);
             }
@@ -1044,7 +1051,9 @@ final class PostSearch implements MessageSearch {
 
     /** With what the groups know about it. */
     private void deliver(TLRPC.messages_Messages result) {
-        var words = groupTarget == null || refused || fewerRefused ? Collections.<String>emptyList() : getGroupWords();
+        boolean isRefused = refused || fewerRefused;
+        var words = groupTarget == null || isRefused ? Collections.<String>emptyList() : getGroupWords();
+        groupsRefused |= groupTarget != null && isRefused && !plan.everything;
         if (words.isEmpty()) {
             end(result);
             return;
@@ -1070,7 +1079,7 @@ final class PostSearch implements MessageSearch {
                 end(result);
             }
         });
-        groupSearch.find(words, plan.getTimes());
+        groupSearch.find(words, plan.getGroupTimes());
     }
 
     private List<String> getGroupWords() {
@@ -1079,8 +1088,8 @@ final class PostSearch implements MessageSearch {
         }
         var some = new ArrayList<>(plan.groups);
         some.removeAll(groupWords);
-        // a small model can forget them
-        return some.isEmpty() && plan.groups.isEmpty() ? FewerWords.getMain(getNamed(), groupWords, MAX_MAIN_WORDS) : some;
+        // a small model can forget them, or name the same ones again
+        return some.isEmpty() ? FewerWords.getMain(getNamed(), groupWords, MAX_MAIN_WORDS) : some;
     }
 
     private void end(TLRPC.messages_Messages result) {

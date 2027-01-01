@@ -35,6 +35,7 @@ final class EntryJson {
                 .put("number", entry.number)
                 .put("popular", entry.popular)
                 .put("aside", entry.aside)
+                .put("copies", entry.copies)
                 // null is left out
                 .put("alias", entry.alias);
     }
@@ -63,6 +64,7 @@ final class EntryJson {
         entry.number = json.getInt("number");
         entry.popular = json.getBoolean("popular");
         entry.aside = json.optBoolean("aside");
+        entry.copies = json.optInt("copies");
         entry.alias = json.has("alias") ? json.getString("alias") : null;
         return entry;
     }

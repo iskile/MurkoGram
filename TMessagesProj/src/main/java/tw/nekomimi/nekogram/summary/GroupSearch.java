@@ -74,6 +74,7 @@ public final class GroupSearch {
     private static final int MAX_THREAD = 40;
     private static final int LINE_CHARS = 30;
     private static final int LINE_TOKENS = 25;
+    private static final int BLOCKED = 100;
     private static final int DAY = 24 * 60 * 60;
 
     private final int account;
@@ -92,6 +93,7 @@ public final class GroupSearch {
     private final Map<Long, Map<Integer, TLRPC.Message>> loaded = new HashMap<>();
     private final Map<Long, TLRPC.User> users = new LinkedHashMap<>();
     private final Map<Long, TLRPC.Chat> chats = new LinkedHashMap<>();
+    private final Set<Long> blocked = new HashSet<>();
     private final Set<Integer> tokens = new HashSet<>();
     private boolean townAdded;
     private boolean refused;
@@ -119,7 +121,34 @@ public final class GroupSearch {
                 }
             }
         }
-        searchNext();
+        if (MessagesController.getInstance(account).blockedEndReached) {
+            searchNext();
+        } else {
+            loadBlocked(0);
+        }
+    }
+
+    /** Telegram itself loads only the beginning of the list, and nobody of it may get to a model. */
+    private void loadBlocked(int offset) {
+        var request = new TLRPC.TL_contacts_getBlocked();
+        request.offset = offset;
+        request.limit = BLOCKED;
+        send(request, (response, error) -> {
+            if (!(response instanceof TLRPC.contacts_Blocked list)) {
+                FileLog.e("cannot load the blocked people: " + (error == null ? null : error.text));
+                refused = true;
+                finish();
+                return;
+            }
+            for (var peer : list.blocked) {
+                blocked.add(MessageObject.getPeerId(peer.peer_id));
+            }
+            if (list.blocked.size() < BLOCKED) {
+                searchNext();
+            } else {
+                loadBlocked(offset + BLOCKED);
+            }
+        });
     }
 
     void cancel() {
@@ -223,8 +252,11 @@ public final class GroupSearch {
 
     /** Not of somebody that the user has blocked. */
     private boolean isText(TLRPC.Message message) {
-        return message != null && !(message instanceof TLRPC.TL_messageService) && !(message instanceof TLRPC.TL_messageEmpty) && !message.noforwards
-                && !UnreadSummaryHelper.getText(message).isEmpty() && MessagesController.getInstance(account).blockePeers.indexOfKey(MessageObject.getFromChatId(message)) < 0;
+        if (message == null || message instanceof TLRPC.TL_messageService || message instanceof TLRPC.TL_messageEmpty || message.noforwards || UnreadSummaryHelper.getText(message).isEmpty()) {
+            return false;
+        }
+        long sender = MessageObject.getFromChatId(message);
+        return !blocked.contains(sender) && MessagesController.getInstance(account).blockePeers.indexOfKey(sender) < 0;
     }
 
     private long getTopicId(long dialogId, TLRPC.Message message) {

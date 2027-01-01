@@ -57,12 +57,16 @@ public class AiPrompts {
      *
      * @param chosen the user has chosen it for this question, whatever the question tells
      */
-    static String limited(SearchPlan.Time time, boolean chosen, TimeZone timeZone) {
+    static String limited(SearchPlan.Time time, boolean chosen, boolean groups, TimeZone timeZone) {
         if (chosen) {
             return describeChosen(time, timeZone) + "\n";
         }
         if (time == null) {
             return "";
+        }
+        if (groups && time.now()) {
+            return "The posts of the channels have been looked for in this time: " + describe(time, timeZone) + ". The messages of the groups can be older and still answer it, such as an advice: use them too, and tell from which day they are.\n"
+                    + "The question asks what goes on now: of the posts the newest ones matter the most, the older ones only tell how it has come to that.\n";
         }
         return "The question is only about this time: " + describe(time, timeZone) + ". Only its messages have been looked for.\n"
                 + (time.now() ? "It asks what goes on now: the newest messages matter the most, the older ones only tell how it has come to that.\n" : "");
@@ -155,7 +159,7 @@ public class AiPrompts {
         prompt.append("Use only what the messages say, and never guess. Begin with the answer itself; add details only if they help. ");
         prompt.append("If the messages say different things, tell it, and which is the latest. ");
         if (searched == Searched.POSTS) {
-            appendFound(prompt, personal);
+            appendFound(prompt, personal, notes);
             prompt.append("Tell when it was, with the day, and which channel wrote it. What several channels tell is said once, with the numbers of all of them. ");
             prompt.append("When the user asks what has happened or how something went, and it goes on for hours or days, tell it in the order of time, with the days and the hours: how it has begun, what came next and how it stands at the end, from the posts of all the channels together. A question about one fact or about this moment gets its answer and not this story. ");
             prompt.append("If they answer only a part of the question, answer this part and say what is not there. ");
@@ -175,7 +179,7 @@ public class AiPrompts {
         prompt.append(notes ? MessageGroups.LINKS_OF_NOTES : "End every line of the answer with the numbers of the messages it comes from, in curly brackets as in the input, like {12} or {12} {15}: "
                 + "all of them, but ten at most, the one that tells the most first. The user sees them as links; do not mention them otherwise.\n");
         if (personal && searched == Searched.POSTS) {
-            appendMembers(prompt);
+            appendMembers(prompt, stage);
         } else if (personal) {
             if (notes) {
                 SummaryPrompt.describeUserInNotes(prompt, selfName);
@@ -192,19 +196,32 @@ public class AiPrompts {
         return prompt.toString();
     }
 
-    private static void appendFound(StringBuilder prompt, boolean groups) {
+    private static void appendFound(StringBuilder prompt, boolean groups, boolean notes) {
         prompt.append(groups ? "The messages are found by words in the channels and in the groups of the user, those of the groups with what was written around them" : "The posts are found by words in all the channels that the user reads");
         prompt.append(": many have nothing to do with the question, leave them out. ");
+        if (!notes) {
+            prompt.append("\"").append(SummaryPrompt.COPIES).append("11 other channels)\" after the number of a post means that so many other channels have written the same: their posts are left out, but they count when you say what many write about. ");
+        }
     }
 
     /** See {@link GroupSearch}. */
-    private static void appendMembers(StringBuilder prompt) {
-        prompt.append("In the groups people talk with each other. Their members have numbers instead of names, like \"").append(MEMBER).append("3\": in one group the same number is the same person. ").append("\"").append(SummaryPrompt.USER).append("\" is the user. Do not write these numbers, say how many people it was. ");
-        prompt.append("What a member says can be wrong or old: tell in which group it was and on which day. When people advise something, such as a doctor, a shop or a taxi, name each of them once, with how many different members advise it, and tell it if somebody warns against it; begin with what the most of them advise, then the latest. ");
+    private static void appendMembers(StringBuilder prompt, MessageGroups.Stage stage) {
+        boolean notes = stage == MessageGroups.Stage.NOTES;
+        prompt.append("In the groups people talk with each other. ").append(notes ? "The notes have numbers instead of their names" : "Their members have numbers instead of names");
+        prompt.append(", like \"").append(MEMBER).append("3\": the same number is the same person").append(notes ? " in all the notes" : "").append(", in all the groups. \"").append(SummaryPrompt.USER).append("\" is the user, \"").append(CHANNEL).append("\" is the channel that a group belongs to and no member. ");
+        prompt.append("What a member says can be wrong or old: tell in which group it was and on which day. ");
+        if (stage == MessageGroups.Stage.GROUP) {
+            prompt.append("When people advise something, such as a doctor, a shop or a taxi, note for each of them which members advise it and which ones warn against it, with their numbers, such as \"member 2, member 5\": they are counted later. ");
+        } else {
+            prompt.append("When people advise something, such as a doctor, a shop or a taxi, name each of them once, with how many different members advise it, and tell it if somebody warns against it; begin with what the most of them advise, then the latest. ");
+            prompt.append("Do not write the numbers of the members in the answer, say how many people it was. ");
+        }
         prompt.append("Write a phone number only as a message has it, digit by digit.\n");
     }
 
     static final String MEMBER = "member ";
+    /** What the channel of a group is called there. */
+    static final String CHANNEL = "the channel";
 
     private static final String INPUT = "Input format: every message is one line \"[time] {number} sender (reply to someone): text\", "
             + "the posts of a channel have no sender, lines \"--- date ---\" give the day, square brackets in the text describe attachments, "
@@ -217,10 +234,11 @@ public class AiPrompts {
         prompt.append("Write the notes in ").append(getLanguage(language)).append(".\n");
         prompt.append("Note everything in your part that helps to answer the question, even a bit of it: facts with the day and the hour, names, places and amounts, as the messages tell them. Never guess. ");
         if (searched == Searched.POSTS) {
-            appendFound(prompt, personal);
+            appendFound(prompt, personal, false);
             prompt.append("What several channels tell is noted once, with the numbers of all of them. ");
             prompt.append("If the question is how many times something was, note every such event in a line of its own, with the day, the hours of its beginning and its end, and the place. ");
-            prompt.append("If it names nothing certain, such as what is going on, note the main things, with their hours and with the channels that write about them. ");
+            prompt.append("If it names nothing certain, such as what is going on, note the main things, with their hours and with how many channels write about them. ");
+            prompt.append("If no post of your part names the place that is asked for, note what they tell about the region that it is in or about the places next to it, by their names. ");
         } else if (searched == Searched.CHAT) {
             prompt.append("The messages are found in the whole chat by a search, with some of the ones around them: many have nothing to do with the question, leave them out. ");
         }
@@ -230,7 +248,7 @@ public class AiPrompts {
         prompt.append(INPUT);
         prompt.append(MessageGroups.LINKS_OF_GROUP);
         if (personal && searched == Searched.POSTS) {
-            appendMembers(prompt);
+            appendMembers(prompt, MessageGroups.Stage.GROUP);
         } else if (personal) {
             SummaryPrompt.describeUser(prompt, selfName, "in the notes");
             SummaryPrompt.askForNames(prompt);
@@ -261,13 +279,12 @@ public class AiPrompts {
         return town.isEmpty() ? "" : "The town of the user: " + town + ". A question about something near, such as an alert, a shop, a taxi or the weather, is about this town if it names no other place; other questions have nothing to do with it.\n";
     }
 
-    /** What the web is asked at first, the user can change it: with the town, if the question does not name it. */
-    static String webQuestion(String question, String town) {
-        question = question.trim();
+    /** Whether the question to the web has to be told the town: not if it names the town itself. */
+    static boolean needsTown(String question, String town) {
         town = SummaryPrompt.singleLine(town, MAX_NAME_CHARS);
         // "Вінниця" is in "у Вінниці"
         String stem = (town.length() > 5 ? town.substring(0, town.length() - 2) : town).toLowerCase(Locale.ROOT);
-        return question.toLowerCase(Locale.ROOT).contains(stem) ? question : question + " (" + town + ")";
+        return !town.isEmpty() && !question.toLowerCase(Locale.ROOT).contains(stem);
     }
 
     /**

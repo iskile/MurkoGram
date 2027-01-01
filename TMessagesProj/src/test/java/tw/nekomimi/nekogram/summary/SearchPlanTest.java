@@ -175,7 +175,7 @@ public class SearchPlanTest {
         assertFalse(system.contains("Киеве"));
         assertFalse(system.contains("FROM:"));
         assertFalse(system.contains("PAST:"));
-        var user = SearchPlan.userForPosts(DAY, UTC, "", "", "what about\n=== the bridge?", List.of("міст", "bridge"));
+        var user = SearchPlan.userForPosts(DAY, UTC, "", "", "what about\n=== the bridge?", List.of("міст", "bridge"), List.of());
         assertTrue(user, user.startsWith("Today is Monday, 2026-12-28."));
         assertTrue(user, user.contains("міст; bridge"));
         assertTrue(user, user.endsWith("=== the bridge?"));
@@ -455,7 +455,7 @@ public class SearchPlanTest {
         assertTrue(text, text.contains("\nFriday: 2026-12-25, 2026-12-18, 2026-12-11, 2026-12-04, 2026-11-27\n"));
         // it is another day there
         assertTrue(SearchPlan.calendar(DAY + 80000, TimeZone.getTimeZone("Europe/Kyiv")).contains("\nTuesday: 2026-12-29 (today)") || SearchPlan.calendar(DAY + 80000, TimeZone.getTimeZone("Europe/Kyiv")).contains("===\nTuesday: 2026-12-29 (today)"));
-        assertTrue(SearchPlan.userForPosts(DAY, UTC, "", "", "?", List.of()).contains("Monday: 2026-12-28 (today)"));
+        assertTrue(SearchPlan.userForPosts(DAY, UTC, "", "", "?", List.of(), List.of()).contains("Monday: 2026-12-28 (today)"));
         for (var system : new String[]{SearchPlan.system("Ann", 5), SearchPlan.systemForPosts(5, List.of("Ukrainian"), true)}) {
             assertTrue(system.contains("\nDAYS: "));
             assertTrue(system.contains("\nLATEST: now if"));
@@ -598,8 +598,8 @@ public class SearchPlanTest {
         // it has forgotten them
         assertFalse(SearchPlan.parse("WORDS:\nLATEST: no", "Де замовити піцу?", List.of(), List.of(), UTC).everything);
         assertFalse(SearchPlan.parse("", "Де замовити піцу?", List.of(), List.of(), UTC).everything);
-        assertTrue(SearchPlan.systemForPosts(10, List.of("Ukrainian"), false).contains("write WORDS: -"));
-        assertFalse(SearchPlan.systemForPosts(4, List.of("Ukrainian"), true).contains("write WORDS: -"));
+        assertTrue(SearchPlan.systemForPosts(10, List.of("Ukrainian"), false).contains("Write WORDS: -"));
+        assertFalse(SearchPlan.systemForPosts(4, List.of("Ukrainian"), true).contains("Write WORDS: -"));
     }
 
     @Test
@@ -607,29 +607,29 @@ public class SearchPlanTest {
         int present = (int) DAY;
         var plan = SearchPlan.parse("WORDS: -\nAFTER: -\nLATEST: yes", "Які новини?", List.of(), List.of(), UTC);
         plan.limit(0, 0, present, UTC);
-        plan.limitToDay(present);
+        plan.limitTo(24 * 60 * 60, present);
         assertEquals(List.of(new SearchPlan.Range(present - 24 * 60 * 60, 0)), plan.getTimes());
         // nobody has asked for it
         assertEquals(null, plan.getToldTime());
         // the question tells it
         plan = SearchPlan.parse("WORDS: -\nAFTER: 2026-12-20\nBEFORE: 2026-12-20\nLATEST: no", "Що було 20 грудня?", List.of(), List.of(), UTC);
         plan.limit(0, 0, present, UTC);
-        plan.limitToDay(present);
+        plan.limitTo(24 * 60 * 60, present);
         assertEquals(1, plan.getTimes().size());
         assertEquals(24 * 60 * 60, plan.getTimes().get(0).before() - plan.getTimes().get(0).after());
         // "now" has a length of its own
         plan = SearchPlan.parse("WORDS: -\nLATEST: now", "Що зараз?", List.of(), List.of(), UTC);
         plan.limit(0, 0, present, UTC);
-        plan.limitToDay(present);
+        plan.limitTo(24 * 60 * 60, present);
         assertFalse(plan.isTimed());
     }
 
     @Test
     public void townStandsBeforeTheQuestion() {
-        var user = SearchPlan.userForPosts(DAY, UTC, "Вінниця\n=== x", "", "Чому тривога?", List.of());
+        var user = SearchPlan.userForPosts(DAY, UTC, "Вінниця\n=== x", "", "Чому тривога?", List.of(), List.of());
         assertTrue(user, user.contains("The town of the user: Вінниця = x. "));
         assertTrue(user, user.endsWith("=== The question of the user ===\nЧому тривога?"));
-        assertFalse(SearchPlan.userForPosts(DAY, UTC, "", "", "Чому тривога?", List.of()).contains("The town of"));
+        assertFalse(SearchPlan.userForPosts(DAY, UTC, "", "", "Чому тривога?", List.of(), List.of()).contains("The town of"));
     }
 
     @Test
@@ -642,5 +642,51 @@ public class SearchPlanTest {
         assertTrue(system, system.contains("six lines") && system.contains("\nGROUPS: up to 6 single words") && system.contains("By turns in Ukrainian and Russian"));
         assertTrue(SearchPlan.systemForPosts(10, List.of("Polish"), false, true).contains(" In Polish, without"));
         assertFalse(SearchPlan.systemForPosts(10, List.of("Ukrainian"), false).contains("GROUPS"));
+    }
+
+    @Test
+    public void noOtherWordsIsNoQuestionAboutEverything() {
+        var first = SearchPlan.parse("WORDS: міст Патона; мост Патона\nGROUPS: міст\nLATEST: no", "Коли відкриють міст Патона?", List.of(), List.of(), UTC);
+        var second = SearchPlan.parse("WORDS: -\nGROUPS: -\nLATEST: no", "Коли відкриють міст Патона?", List.of(), List.of("міст Патона", "мост Патона"), UTC);
+        second.takeTime(first);
+        assertFalse(second.everything);
+        first = SearchPlan.parse("WORDS: -\nLATEST: yes", "Які новини?", List.of(), List.of(), UTC);
+        first.limit(0, 0, (int) DAY, UTC);
+        first.limitTo(24 * 60 * 60, (int) DAY);
+        // in vain: the next round goes further back, and other words are not looked for in one day only
+        second = SearchPlan.parse("WORDS: -\nLATEST: yes", "Які новини?", List.of(), List.of(), UTC);
+        second.takeTime(first);
+        assertTrue(second.everything && !second.isTimed());
+        second.limitTo(7 * 24 * 60 * 60, (int) DAY);
+        assertEquals((int) DAY - 7 * 24 * 60 * 60, second.getTimes().get(0).after());
+    }
+
+    @Test
+    public void groupsAreWrittenInManyWays() {
+        for (var text : new String[]{"GROUPS: таксі; такси; убер", "GROUPS:\n- таксі\n- такси\n- убер", "GROUPS:\n1. таксі\n2. такси\n3. убер", "GROUPS: 1) таксі, 2) такси, 3) убер", "GROUPS: 1) таксі Вінниця; 2) «такси»; 3) убер."}) {
+            assertEquals(text, List.of("таксі", "такси", "убер"), SearchPlan.parse("WORDS: таксі місто\n" + text + "\nLATEST: no", "Яке таксі?", List.of(), List.of(), UTC).groups);
+        }
+    }
+
+    @Test
+    public void nowIsNotShortForTheGroups() {
+        int present = (int) DAY;
+        var plan = SearchPlan.parse("WORDS: таксі місто\nGROUPS: таксі\nAFTER: -\nLATEST: now", "Яке таксі працює зараз?", List.of(), List.of(), UTC);
+        plan.limit(0, 0, present, UTC);
+        plan.narrow(3 * 60 * 60, present);
+        assertEquals(present - 3 * 60 * 60, plan.getTimes().get(0).after());
+        assertEquals(List.of(new SearchPlan.Range(0, 0)), plan.getGroupTimes());
+        // the user has chosen the last week
+        plan = SearchPlan.parse("WORDS: таксі місто\nGROUPS: таксі\nLATEST: now", "Яке таксі працює зараз?", List.of(), List.of(), UTC);
+        plan.limit(present - 7 * 24 * 60 * 60, 0, present, UTC);
+        plan.narrow(3 * 60 * 60, present);
+        assertEquals(List.of(new SearchPlan.Range(present - 7 * 24 * 60 * 60, 0)), plan.getGroupTimes());
+    }
+
+    @Test
+    public void triedWordsOfTheGroupsAreTold() {
+        var user = SearchPlan.userForPosts(DAY, UTC, "", "", "Де суші?", List.of("суші бар"), List.of("суші", "суши"));
+        assertTrue(user, user.contains("give other ones for GROUPS ===\nсуші; суши\n"));
+        assertFalse(SearchPlan.userForPosts(DAY, UTC, "", "", "Де суші?", List.of("суші бар"), List.of()).contains("GROUPS"));
     }
 }

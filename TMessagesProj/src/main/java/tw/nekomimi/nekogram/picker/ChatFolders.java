@@ -106,7 +106,7 @@ public final class ChatFolders {
     }
 
     /** Whether a chat that is not known is not among the chats of the user at all. */
-    static boolean isEverythingLoaded(int account) {
+    public static boolean isEverythingLoaded(int account) {
         var config = UserConfig.getInstance(account);
         return !hasMore(account) && config.isPinnedDialogsLoaded(0) && (!hasArchive(MessagesController.getInstance(account)) || config.isPinnedDialogsLoaded(1));
     }

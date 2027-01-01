@@ -94,10 +94,14 @@ public class AiPromptsTest {
         assertEquals("what goes on now", AiPrompts.getAskedTime(now, zone));
         assertEquals("", AiPrompts.getAskedTime(null, zone));
 
-        assertEquals("", AiPrompts.limited(null, false, zone));
-        assertFalse(AiPrompts.limited(yesterday, false, zone).contains("goes on now"));
-        assertTrue(AiPrompts.limited(now, false, zone).contains("from Sunday, 2026-12-27 23:00 to now. Only"));
-        assertTrue(AiPrompts.limited(now, false, zone).contains("the newest messages matter the most"));
+        assertEquals("", AiPrompts.limited(null, false, false, zone));
+        assertFalse(AiPrompts.limited(yesterday, false, false, zone).contains("goes on now"));
+        assertTrue(AiPrompts.limited(now, false, false, zone).contains("from Sunday, 2026-12-27 23:00 to now. Only"));
+        assertTrue(AiPrompts.limited(now, false, false, zone).contains("the newest messages matter the most"));
+        // an advice in a group is not from the last hours
+        var groups = AiPrompts.limited(now, false, true, zone);
+        assertTrue(groups, groups.contains("The messages of the groups can be older") && !groups.contains("is only about this time"));
+        assertEquals(AiPrompts.limited(yesterday, false, false, zone), AiPrompts.limited(yesterday, false, true, zone));
         var days = new SearchPlan.Time(List.of(new SearchPlan.Range(day, 0), new SearchPlan.Range(0, day - 86400)), false);
         assertTrue(AiPrompts.limitedAround(days, false, zone).contains("from Monday, 2026-12-28 00:00 to now; until the end of Saturday, 2026-12-26."));
         assertEquals("", AiPrompts.limitedAround(null, false, zone));
@@ -110,12 +114,12 @@ public class AiPromptsTest {
         var zone = java.util.TimeZone.getTimeZone("UTC");
         int day = 1798416000; // 2026-12-28
         var week = new SearchPlan.Time(List.of(new SearchPlan.Range(day - 7 * 86400, 0)), false);
-        for (var text : new String[]{AiPrompts.limited(null, true, zone), AiPrompts.limitedAround(null, true, zone)}) {
+        for (var text : new String[]{AiPrompts.limited(null, true, false, zone), AiPrompts.limitedAround(null, true, zone)}) {
             assertTrue(text, text.contains("The user has chosen the time for this question: all the time."));
             assertTrue(text, text.contains("does not count"));
         }
-        assertTrue(AiPrompts.limited(week, true, zone).contains("for this question: from Monday, 2026-12-21 00:00 to now."));
-        assertFalse(AiPrompts.limited(week, true, zone).contains("The question is only about"));
+        assertTrue(AiPrompts.limited(week, true, false, zone).contains("for this question: from Monday, 2026-12-21 00:00 to now."));
+        assertFalse(AiPrompts.limited(week, true, false, zone).contains("The question is only about"));
     }
 
     @Test
@@ -393,11 +397,11 @@ public class AiPromptsTest {
     }
 
     @Test
-    public void webIsAskedAboutTheTownOnce() {
-        assertEquals("Де замовити піцу? (Вінниця)", AiPrompts.webQuestion(" Де замовити піцу? ", "Вінниця"));
-        assertEquals("Де замовити піцу у Вінниці?", AiPrompts.webQuestion("Де замовити піцу у Вінниці?", "Вінниця"));
-        assertEquals("Таксі Львів", AiPrompts.webQuestion("Таксі Львів", "Львів"));
-        assertEquals("Де замовити піцу?", AiPrompts.webQuestion("Де замовити піцу?", ""));
+    public void webIsToldTheTownThatTheQuestionDoesNotName() {
+        assertTrue(AiPrompts.needsTown("Де замовити піцу?", "Вінниця"));
+        assertFalse(AiPrompts.needsTown("Де замовити піцу у Вінниці?", "Вінниця"));
+        assertFalse(AiPrompts.needsTown("Таксі Львів", "Львів"));
+        assertFalse(AiPrompts.needsTown("Де замовити піцу?", ""));
     }
 
     @Test
@@ -419,9 +423,22 @@ public class AiPromptsTest {
         for (var stage : MessageGroups.Stage.values()) {
             var system = AiPrompts.question("Ukrainian", "Taras", true, true, AiPrompts.Searched.POSTS, stage);
             assertTrue(system, system.contains("like \"member 3\"") && system.contains("in the groups of the user"));
+            // the parts are put together later: then one person is counted once
+            assertEquals(system, stage == MessageGroups.Stage.GROUP, system.contains("such as \"member 2, member 5\""));
+            assertEquals(system, stage != MessageGroups.Stage.GROUP, system.contains("Do not write the numbers of the members"));
             assertFalse(system, system.contains("Taras") || system.contains("[[Ann]]"));
             assertFalse(AiPrompts.question("Ukrainian", "Taras", true, false, AiPrompts.Searched.POSTS, stage).contains("member 3"));
             assertFalse(AiPrompts.question("Ukrainian", "Taras", true, true, AiPrompts.Searched.CHAT, stage).contains("member 3"));
         }
+    }
+
+    @Test
+    public void samePostsOfOtherChannelsAreExplained() {
+        for (var stage : MessageGroups.Stage.values()) {
+            var system = AiPrompts.question("Ukrainian", "", true, false, AiPrompts.Searched.POSTS, stage);
+            assertEquals(system, stage != MessageGroups.Stage.NOTES, system.contains("(also in 11 other channels)"));
+            assertTrue(system, system.contains("about the region"));
+        }
+        assertFalse(AiPrompts.question("Ukrainian", "", true, false, AiPrompts.Searched.CHAT).contains("(also in"));
     }
 }

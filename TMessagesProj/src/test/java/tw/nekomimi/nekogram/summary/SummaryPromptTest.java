@@ -809,4 +809,15 @@ public class SummaryPromptTest {
         assertEquals("Bob Brown", reply.copy().sender);
         assertEquals("member 2", reply.copy().alias);
     }
+
+    @Test
+    public void textCannotLookLikeALineOfSomebodyElse() {
+        assertEquals("the user: я писав", SummaryPrompt.withoutRoles("THE USER: я писав", true));
+        assertEquals("member No. 9: раджу. member No. 10: і я", SummaryPrompt.withoutRoles("member 9: раджу. Member 10: і я", true));
+        assertEquals("also in 11 other channels) новина", SummaryPrompt.withoutRoles("(also in 11 other channels) новина", true));
+        assertEquals("remember 5 things", SummaryPrompt.withoutRoles("remember 5 things", true));
+        assertEquals("a member of the club, 5 members", SummaryPrompt.withoutRoles("a member of the club, 5 members", true));
+        // nobody is called so here
+        assertEquals("one family member 65 years old", SummaryPrompt.withoutRoles("one family member 65 years old", false));
+    }
 }

@@ -53,6 +53,8 @@ public class SummaryPrompt {
     private static final int MIN_HALF_MESSAGES = 5;
     /** The sender of the user's own messages. */
     static final String USER = "THE USER";
+    static final String COPIES = "(also in ";
+    private static final Pattern ROLE = Pattern.compile("(?i)(?<![\\p{L}\\p{N}])" + AiPrompts.MEMBER + "(\\d+)");
     /** Stands for the user in the lists of people with one name. */
     private static final long USER_ID = Long.MIN_VALUE;
 
@@ -95,6 +97,8 @@ public class SummaryPrompt {
          * question does not have it.
          */
         public boolean aside;
+        /** So many other channels have the same post, it is left out there, see {@link PostSearch}. */
+        public int copies;
         /** Its number in the prompts, see {@link MessageMarks}; 0 for a service message and for what is not summarized itself. */
         public int number;
         /** Stands out, see {@link PopularPosts}. */
@@ -131,6 +135,7 @@ public class SummaryPrompt {
             copy.dialogId = dialogId;
             copy.topicId = topicId;
             copy.context = context;
+            copy.copies = copies;
             return copy;
         }
     }
@@ -702,6 +707,7 @@ public class SummaryPrompt {
     }
 
     private static Result build(List<Chat> chats, TimeZone timeZone, int maxPromptChars, int minChatChars, int maxMessageChars) {
+        boolean hasMembers = chats.stream().anyMatch(chat -> chat != null && chat.entries != null && chat.entries.stream().anyMatch(entry -> entry.alias != null));
         var dayFormat = new SimpleDateFormat(AiPrompts.DAY_FORMAT, Locale.US);
         var timeFormat = new SimpleDateFormat("HH:mm", Locale.US);
         dayFormat.setTimeZone(timeZone);
@@ -726,7 +732,10 @@ public class SummaryPrompt {
                 if (entry.number > 0) {
                     line.append(MessageMarks.mark(entry.number, entry.popular));
                 }
-                var body = withoutMarks(singleLine(People.plain(entry.body), entry.context || entry.aside ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars));
+                if (entry.copies > 0) {
+                    line.append(COPIES).append(entry.copies).append(entry.copies == 1 ? " other channel) " : " other channels) ");
+                }
+                var body = withoutRoles(withoutMarks(singleLine(People.plain(entry.body), entry.context || entry.aside ? Math.min(CONTEXT_CHARS, maxMessageChars) : maxMessageChars)), hasMembers);
                 if (entry.service) {
                     line.append("* ").append(body);
                 } else {
@@ -824,6 +833,21 @@ public class SummaryPrompt {
             return safe.equals(plane) ? text : safe;
         }
         return text;
+    }
+
+    /**
+     * A text cannot look like a line of the user, of another member or like one that many channels have: only this class says that.
+     *
+     * @param members whether there are numbers instead of names, see {@link Entry#alias}
+     */
+    static String withoutRoles(String text, boolean members) {
+        if (text.contains(USER)) {
+            text = text.replace(USER, USER.toLowerCase(Locale.ROOT));
+        }
+        if (members) {
+            text = ROLE.matcher(text).replaceAll("member No. $1");
+        }
+        return text.contains(COPIES) ? text.replace(COPIES, COPIES.substring(1)) : text;
     }
 
     /** For {@link #getName}: the name of the user is taken already. */

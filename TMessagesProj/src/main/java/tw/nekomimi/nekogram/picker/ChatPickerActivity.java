@@ -42,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -74,6 +75,8 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
     private boolean required;
     private Predicate<Long> offered = id -> true;
     private Predicate<Long> first = id -> false;
+    private Predicate<Long> marked = id -> false;
+    private final HashSet<Long> listed = new HashSet<>();
 
     private final int unreadRow = rowId++;
     private final int allRow = rowId++;
@@ -119,6 +122,12 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
     public ChatPickerActivity setOffered(Predicate<Long> offered, Predicate<Long> first) {
         this.offered = offered;
         this.first = first;
+        return this;
+    }
+
+    /** @param marked whether a chat is chosen already, asked once for every chat when it gets into the list: most of them are loaded later */
+    public ChatPickerActivity setMarked(Predicate<Long> marked) {
+        this.marked = marked;
         return this;
     }
 
@@ -181,6 +190,10 @@ public class ChatPickerActivity extends BaseNekoSettingsActivity implements Noti
         for (var dialog : new ArrayList<>(controller.getAllDialogs())) {
             if (!(dialog instanceof TLRPC.TL_dialog) || !isOffered(controller, dialog.id)) {
                 continue;
+            }
+            if (listed.add(dialog.id) && marked.test(dialog.id)) {
+                before.add(dialog.id);
+                chosen.add(dialog.id);
             }
             dialogs.put(dialog.id, dialog);
             now.add(createRow(controller, dialog));

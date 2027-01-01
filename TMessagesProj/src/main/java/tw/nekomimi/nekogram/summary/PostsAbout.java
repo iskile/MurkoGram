@@ -166,7 +166,7 @@ final class PostsAbout {
             }
             long now = ConnectionsManager.getInstance(account).getCurrentTime();
             var system = SearchPlan.systemForPosts(SearchPlan.getMaxChannelWords(languages.size()), languages, true);
-            aiTask = AiClient.complete(target.forHelp(), system, SearchPlan.userForPosts(now, TimeZone.getDefault(), "", earlier, question, Collections.emptyList()), (answer, error) -> {
+            aiTask = AiClient.complete(target.forHelp(), system, SearchPlan.userForPosts(now, TimeZone.getDefault(), "", earlier, question, Collections.emptyList(), Collections.emptyList()), (answer, error) -> {
                 if (cancelled) {
                     return;
                 }

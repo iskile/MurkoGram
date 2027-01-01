@@ -12,11 +12,13 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Currency;
 import java.util.LinkedHashSet;
 import java.util.List;
 
 import tw.nekomimi.nekogram.NekoConfig;
+import tw.nekomimi.nekogram.picker.ChatFolders;
 import tw.nekomimi.nekogram.picker.ChatPickerActivity;
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.ExchangeRates;
@@ -68,37 +70,37 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
         return count == 0 ? LocaleController.getString(R.string.AiListEmpty) : String.valueOf(count);
     }
 
-    /** @param on only the ones that the search may read */
-    private LinkedHashSet<Long> getGroups(boolean on) {
+    /** How many groups the search may read, "12+" while Telegram has not loaded all the chats. */
+    private CharSequence getGroupsValue() {
         var allowed = NekoConfig.getAiSearchGroups(getUserConfig().getClientUserId());
-        var groups = new LinkedHashSet<Long>();
+        int count = 0;
         for (var dialog : new ArrayList<>(getMessagesController().getAllDialogs())) {
-            var chat = dialog.id < 0 ? getMessagesController().getChat(-dialog.id) : null;
-            if (on ? GroupSearch.canRead(currentAccount, allowed, dialog.id, chat) : GroupSearch.isGroup(chat)) {
-                groups.add(dialog.id);
-            }
+            count += dialog.id < 0 && GroupSearch.canRead(currentAccount, allowed, dialog.id, getMessagesController().getChat(-dialog.id)) ? 1 : 0;
         }
-        return groups;
+        return ChatFolders.isEverythingLoaded(currentAccount) ? getCount(count) : count == 0 ? "" : count + "+";
     }
 
     private void chooseGroups() {
         var controller = getMessagesController();
-        // a group that comes into the list later has not been left out by the user
-        var offered = getGroups(false);
+        long user = getUserConfig().getClientUserId();
+        var allowed = NekoConfig.getAiSearchGroups(user);
         String town = SearchGroups.getStem(NekoConfig.aiTown);
-        presentFragment(new ChatPickerActivity(LocaleController.getString(R.string.AiSearchGroupsChoose), getGroups(true), marked -> {
-            offered.addAll(marked);
+        // a group that is not in the list has not been left out by the user
+        var offered = new LinkedHashSet<Long>();
+        presentFragment(new ChatPickerActivity(LocaleController.getString(R.string.AiSearchGroupsChoose), Collections.emptyList(), marked -> {
             var open = new LinkedHashSet<Long>();
             for (long id : offered) {
                 if (ChatObject.isPublic(controller.getChat(-id))) {
                     open.add(id);
                 }
             }
-            long user = getUserConfig().getClientUserId();
-            NekoConfig.setAiSearchGroups(user, SearchGroups.choose(NekoConfig.getAiSearchGroups(user), marked, offered, open));
+            NekoConfig.setAiSearchGroups(user, SearchGroups.choose(allowed, marked, offered, open));
         }).setOffered(id -> id < 0 && GroupSearch.isGroup(controller.getChat(-id)), id -> {
             var chat = controller.getChat(-id);
             return chat != null && SearchGroups.isOfTown(chat.title, town);
+        }).setMarked(id -> {
+            offered.add(id);
+            return GroupSearch.canRead(currentAccount, allowed, id, controller.getChat(-id));
         }));
     }
 
@@ -148,7 +150,7 @@ public class NekoAiSettingsActivity extends BaseNekoSettingsActivity {
 
         items.add(UItem.asCheck(searchGroupsRow, LocaleController.getString(R.string.AiSearchGroups)).slug("aiSearchGroups").setChecked(NekoConfig.aiSearchGroups));
         if (NekoConfig.aiSearchGroups) {
-            items.add(TextSettingsCellFactory.of(chooseGroupsRow, LocaleController.getString(R.string.AiSearchGroupsChoose), getCount(getGroups(true).size())).slug("aiSearchGroupsChoose"));
+            items.add(TextSettingsCellFactory.of(chooseGroupsRow, LocaleController.getString(R.string.AiSearchGroupsChoose), getGroupsValue()).slug("aiSearchGroupsChoose"));
         }
         items.add(UItem.asShadow(LocaleController.getString(R.string.AiSearchGroupsAbout)));
 

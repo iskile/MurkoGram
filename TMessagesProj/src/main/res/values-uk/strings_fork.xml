@@ -242,6 +242,7 @@
     <string name="AiFindGroupsSearched">Шукали в групах: %1$s</string>
     <string name="AiFindGroupsNothing">У групах нічого не знайдено: %1$s</string>
     <string name="AiFindGroupsNoModel">Групи не читали: модель, вибрана для груп, не готова.</string>
+    <string name="AiFindGroupsNoSubject">Групи не читали: питання не називає, що саме шукати.</string>
     <string name="AiFindGroupsNoPhone">[цього номера немає в повідомленнях]</string>
     <string name="AiFindPostsAll">Усі знайдені дописи: %1$d</string>
     <string name="AiFindPostsAlso">Те саме в: %1$s</string>
@@ -280,7 +281,7 @@
     <string name="AiFindPostsWaitMinutes_few">Telegram просить зачекати з пошуком ще %1$d хвилини: запитів було забагато.</string>
     <string name="AiFindPostsWaitMinutes_many">Telegram просить зачекати з пошуком ще %1$d хвилин: запитів було забагато.</string>
     <string name="AiFindPostsWaitMinutes_other">Telegram просить зачекати з пошуком ще %1$d хвилини: запитів було забагато.</string>
-    <string name="AiSearchChannels">Пошук у каналах</string>
+    <string name="AiSearchChannels">Пошук у каналах і групах</string>
     <string name="AiSearchLanguages">Мови пошуку</string>
     <string name="AiSearchLanguagesAbout">Цими мовами AI добирає слова для пошуку в каналах: у «Знайти в каналах», у дайджесті за темою і в питанні про допис. Відповідь завжди мовою підсумків. Кожна мова додає пошуки в Telegram, тому їх щонайбільше %1$d.</string>
     <string name="AiSearchLanguagesChannels">За мовами моїх каналів</string>
@@ -290,7 +291,7 @@
     <string name="AiTown">Моє місто</string>
     <string name="AiTownHint">Наприклад, Київ</string>
     <string name="AiTownEmpty">Не вказано</string>
-    <string name="AiTownAbout">Якщо питання в «Знайти в каналах» не називає місця («чому тривога», «де замовити піцу»), AI шукатиме про це місто. Його назва йде до моделі разом із кожним таким пошуком.</string>
+    <string name="AiTownAbout">Якщо питання до каналів і груп не називає місця («чому тривога», «де замовити піцу»), AI шукатиме про це місто. Його назва йде до моделі разом із кожним таким пошуком.</string>
     <string name="AiDecisions">Швидкі рішення</string>
     <string name="AiDecisionsOff">Вимкнено</string>
     <string name="AiDecisionsAbout">Спеціальна модель каже, наскільки ймовірна відповідь «так» на запитання, і нічого не пише: це швидше й дешевше за звичайну відповідь. Якщо вона не відповість, усе працюватиме як без неї. Вона отримає дописи підписок з увімкненим «Перевіряти через AI» і повідомлення, знайдені для вашого запитання про чат, повідомлення чи канали. Хто саме вирішує, вибирають вище для кожного типу чатів. Текст із секретних чатів ніколи не надсилається сервісам.</string>
@@ -324,7 +325,8 @@
     <string name="AiWebSearched">Шукали в інтернеті: %1$s</string>
     <string name="AiWebRefused">%1$s: відповідь без пошуку в інтернеті.</string>
     <string name="AiAskWeb">Пошукати в інтернеті</string>
-    <string name="AiAskWebAbout">Модель **%1$s** отримає лише цей текст, без дописів і повідомлень. Вона шукає через пошук свого провайдера, і за це може бути окрема плата.</string>
+    <string name="AiAskWebAbout">Модель **%1$s** отримає лише цей текст і місто, якщо його позначено, без дописів і повідомлень. Вона шукає через пошук свого провайдера, і за це може бути окрема плата.</string>
+    <string name="AiAskWebTown">Додати моє місто: %1$s</string>
     <string name="AiAskWebSend">Шукати</string>
     <string name="AiAskWebSearching">Шукаю в інтернеті…</string>
     <string name="AiAskWebBy">Відповідь з інтернету: %1$s</string>

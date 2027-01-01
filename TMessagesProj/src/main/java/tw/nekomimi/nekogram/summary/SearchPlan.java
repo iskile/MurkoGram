@@ -60,6 +60,9 @@ final class SearchPlan {
     private static final Pattern NO_WORDS = Pattern.compile("(?iu)\\W*(?:[-–—]|none|nothing|n/a)\\W*");
     private static final Pattern MARKUP = Pattern.compile("^[\\s*_`\"'«“]+|[\\s*_`\"'»”]+$");
     private static final Pattern POINT = Pattern.compile("^\\s*(?:\\d{1,2}[.)]|[-•*])\\s+");
+    private static final Pattern SEPARATOR = Pattern.compile("[;,\\n]");
+    private static final Pattern NUMBER_OF_LIST = Pattern.compile("^\\s*\\d{1,2}[.)]\\s*");
+    private static final Pattern FIRST_WORD = Pattern.compile("[\\p{L}\\p{N}][^\\s]*");
     private static final Pattern TIME = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})(?:[ T]+(\\d{1,2}:\\d{2}))?");
     private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
     private static final Pattern RIGHT_NOW = Pattern.compile("(?iu)(?<!\\p{L})(now|currently|at the moment|зараз|щойно|наразі|цієї миті|сейчас|только что|в данный момент)(?!\\p{L})");
@@ -92,6 +95,8 @@ final class SearchPlan {
     private List<Range> asked = times;
     // what the question itself tells, without what the user has chosen
     private List<Range> told = times;
+    // nobody has named the time, see limitTo
+    private boolean limited;
 
     /**
      * A part of the time.
@@ -117,6 +122,11 @@ final class SearchPlan {
     /** The parts of the time to search in, one without limits if the question names none. */
     List<Range> getTimes() {
         return times.isEmpty() ? Collections.singletonList(new Range(0, 0)) : times;
+    }
+
+    /** The same for the groups: an advice is not old after a few hours, so "now" does not make the time short there. */
+    List<Range> getGroupTimes() {
+        return asked.isEmpty() ? Collections.singletonList(new Range(0, 0)) : asked;
     }
 
     boolean isTimed() {
@@ -290,7 +300,8 @@ final class SearchPlan {
             prompt.append(NOTHING_TO_FIND);
             appendPast(prompt);
         } else {
-            prompt.append("Only if the question names no thing, person or place to look for, like \"what is going on\" or \"what is the news\", write WORDS: - and the newest posts are read instead\n");
+            prompt.append("A question about any thing, service, rule, person or place has searches, also if posts may not answer it: \"where to order a pizza\" is about pizza and delivery. ");
+            prompt.append("Write WORDS: - only if it names nothing of this kind, like \"what is going on\" or \"what is the news\": then the newest posts are read\n");
         }
         if (groups) {
             appendGroups(prompt, languages);
@@ -304,11 +315,15 @@ final class SearchPlan {
     /**
      * As {@link #user}.
      *
-     * @param town see {@link AiPrompts#town}
+     * @param town        see {@link AiPrompts#town}
+     * @param triedGroups the words that have been looked for in the groups
      */
-    static String userForPosts(long now, TimeZone timeZone, String town, String earlier, String question, Collection<String> tried) {
+    static String userForPosts(long now, TimeZone timeZone, String town, String earlier, String question, Collection<String> tried, Collection<String> triedGroups) {
         var prompt = new StringBuilder(AiPrompts.today(now, timeZone)).append(calendar(now, timeZone)).append(TimeZones.describeQuestion(question, now, timeZone)).append(AiPrompts.town(town)).append(earlier);
         appendTried(prompt, tried);
+        if (!triedGroups.isEmpty()) {
+            prompt.append("=== The groups have been searched for these words, give other ones for GROUPS ===\n").append(String.join("; ", triedGroups)).append('\n');
+        }
         return prompt.append(AiPrompts.questionTail(question).trim()).toString();
     }
 
@@ -400,9 +415,12 @@ final class SearchPlan {
             plan.channels = new ArrayList<>();
             addAll(plan.channels, channels, Collections.emptyList(), MAX_CHANNEL_WORDS_LANGUAGES);
         }
-        for (var words : get(answer, "GROUPS").split("[;,]")) {
+        for (var words : SEPARATOR.split(get(answer, "GROUPS"))) {
             // a message of a group seldom has two words of one search
-            addAll(plan.groups, words.trim().replaceAll("\\s.*", ""), Collections.emptyList(), GroupSearch.MAX_WORDS);
+            var word = FIRST_WORD.matcher(NUMBER_OF_LIST.matcher(words).replaceFirst(""));
+            if (word.find()) {
+                addAll(plan.groups, word.group(), Collections.emptyList(), GroupSearch.MAX_WORDS);
+            }
         }
         addAll(plan.past, get(answer, "PAST"), Collections.emptyList(), MAX_PAST);
         // one usual word would find the posts of years about anything
@@ -564,10 +582,11 @@ final class SearchPlan {
         times = asked = parts.size() == 1 && parts.get(0).after <= 0 && parts.get(0).before == 0 ? Collections.emptyList() : parts;
     }
 
-    /** Of the newest posts nobody needs those of a week ago, if the question tells no time. */
-    void limitToDay(int present) {
+    /** Of the newest posts nobody needs the old ones, if the question tells no time. @param length in seconds */
+    void limitTo(int length, int present) {
         if (times.isEmpty() && !now) {
-            times = asked = Collections.singletonList(new Range(present - DAY, 0));
+            times = asked = Collections.singletonList(new Range(present - length, 0));
+            limited = true;
         }
     }
 
@@ -581,10 +600,12 @@ final class SearchPlan {
 
     /** As in the round before: other words are looked for, and not another time. */
     void takeTime(SearchPlan last) {
-        times = asked = last.asked;
+        times = asked = last.limited ? Collections.emptyList() : last.asked;
         told = last.told;
         latest = last.latest;
         now = last.now;
+        // "-" means that there are no other words, and not that the question names nothing
+        everything &= last.everything;
         // the chat has been searched in vain, and the other channels not yet
         if (last.channels != null) {
             channels = last.channels;

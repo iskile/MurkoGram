@@ -1826,6 +1826,8 @@ public class UnreadSummaryHelper {
         boolean everywhere;
         // the web is asked and not the messages: whom the user has sent the text to, null otherwise
         AiClient.Target web;
+        // goes with it, empty if the user does not want that
+        String webTown = "";
         String webAnswer;
         List<AiProtocol.Source> webSources = Collections.emptyList();
         // the time that is searched, null for all of it
@@ -1844,7 +1846,6 @@ public class UnreadSummaryHelper {
         // what the models have got in all the rounds of the search
         private int read;
         // the messages of the groups apart, and the groups that they are from
-        private int groupsCount;
         private int groupsRead;
         final Set<String> groupTitles = new LinkedHashSet<>();
         private int readFrom;
@@ -1866,6 +1867,7 @@ public class UnreadSummaryHelper {
             copy.search = search;
             copy.everywhere = everywhere;
             copy.web = web;
+            copy.webTown = webTown;
             copy.period = period;
             copy.timed = timed;
             copy.previous = error == null ? this : null;
@@ -1878,12 +1880,30 @@ public class UnreadSummaryHelper {
             parts.clear();
             error = null;
             note = "";
+            // of an earlier try, and a new search can find nothing at all
+            partError = null;
+            blockedError = null;
+            planLimit = false;
         }
 
-        /** At the end of a round. */
+        /** At the end of a round. Of the groups only what a model has answered about: another one can have failed. */
         void addRead() {
-            groupsRead += groupsCount;
-            groupsCount = 0;
+            var chats = new HashSet<Long>();
+            for (var part : parts) {
+                for (var entry : part.answer == null ? Collections.<SummaryPrompt.Entry>emptyList() : part.prompt.included) {
+                    if (entry.alias != null) {
+                        chats.add(entry.dialogId);
+                        groupsRead++;
+                    }
+                }
+            }
+            for (var sources : groups.values()) {
+                for (var source : sources) {
+                    if (chats.contains(source.dialogId)) {
+                        groupTitles.add(source.title);
+                    }
+                }
+            }
             if (count > 0) {
                 readFrom = read == 0 ? super.from : Math.min(readFrom, super.from);
                 readTo = Math.max(readTo, to);
@@ -3184,11 +3204,9 @@ public class UnreadSummaryHelper {
             for (var part : portion.parts) {
                 included.addAll(part.prompt.included);
             }
-            int inGroups = included.size();
             if (asking != null) {
                 // these are told apart: the number of the posts is of all that is found
                 included.removeIf(entry -> entry.alias != null);
-                inGroups -= included.size();
             }
             portion.from = Integer.MAX_VALUE;
             portion.to = 0;
@@ -3198,14 +3216,6 @@ public class UnreadSummaryHelper {
             }
             if (asking != null) {
                 asking.count = included.size();
-                asking.groupsCount = inGroups;
-                for (var sources : asking.groups.values()) {
-                    for (var source : sources) {
-                        if (!"channel".equals(source.type) && isAboutChannels()) {
-                            asking.groupTitles.add(source.title);
-                        }
-                    }
-                }
                 return;
             }
             portion.count = 0;
@@ -3490,6 +3500,12 @@ public class UnreadSummaryHelper {
             texts.add(asking.text);
             for (var entry : part.prompt.included) {
                 texts.add(entry.body);
+            }
+            for (var sources : asking.groups.values()) {
+                for (var source : sources) {
+                    // "Таксі 050..." is the title of a channel too
+                    texts.add(source.title);
+                }
             }
             for (var asked : getAsked(part.target)) {
                 texts.add(asked.answer());
@@ -3898,7 +3914,7 @@ public class UnreadSummaryHelper {
             if (asking != null || isBusy()) {
                 return;
             }
-            boolean repeat = !renewTargets() && question.canRepeat();
+            boolean repeat = !renewTargets() && question.canRepeat() && canReadGroups(question);
             if (!startQuestion(question)) {
                 return;
             }
@@ -3926,10 +3942,25 @@ public class UnreadSummaryHelper {
             askAbout(copies.values());
         }
 
+        /** Whether the settings still let the same model read the groups that the messages are from. */
+        private boolean canReadGroups(Question question) {
+            var allowed = NekoConfig.getAiSearchGroups(UserConfig.getInstance(account).getClientUserId());
+            var controller = MessagesController.getInstance(account);
+            for (var sources : question.groups.values()) {
+                for (var source : sources) {
+                    if (isAboutChannels() && !"channel".equals(source.type) && (!NekoConfig.aiSearchGroups || !AiClient.getTarget(NekoConfig.AI_CHATS_GROUPS).isSame(source.target)
+                            || !GroupSearch.canRead(account, allowed, source.dialogId, controller.getChat(-source.dialogId)))) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         /** Nothing of the chats goes there: the user has seen the text. */
         private void askWeb(Question question) {
             showProgress(LocaleController.getString(R.string.AiAskWebSearching));
-            String input = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), TimeZone.getDefault()) + AiPrompts.questionTail(question.text);
+            String input = AiPrompts.today(ConnectionsManager.getInstance(account).getCurrentTime(), TimeZone.getDefault()) + AiPrompts.town(question.webTown) + AiPrompts.questionTail(question.text);
             aiTask = AiClient.complete(question.web, AiPrompts.web(getLanguage()), input, Collections.emptyList(), true, 0, (answer, error) -> {
                 aiTask = null;
                 if (answer == null) {
@@ -3939,9 +3970,10 @@ public class UnreadSummaryHelper {
                 }
                 question.webAnswer = AiPrompts.withoutMarkdown(answer.getText()).trim();
                 question.webSources = WebQuestion.limit(answer.sources);
-                question.note = LocaleController.formatString(R.string.AiAskWebBy, question.web.getTitle());
+                // without the search it is from the memory of the model
+                question.note = answer.noSearch == null ? LocaleController.formatString(R.string.AiAskWebBy, question.web.getTitle()) : "";
                 for (var note : new String[]{WebQuestion.describeQueries(answer), WebQuestion.describeRefusal(answer, question.web)}) {
-                    question.note += note == null ? "" : "\n" + note;
+                    question.note += note == null ? "" : question.note.isEmpty() ? note : "\n" + note;
                 }
                 endQuestion();
                 keepQuestions();
@@ -3959,12 +3991,13 @@ public class UnreadSummaryHelper {
             if (target == null || window == null || window.getView() == null || !canAsk()) {
                 return;
             }
-            WebQuestion.edit(window.getView(), target, text, asked -> {
+            WebQuestion.edit(window.getView(), target, text, old == null || !old.webTown.isEmpty(), (asked, town) -> {
                 if (!canAsk()) {
                     return;
                 }
                 var question = new Question(asked);
                 question.web = target;
+                question.webTown = town;
                 int index = old == null ? -1 : questions.indexOf(old);
                 if (index >= 0) {
                     question.previous = old.error == null ? old : null;
@@ -4019,7 +4052,7 @@ public class UnreadSummaryHelper {
                 return new QuestionActions(this::canAsk, () -> editWeb(question, question.text), null, null, null, null, () -> remove(question));
             }
             // what the chats do not tell is no question to the web, and what the channels do not can be there
-            Runnable web = isAboutChannels() && AiClient.getWebTarget() != null ? () -> editWeb(null, AiPrompts.webQuestion(question.text, NekoConfig.aiTown)) : null;
+            Runnable web = isAboutChannels() && AiClient.getWebTarget() != null ? () -> editWeb(null, question.text) : null;
             // a question about a summary is about its messages, whatever their time is
             boolean searched = kind == KIND_QUESTIONS || question.search != null;
             return new QuestionActions(this::canAsk, () -> repeat(question), !searched ? null : () -> {
@@ -4124,6 +4157,8 @@ public class UnreadSummaryHelper {
             var source = getSearched(question);
             question.askedOf.add(source.target.key);
             question.read = 0;
+            question.groupsRead = 0;
+            question.groupTitles.clear();
             String earlier = AiPrompts.earlier(getAsked(source.target), AiPrompts.MAX_EARLIER_CHARS / 5);
             var listener = new MessageSearch.Listener() {
                 @Override
@@ -4200,6 +4235,8 @@ public class UnreadSummaryHelper {
             int currentGeneration = generation;
             Utilities.globalQueue.postRunnable(() -> {
                 var pages = new HashMap<Long, Page>();
+                // one person can write in several groups
+                var members = new HashMap<Long, String>();
                 for (var source : channels.values()) {
                     var page = new Page();
                     try {
@@ -4209,7 +4246,7 @@ public class UnreadSummaryHelper {
                     }
                     Collections.sort(page.entries, (a, b) -> Integer.compare(a.id, b.id));
                     if (!"channel".equals(source.type)) {
-                        hideNames(page.entries);
+                        hideNames(page.entries, results.get(source.dialogId).messages, members);
                     }
                     pages.put(source.dialogId, page);
                 }
@@ -4241,11 +4278,38 @@ public class UnreadSummaryHelper {
         }
 
         /** Those who write in a group have not agreed to be read by a model: it only has to know who is the same person. */
-        private static void hideNames(List<SummaryPrompt.Entry> entries) {
-            var members = new HashMap<Long, String>();
+        private static void hideNames(List<SummaryPrompt.Entry> entries, List<TLRPC.Message> messages, Map<Long, String> members) {
+            var posts = new HashSet<Integer>();
+            for (var message : messages) {
+                if (isPostOfChannel(message)) {
+                    posts.add(message.id);
+                }
+            }
             entries.removeIf(entry -> entry.service);
             for (var entry : entries) {
-                entry.alias = members.computeIfAbsent(entry.senderId, id -> AiPrompts.MEMBER + (members.size() + 1));
+                boolean isPost = posts.contains(entry.id);
+                entry.alias = isPost ? AiPrompts.CHANNEL : members.computeIfAbsent(entry.senderId, id -> AiPrompts.MEMBER + (members.size() + 1));
+                // it has been found as the others have, and is read as a whole
+                entry.context = false;
+            }
+        }
+
+        /** As in {@link MessageObject#isForwardedChannelPost}: a channel writes in its group by itself. */
+        private static boolean isPostOfChannel(TLRPC.Message message) {
+            return message.fwd_from != null && message.fwd_from.channel_post != 0 && message.from_id instanceof TLRPC.TL_peerChannel && message.fwd_from.saved_from_peer instanceof TLRPC.TL_peerChannel
+                    && message.from_id.channel_id == message.fwd_from.saved_from_peer.channel_id;
+        }
+
+        /** A model sees only one of the same posts, so it is told how many there are. */
+        private static void addCopies(Question question, List<Source> read) {
+            var copies = new HashMap<String, Integer>();
+            for (var post : question.getPosts()) {
+                copies.put(post.dialogId + "|" + post.id, post.others.size());
+            }
+            for (var source : read) {
+                for (var entry : source.entries) {
+                    entry.copies = entry.alias != null ? 0 : copies.getOrDefault(entry.dialogId + "|" + entry.id, 0);
+                }
             }
         }
 
@@ -4253,6 +4317,7 @@ public class UnreadSummaryHelper {
         private void read(Question question, TLRPC.messages_Messages found) {
             if (isAboutChannels()) {
                 readPosts(sources.get(0).target, found, read -> {
+                    addCopies(question, read);
                     if (read.isEmpty()) {
                         showAnswer();
                     } else {
@@ -4372,7 +4437,7 @@ public class UnreadSummaryHelper {
             String before = target.isDevice ? earlier : "";
             // what a search has found is another thing for every question
             boolean again = !target.isDevice && asking.search == null;
-            String limited = asking.search == null ? "" : AiPrompts.limited(asking.search.getTime(), asking.timed, TimeZone.getDefault());
+            String limited = asking.search == null ? "" : AiPrompts.limited(asking.search.getTime(), asking.timed, personal && isAboutChannels(), TimeZone.getDefault());
             var texts = getTexts(group);
             String today = getToday(texts, asking.text, target);
             String town = searched == AiPrompts.Searched.POSTS ? AiPrompts.town(NekoConfig.aiTown) : "";
@@ -4445,6 +4510,11 @@ public class UnreadSummaryHelper {
         private void showAnswer() {
             var question = asking;
             if (question.search != null) {
+                if (question.getFound().isEmpty() && question.partError != null) {
+                    // the answer can be in what this model has not read: another try asks only it
+                    fail(question.partError, this::requestSummary);
+                    return;
+                }
                 question.addRead();
                 if (question.getFound().isEmpty() && question.search.canGoOn()) {
                     var read = new ArrayList<SummaryPrompt.Entry>();
@@ -4470,6 +4540,8 @@ public class UnreadSummaryHelper {
                 if (question.search instanceof PostSearch posts) {
                     if (posts.describeGroups() != null) {
                         addNote(LocaleController.formatString(question.groupsRead > 0 ? R.string.AiFindGroupsSearched : R.string.AiFindGroupsNothing, posts.describeGroups()));
+                    } else if (posts.isWithoutGroups()) {
+                        addNote(LocaleController.getString(R.string.AiFindGroupsNoSubject));
                     } else if (NekoConfig.aiSearchGroups && !AiClient.getTarget(NekoConfig.AI_CHATS_GROUPS).isReady()) {
                         addNote(LocaleController.getString(R.string.AiFindGroupsNoModel));
                     }

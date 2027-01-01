@@ -276,6 +276,8 @@
     <string name="AiAskReadMore">Posts read: %1$d of more than %2$d (%3$s)</string>
     <string name="AiAskReadAll">Posts read: %1$d (%2$s)</string>
     <string name="AiFindPostsWait">Telegram asks to wait with the search for a while: there have been too many requests.</string>
+    <string name="AiFindPostsWaitMinutes_one">Telegram asks to wait with the search for %1$d more minute: there have been too many requests.</string>
+    <string name="AiFindPostsWaitMinutes_other">Telegram asks to wait with the search for %1$d more minutes: there have been too many requests.</string>
     <string name="AiSearchChannels">Search in channels</string>
     <string name="AiSearchLanguages">Languages of the search</string>
     <string name="AiSearchLanguagesAbout">The AI chooses the words for a search in your channels in these languages: for “Find in channels”, for a digest about one subject and for a question about a post. The answer is always in the language of the summaries. Every language adds searches in Telegram, %1$d at most.</string>

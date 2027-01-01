@@ -276,6 +276,10 @@
     <string name="AiAskReadMore">Прочитано дописів: %1$d із понад %2$d (%3$s)</string>
     <string name="AiAskReadAll">Прочитано дописів: %1$d (%2$s)</string>
     <string name="AiFindPostsWait">Telegram просить трохи зачекати з пошуком: запитів було забагато.</string>
+    <string name="AiFindPostsWaitMinutes_one">Telegram просить зачекати з пошуком ще %1$d хвилину: запитів було забагато.</string>
+    <string name="AiFindPostsWaitMinutes_few">Telegram просить зачекати з пошуком ще %1$d хвилини: запитів було забагато.</string>
+    <string name="AiFindPostsWaitMinutes_many">Telegram просить зачекати з пошуком ще %1$d хвилин: запитів було забагато.</string>
+    <string name="AiFindPostsWaitMinutes_other">Telegram просить зачекати з пошуком ще %1$d хвилини: запитів було забагато.</string>
     <string name="AiSearchChannels">Пошук у каналах</string>
     <string name="AiSearchLanguages">Мови пошуку</string>
     <string name="AiSearchLanguagesAbout">Цими мовами AI добирає слова для пошуку в каналах: у «Знайти в каналах», у дайджесті за темою і в питанні про допис. Відповідь завжди мовою підсумків. Кожна мова додає пошуки в Telegram, тому їх щонайбільше %1$d.</string>

@@ -97,6 +97,7 @@ public class UnreadSummaryHelper {
     // a small model mixes up the chats when there are many of them in one prompt
     private static final int DEVICE_CHATS_PER_PROMPT = 8;
     private static final int MAX_GROUP_TITLES = 3;
+    private static final int SOURCES_AT_ONCE = 4;
     // how many questions of a summary are asked again in halves: AICore limits the number of questions
     private static final int MAX_HALVED = 8;
     // the marks of the turns that the model's template adds
@@ -1946,7 +1947,9 @@ public class UnreadSummaryHelper {
         private boolean opened;
         private int generation;
         private int sourceIndex;
-        private int requestToken;
+        // several chats at once
+        private int loading;
+        private final Set<Integer> tokens = new HashSet<>();
         private AiClient.Task aiTask;
         // the one that is at work now
         private GroupReader reader;
@@ -2681,7 +2684,7 @@ public class UnreadSummaryHelper {
                 source.failed = false;
             }
             showProgress(LocaleController.getString(R.string.AiSummaryLoadingMessages));
-            fetchNextSource();
+            fetchSources();
         }
 
         private void showProgress(String status) {
@@ -2705,10 +2708,11 @@ public class UnreadSummaryHelper {
         private void cancel() {
             // callbacks of the previous run compare their generation and drop out
             generation++;
-            if (requestToken != 0) {
-                ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
-                requestToken = 0;
+            for (int token : tokens) {
+                ConnectionsManager.getInstance(account).cancelRequest(token, true);
             }
+            tokens.clear();
+            loading = 0;
             if (aiTask != null) {
                 aiTask.cancel();
                 aiTask = null;
@@ -2731,33 +2735,31 @@ public class UnreadSummaryHelper {
         }
 
         private boolean isBusy() {
-            return requestToken != 0 || aiTask != null || reader != null && reader.isBusy() || voiceReader != null || search != null && search.isBusy();
+            return loading > 0 || aiTask != null || reader != null && reader.isBusy() || voiceReader != null || search != null && search.isBusy();
         }
 
-        private void fetchNextSource() {
-            while (sourceIndex < sources.size() && sources.get(sourceIndex).done) {
-                sourceIndex++;
+        /** A few chats at once: one after another those of a digest took minutes. */
+        private void fetchSources() {
+            while (loading < SOURCES_AT_ONCE && sourceIndex < sources.size()) {
+                var source = sources.get(sourceIndex++);
+                if (!source.done && source.loaded < source.limit && MessagesController.getInstance(account).getInputPeer(source.dialogId) != null) {
+                    loading++;
+                    fetchPage(source, source.offsetId);
+                }
             }
-            if (sourceIndex >= sources.size()) {
+            if (loading == 0) {
                 readVoices(sources, this::summarize);
-                return;
             }
-            fetchPage(sources.get(sourceIndex), sources.get(sourceIndex).offsetId);
         }
 
         private void finishSource() {
-            sourceIndex++;
-            fetchNextSource();
+            loading--;
+            fetchSources();
         }
 
         private void fetchPage(Source source, int offsetId) {
-            var controller = MessagesController.getInstance(account);
-            var peer = controller.getInputPeer(source.dialogId);
+            var peer = MessagesController.getInstance(account).getInputPeer(source.dialogId);
             int limit = Math.min(PAGE_SIZE, source.limit - source.loaded);
-            if (peer == null || limit <= 0) {
-                finishSource();
-                return;
-            }
             TLObject request;
             if (source.topicId != 0) {
                 var req = new TLRPC.TL_messages_getReplies();
@@ -2782,7 +2784,8 @@ public class UnreadSummaryHelper {
             boolean countOwn = source.recentFallback || source.from > 0;
             // more than one request to the model holds: Telegram can ask to wait then
             boolean more = kind == KIND_CHAT && source.loaded >= SummaryPrompt.VOLUME_MESSAGES[NekoConfig.aiSummaryVolume];
-            requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> {
+            int[] token = new int[1];
+            token[0] = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> {
                 var page = new Page();
                 if (response instanceof TLRPC.messages_Messages res) {
                     try {
@@ -2795,13 +2798,14 @@ public class UnreadSummaryHelper {
                     if (currentGeneration != generation) {
                         return;
                     }
-                    requestToken = 0;
+                    tokens.remove(token[0]);
                     if (error != null) {
                         if (more) {
                             // there is enough for a summary, the rest is for the button under it
                             source.hasMore = !source.recentFallback;
                             finishSource();
                         } else if (kind == KIND_CHAT) {
+                            loading--;
                             fail(error.text, this::loadPortion);
                         } else {
                             // one inaccessible chat must not break the whole digest
@@ -2855,6 +2859,7 @@ public class UnreadSummaryHelper {
                     }
                 });
             }, more ? ConnectionsManager.RequestFlagDoNotWaitFloodWait : 0);
+            tokens.add(token[0]);
         }
 
         /** What is said in the voice messages becomes a part of their lines. */

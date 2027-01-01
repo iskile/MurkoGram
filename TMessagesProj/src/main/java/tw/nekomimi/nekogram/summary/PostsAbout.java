@@ -153,6 +153,12 @@ final class PostsAbout {
             addSearches(plan.channels);
             return;
         }
+        String pause = PostSearch.getPauseText(account);
+        if (pause != null) {
+            result.error = pause;
+            onFound.accept(result);
+            return;
+        }
         onProgress.accept(LocaleController.getString(R.string.AiAskPlanning));
         ChannelLanguages.getNames(account, languages -> {
             if (cancelled) {

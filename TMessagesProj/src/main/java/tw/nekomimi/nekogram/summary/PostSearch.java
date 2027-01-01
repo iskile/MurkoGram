@@ -311,6 +311,12 @@ final class PostSearch implements MessageSearch {
         cuts.clear();
         answered = 0;
         lastError = null;
+        String pause = getPauseText(account);
+        if (pause != null) {
+            // the words would cost a request to the model, and nobody could look for them
+            listener.onFailed(null, pause);
+            return;
+        }
         listener.onProgress(LocaleController.getString(R.string.AiAskPlanning));
         preparing = true;
         ChannelLanguages.getNames(account, languages -> {
@@ -595,7 +601,10 @@ final class PostSearch implements MessageSearch {
 
     /** One search in all the channels, the newest posts first. Telegram never makes it wait: too many of them fail at once. */
     static int request(int account, String words, SearchPlan.Range time, int limit, RequestDelegate callback) {
-        return ConnectionsManager.getInstance(account).sendRequest(createRequest(true, words, time, limit), (response, error) -> AndroidUtilities.runOnUIThread(() -> callback.run(response, error)), ConnectionsManager.RequestFlagDoNotWaitFloodWait);
+        return ConnectionsManager.getInstance(account).sendRequest(createRequest(true, words, time, limit), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            keep(account, error);
+            callback.run(response, error);
+        }), ConnectionsManager.RequestFlagDoNotWaitFloodWait);
     }
 
     /** @param channels or all the groups */
@@ -611,6 +620,21 @@ final class PostSearch implements MessageSearch {
         request.offset_peer = new TLRPC.TL_inputPeerEmpty();
         request.limit = limit;
         return request;
+    }
+
+    /** @param error of a search in all the chats, see {@link SearchPause} */
+    static void keep(int account, TLRPC.TL_error error) {
+        if (error == null) {
+            SearchPause.forget(account);
+        } else if (isRefused(error)) {
+            SearchPause.remember(account, error.text, ConnectionsManager.getInstance(account).getCurrentTime());
+        }
+    }
+
+    /** Null if Telegram has not asked to wait with the searches. */
+    static String getPauseText(int account) {
+        int minutes = SearchPause.getMinutes(account, ConnectionsManager.getInstance(account).getCurrentTime());
+        return minutes == 0 ? null : LocaleController.formatPluralString("AiFindPostsWaitMinutes", minutes);
     }
 
     /** There have been too many searches: the next ones would fail too. */

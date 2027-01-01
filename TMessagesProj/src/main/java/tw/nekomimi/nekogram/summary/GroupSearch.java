@@ -160,6 +160,9 @@ public final class GroupSearch {
         listener.onProgress(LocaleController.formatString(R.string.AiFindGroupsFinding, step.words));
         TLObject request = step.dialogId == 0 ? PostSearch.createRequest(false, step.words, step.time, FOUND) : createRequest(step);
         send(request, (response, error) -> {
+            if (step.dialogId == 0) {
+                PostSearch.keep(account, error);
+            }
             if (response instanceof TLRPC.messages_Messages found) {
                 addHits(step, found);
                 if (step.dialogId == 0 && found.messages.size() >= FOUND) {

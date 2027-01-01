@@ -12,6 +12,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.function.Consumer;
 
 import tw.nekomimi.nekogram.NekoConfig;
 
@@ -42,6 +44,7 @@ final class ChatSearch implements MessageSearch {
     private static final int FOUND_BY_WORD = 40;
     private static final int WORDS_WITH_PERSON = 3;
     private static final int AROUND = 8;
+    private static final int AT_ONCE = 3;
     private static final int EXAMPLES = 8;
     // of the newest message, when they are only read because of the time
     private static final int LATEST_RANK = 10;
@@ -100,7 +103,8 @@ final class ChatSearch implements MessageSearch {
     private String lastError;
     // the latest messages are the whole chat
     private boolean complete;
-    private int requestToken;
+    // several searches at once
+    private final Set<Integer> tokens = new HashSet<>();
     private AiClient.Task aiTask;
     private boolean cancelled;
     // the message that the question is about, null if it is about the chat
@@ -160,7 +164,7 @@ final class ChatSearch implements MessageSearch {
 
     @Override
     public boolean isBusy() {
-        return !cancelled && (requestToken != 0 || aiTask != null);
+        return !cancelled && (!tokens.isEmpty() || aiTask != null);
     }
 
     @Override
@@ -192,10 +196,10 @@ final class ChatSearch implements MessageSearch {
     @Override
     public void cancel() {
         cancelled = true;
-        if (requestToken != 0) {
-            ConnectionsManager.getInstance(account).cancelRequest(requestToken, true);
-            requestToken = 0;
+        for (int token : tokens) {
+            ConnectionsManager.getInstance(account).cancelRequest(token, true);
         }
+        tokens.clear();
         if (aiTask != null) {
             aiTask.cancel();
             aiTask = null;
@@ -259,7 +263,10 @@ final class ChatSearch implements MessageSearch {
                         if (!latest.contains(about.id)) {
                             // the user has chosen another time
                             addLatest(latest.size());
-                            request(getHistory(about.id, 0, -AROUND, AROUND * 2), around -> addAround(around, false));
+                            request(getHistory(about.id, 0, -AROUND, AROUND * 2), around -> {
+                                addAround(around, false);
+                                next();
+                            });
                             return;
                         }
                         SearchPlan.spread(chosen, latest, false);
@@ -402,11 +409,7 @@ final class ChatSearch implements MessageSearch {
                 filter.q = name;
                 req.filter = filter;
                 req.limit = 10;
-                requestToken = ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (cancelled) {
-                        return;
-                    }
-                    requestToken = 0;
+                send(req, (response, error) -> {
                     if (response instanceof TLRPC.channels_ChannelParticipants res) {
                         remember(res.users, res.chats);
                     }
@@ -418,7 +421,7 @@ final class ChatSearch implements MessageSearch {
                         plan.words.add(0, name);
                     }
                     next();
-                }));
+                });
             });
         }
         steps.add(() -> {
@@ -452,6 +455,32 @@ final class ChatSearch implements MessageSearch {
         }
     }
 
+    /** Steps that do not need each other, a few at once; the next step comes after all of them. */
+    private void addTogether(List<Consumer<Runnable>> parts) {
+        if (parts.isEmpty()) {
+            return;
+        }
+        steps.add(() -> {
+            var waiting = new ArrayDeque<>(parts);
+            int[] left = {parts.size()};
+            var onDone = new Runnable() {
+                @Override
+                public void run() {
+                    left[0]--;
+                    var part = waiting.poll();
+                    if (part != null) {
+                        part.accept(this);
+                    } else if (left[0] == 0) {
+                        next();
+                    }
+                }
+            };
+            for (int i = Math.min(AT_ONCE, parts.size()); i > 0; i--) {
+                waiting.remove().accept(onDone);
+            }
+        });
+    }
+
     private void addSearches() {
         answered = 0;
         lastError = null;
@@ -462,17 +491,19 @@ final class ChatSearch implements MessageSearch {
             // no search can find it more times, and it is needed whatever the time is
             SearchPlan.count(hits, about.id, about.date, ABOUT_SCORE);
         }
+        var searches = new ArrayList<Consumer<Runnable>>();
         for (var word : searched) {
-            addSearch(word, 0, 2);
+            addSearch(searches, word, 0, 2);
         }
         for (long person : people.keySet()) {
             for (var word : searched.subList(0, withPerson)) {
-                addSearch(word, person, 3);
+                addSearch(searches, word, person, 3);
             }
             if (round == 1) {
-                addSearch("", person, 1);
+                addSearch(searches, "", person, 1);
             }
         }
+        addTogether(searches);
         if (searched.isEmpty() && people.isEmpty() && older.isEmpty()) {
             if (plan.now) {
                 var dates = new ArrayList<Integer>();
@@ -592,42 +623,39 @@ final class ChatSearch implements MessageSearch {
         });
     }
 
-    private void addSearch(String word, long person, int score) {
+    private void addSearch(List<Consumer<Runnable>> searches, String word, long person, int score) {
         var controller = MessagesController.getInstance(account);
         var from = person == 0 ? null : controller.getInputPeer(person);
         if (from instanceof TLRPC.TL_inputPeerEmpty) {
             return;
         }
         for (var time : plan.getTimes()) {
-            addSearch(word, person, from, time, score);
+            searches.add(onDone -> search(word, person, from, time, score, onDone));
         }
     }
 
-    private void addSearch(String word, long person, TLRPC.InputPeer from, SearchPlan.Range time, int score) {
-        var controller = MessagesController.getInstance(account);
-        steps.add(() -> {
-            listener.onProgress(LocaleController.formatString(R.string.AiAskFinding, word.isEmpty() ? people.get(person) : word));
-            var req = new TLRPC.TL_messages_search();
-            req.peer = controller.getInputPeer(dialogId);
-            req.q = word;
-            req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
-            req.limit = FOUND_BY_WORD;
-            req.min_date = time.after();
-            req.max_date = time.before();
-            if (from != null) {
-                req.from_id = from;
-                req.flags |= 1;
+    private void search(String word, long person, TLRPC.InputPeer from, SearchPlan.Range time, int score, Runnable onDone) {
+        listener.onProgress(LocaleController.formatString(R.string.AiAskFinding, word.isEmpty() ? people.get(person) : word));
+        var req = new TLRPC.TL_messages_search();
+        req.peer = MessagesController.getInstance(account).getInputPeer(dialogId);
+        req.q = word;
+        req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+        req.limit = FOUND_BY_WORD;
+        req.min_date = time.after();
+        req.max_date = time.before();
+        if (from != null) {
+            req.from_id = from;
+            req.flags |= 1;
+        }
+        if (topicId != 0) {
+            req.top_msg_id = (int) topicId;
+            req.flags |= 2;
+        }
+        request(req, found -> {
+            for (var message : found) {
+                hit(message, score);
             }
-            if (topicId != 0) {
-                req.top_msg_id = (int) topicId;
-                req.flags |= 2;
-            }
-            request(req, found -> {
-                for (var message : found) {
-                    hit(message, score);
-                }
-                next();
-            });
+            onDone.run();
         });
     }
 
@@ -659,6 +687,7 @@ final class ChatSearch implements MessageSearch {
         var chat = dialogId < 0 ? MessagesController.getInstance(account).getChat(-dialogId) : null;
         boolean ownIds = topicId == 0 && ChatObject.isChannel(chat);
         var ids = new LinkedHashSet<Integer>();
+        var reads = new ArrayList<Consumer<Runnable>>();
         for (var cluster : SearchPlan.cluster(best, maxClusters)) {
             int newest = latest.indexOf(cluster.to());
             int oldest = latest.indexOf(cluster.from());
@@ -671,7 +700,10 @@ final class ChatSearch implements MessageSearch {
                     ids.add(id);
                 }
             } else {
-                steps.add(() -> request(getHistory(cluster.to(), 0, -AROUND, AROUND * 2 + Math.min(PAGE / 2, cluster.to() - cluster.from())), around -> addAround(around, false)));
+                reads.add(onDone -> request(getHistory(cluster.to(), 0, -AROUND, AROUND * 2 + Math.min(PAGE / 2, cluster.to() - cluster.from())), around -> {
+                    addAround(around, false);
+                    onDone.run();
+                }));
             }
         }
         replied.keySet().removeIf(id -> {
@@ -683,22 +715,24 @@ final class ChatSearch implements MessageSearch {
         if (ownIds) {
             ids.addAll(replied.keySet());
         } else if (!replied.isEmpty()) {
-            addMessages(new ArrayList<>(replied.keySet()), replied);
+            addMessages(reads, new ArrayList<>(replied.keySet()), replied);
         }
         var wanted = new ArrayList<>(ids);
         for (int from = 0; from < wanted.size(); from += PAGE) {
-            addMessages(wanted.subList(from, Math.min(wanted.size(), from + PAGE)), replied);
+            addMessages(reads, wanted.subList(from, Math.min(wanted.size(), from + PAGE)), replied);
         }
+        addTogether(reads);
     }
 
-    private void addMessages(List<Integer> ids, Map<Integer, Integer> replied) {
-        steps.add(() -> request(getMessages(ids), found -> {
+    private void addMessages(List<Consumer<Runnable>> reads, List<Integer> ids, Map<Integer, Integer> replied) {
+        reads.add(onDone -> request(getMessages(ids), found -> {
             for (var message : found) {
                 if (replied.containsKey(message.id)) {
                     chosen.merge(message.id, replied.get(message.id), Math::min);
                 }
             }
             addAround(found, true);
+            onDone.run();
         }));
     }
 
@@ -708,7 +742,6 @@ final class ChatSearch implements MessageSearch {
             ids.add(message.id);
         }
         SearchPlan.spread(chosen, ids, byId);
-        next();
     }
 
     private boolean isInTime(TLRPC.Message message) {
@@ -799,13 +832,21 @@ final class ChatSearch implements MessageSearch {
         return req;
     }
 
-    /** A request that fails gives nothing, and the others go on. */
-    private void request(TLObject request, Utilities.Callback<List<TLRPC.Message>> onDone) {
-        requestToken = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+    private void send(TLObject request, RequestDelegate onDone) {
+        int[] token = new int[1];
+        token[0] = ConnectionsManager.getInstance(account).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (cancelled) {
                 return;
             }
-            requestToken = 0;
+            tokens.remove(token[0]);
+            onDone.run(response, error);
+        }));
+        tokens.add(token[0]);
+    }
+
+    /** A request that fails gives nothing, and the others go on. */
+    private void request(TLObject request, Utilities.Callback<List<TLRPC.Message>> onDone) {
+        send(request, (response, error) -> {
             var found = new ArrayList<TLRPC.Message>();
             if (response instanceof TLRPC.messages_Messages res) {
                 answered++;
@@ -823,7 +864,7 @@ final class ChatSearch implements MessageSearch {
                 lastError = error.text;
             }
             onDone.run(found);
-        }));
+        });
     }
 
     private void remember(List<TLRPC.User> newUsers, List<TLRPC.Chat> newChats) {

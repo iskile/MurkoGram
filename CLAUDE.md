@@ -156,6 +156,8 @@ The workflow file `.github/workflows/fork-build.yml` describes the build, the se
 | A window becomes protected from copying only when a protected post has got to the model, and it says so | one of thirty posts that are found by chance would lock it for nothing |
 | An answer of one model is not given to another one in the cloud as an earlier answer | it can retell channels that the other one must not get |
 | A search in all the channels does not wait when Telegram asks for it (`RequestFlagDoNotWaitFloodWait`), the answer is made from what is found | the app would stand still for minutes without a word |
+| After such a refusal the next question is told at once how long to wait (`SearchPause`), before it asks a model for the words | the request would be paid for, and nobody could look for its words |
+| Up to four chats of a digest are loaded at the same time, and up to three searches are made at once in one chat | one after another the chats of a digest took minutes, and the background has only ten |
 | Removing a question and clearing the conversation do not ask, but can be undone. Asking again keeps the old answer until there is a new one | nothing is lost by a wrong tap or without a connection |
 | Models on the phone summarize many chats one by one, without topics | their context is too small to compare chats |
 | Gemini Nano makes no digest in the background | AICore answers only while the app is on the screen. A downloaded model does it instead; without one a notification offers to make it |

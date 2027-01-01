@@ -1347,6 +1347,8 @@ public final class Watcher {
         private int token;
         private AiClient.Task task;
         private int total;
+        // chats and searches that Telegram has not answered
+        private int failed;
         private boolean answered;
         private boolean stopped;
 
@@ -1386,6 +1388,8 @@ public final class Watcher {
                 token = 0;
                 if (loaded != null) {
                     add(loaded);
+                } else {
+                    failed++;
                 }
                 next();
             }));
@@ -1403,6 +1407,8 @@ public final class Watcher {
                     token = 0;
                     if (!stopped && response instanceof TLRPC.messages_Messages result) {
                         add(read(account, result));
+                    } else {
+                        failed++;
                     }
                     next();
                 }));
@@ -1515,7 +1521,8 @@ public final class Watcher {
             for (var other : others.subList(0, Math.min(TEST_REJECTED, others.size()))) {
                 sources.add(createSource(fragment, other.post, other.reason));
             }
-            String result = LocaleController.formatString(R.string.AiWatchTested, messages.size(), fitting.size());
+            String result = LocaleController.formatString(R.string.AiWatchTested, messages.size(), fitting.size())
+                    + (failed == 0 ? "" : ". " + LocaleController.formatString(R.string.AiWatchTestUnread, failed, total));
             if (sources.isEmpty()) {
                 BulletinFactory.of(fragment).createSimpleBulletin(R.raw.chats_infotip, result).show();
                 return;

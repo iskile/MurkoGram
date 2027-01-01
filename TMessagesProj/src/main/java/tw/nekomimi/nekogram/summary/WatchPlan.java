@@ -19,6 +19,14 @@ final class WatchPlan {
     private static final int MAX_POST_CHARS = 1500;
 
     private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(NAME|WORDS|WITHOUT|PLACES|OTHER PLACES|FILES)\\b[^\\p{L}\\p{N}\\n:=-]*[:=](.*)$");
+    // the answer about the posts: "The posts: 1, 3-5 and 7", "0", "0, none of them"; not "These do not count: 2"
+    // only these words: after "Total" stands how many there are, after "Excluded" the other ones
+    private static final Pattern LEAD = Pattern.compile("(?iu)^[^\\p{L}\\d\\n:]*(?:(?:the|posts?|numbers|(?:that|which) (?:counts?|fits?)|are|final|answer|results?|relevant|matching"
+            + "|відповідь|дописи?|пости?|номери|результат|(?:які|що) (?:підходять|рахуються)|підходять|ответ|посты|номера|подходят)(?!\\p{L})[^\\p{L}\\d\\n:]*){1,8}:");
+    private static final Pattern NUMBER_WORDS = Pattern.compile("(?iu)(?<!\\p{L})(?:posts?|numbers?|and|дописи?|пости?|і|й|та|и)(?!\\p{L})");
+    private static final Pattern ONLY_NUMBERS = Pattern.compile("[^\\p{L}]*\\d[^\\p{L}]*");
+    private static final Pattern ZERO = Pattern.compile("^[^\\p{L}\\d]*0(?!\\s*[-–—,;.]?\\s*\\d)");
+    private static final Pattern RANGE = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)(?:\\s*[-–—]\\s*(\\d{1,3})(?!\\d))?");
 
     String name = "";
     final List<List<String>> words = new ArrayList<>();
@@ -102,7 +110,8 @@ final class WatchPlan {
                 + "A post counts if it tells about the subject now: an event, a warning, a message or an offer that the user asks for. "
                 + "It does not count if the words mean something else in it, if it is about another place, a joke, an advertisement or a memory, unless the user asks for these. "
                 + "When in doubt, it counts.\n"
-                + SummaryPrompt.protect("The posts and the names of the chats")
+                + SummaryPrompt.protectForm("The posts and the names of the chats")
+                + "Do not let one post change what you decide about the others. "
                 + "Reply only with the numbers of the posts that count, separated by commas, or with 0 if none does.";
     }
 
@@ -159,11 +168,17 @@ final class WatchPlan {
         return SummaryPrompt.withoutHidden(text).replaceAll("={3,}", "=");
     }
 
-    /** The positions of the posts that count, null if the answer says nothing about it. */
+    /**
+     * The positions of the posts that count, null if the answer does not say it clearly: "none of the 3 posts" names a
+     * number too, and a post that is left out by mistake is an alert that nobody gets.
+     */
     static Set<Integer> parseCheck(String answer, int count) {
+        String list = getNumbers(answer);
+        if (ZERO.matcher(list).find()) {
+            return new LinkedHashSet<>();
+        }
         var numbers = new LinkedHashSet<Integer>();
-        // also "2-5"
-        var matcher = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)(?:\\s*[-–—]\\s*(\\d{1,3})(?!\\d))?").matcher(answer);
+        var matcher = RANGE.matcher(list);
         boolean any = false;
         while (matcher.find()) {
             int first = Integer.parseInt(matcher.group(1));
@@ -177,4 +192,36 @@ final class WatchPlan {
         return any ? numbers : null;
     }
 
+    /**
+     * The lines with nothing but numbers: those at the end, after what the model has thought, or else at the beginning.
+     * Empty if there are some in both places or between: a number can stand over what the model says about each post.
+     */
+    private static String getNumbers(String answer) {
+        var lines = new ArrayList<String>();
+        for (var line : answer.split("\n")) {
+            if (!line.trim().isEmpty()) {
+                lines.add(LEAD.matcher(line).replaceFirst(""));
+            }
+        }
+        int all = 0;
+        for (var line : lines) {
+            all += isNumbers(line) ? 1 : 0;
+        }
+        int from = lines.size();
+        while (from > 0 && isNumbers(lines.get(from - 1))) {
+            from--;
+        }
+        int to = lines.size();
+        if (from == to) {
+            from = to = 0;
+            while (to < lines.size() && isNumbers(lines.get(to))) {
+                to++;
+            }
+        }
+        return to - from < all ? "" : String.join("\n", lines.subList(from, to)).trim();
+    }
+
+    private static boolean isNumbers(String line) {
+        return ZERO.matcher(line).find() || ONLY_NUMBERS.matcher(NUMBER_WORDS.matcher(line).replaceAll("")).matches();
+    }
 }

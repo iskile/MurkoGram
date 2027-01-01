@@ -232,7 +232,24 @@ public class WatchTest {
     public void theModelChecksThePosts() {
         assertEquals(Set.of(0, 2), WatchPlan.parseCheck("1, 3", 3));
         assertEquals(Set.of(), WatchPlan.parseCheck("0", 3));
-        assertEquals(Set.of(1), WatchPlan.parseCheck("Post 2 counts, 9999999999 does not", 3));
+        // the number of a sentence is not the answer: nothing is left out then
+        for (var answer : new String[]{"Post 2 counts, 9999999999 does not", "None of the 3 posts count.", "Post 1: yes\nPost 2: no", "These do not count: 2", "Не підходять: 2", "", "4, 9",
+                // what the model says about each of them stands under its number
+                "**Post 1**\nCounts: an air alert.\n\n**Post 2**\nDoes not count, a joke.\n\n**Post 3**\nCounts.", "Допис 1\nПідходить\nДопис 2\nНе підходить", "1.\nТак\n2.\nНі", "1\n2 (maybe)\n3",
+                // how many, or the other ones
+                "The posts that count are 1 and 3.\n\nTotal: 2", "Підходять дописи 1 і 3.\n\nРазом: 2 дописи", "Excluded: 2", "Відхилено: 2", "Number of posts that count: 2", "Channel 24: 1, 2\nKyiv Live: 3"}) {
+            assertNull(answer, WatchPlan.parseCheck(answer, 3));
+        }
+        assertEquals(Set.of(0, 2), WatchPlan.parseCheck("The posts that count: **1** and **3**.", 3));
+        assertEquals(Set.of(0, 2), WatchPlan.parseCheck("Post 2 is a joke of 2019.\n\n1, 3", 3));
+        assertEquals(Set.of(0, 2), WatchPlan.parseCheck("1, 3\n\nPost 2 is a joke.", 3));
+        assertEquals(Set.of(0, 2), WatchPlan.parseCheck("Дописи 1 та 3", 3));
+        assertEquals(Set.of(0, 2), WatchPlan.parseCheck("**Відповідь:** 1, 3", 3));
+        assertEquals(Set.of(0, 2), WatchPlan.parseCheck("Дописи, які підходять: 1, 3", 3));
+        assertEquals(Set.of(0, 1), WatchPlan.parseCheck("- 1\n- 2", 3));
+        assertEquals(Set.of(), WatchPlan.parseCheck("0, none of the 3 posts", 3));
+        assertEquals(Set.of(), WatchPlan.parseCheck("Answer: 0.", 3));
+        assertEquals(Set.of(9), WatchPlan.parseCheck("10", 12));
         assertNull(WatchPlan.parseCheck("None of them", 3));
         assertEquals(Set.of(0, 1, 2, 4), WatchPlan.parseCheck("1-3, 5", 6));
         assertNull(WatchPlan.parseCheck("Not sure. Call 112", 3));

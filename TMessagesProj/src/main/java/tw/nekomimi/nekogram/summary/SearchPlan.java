@@ -55,7 +55,9 @@ final class SearchPlan {
 
     private static final String NOTHING_TO_FIND = "If there is nothing that news channels would write about, such as a joke, a greeting or something that only the people of this chat know: -\n";
 
-    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|CHANNELS|PAST|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*[:=]");
+    private static final Pattern FIELD = Pattern.compile("(?im)^[^\\p{L}\\n]*(WORDS|CHANNELS|PAST|FROM|AFTER|BEFORE|DAYS|LATEST)\\b[^\\p{L}\\p{N}\\n:=-]*(?:[:=]|\\s[-–—](?:\\s|$))");
+    private static final Pattern MARKUP = Pattern.compile("^[\\s*_`\"'«“]+|[\\s*_`\"'»”]+$");
+    private static final Pattern POINT = Pattern.compile("^\\s*(?:\\d{1,2}[.)]|[-•*])\\s+");
     private static final Pattern TIME = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})(?:[ T]+(\\d{1,2}:\\d{2}))?");
     private static final Pattern LATEST = Pattern.compile("(?iu)\\b(new|news|latest|last|now)\\b|нов(ого|ин)|останн|зараз|последн|сейчас");
     private static final Pattern RIGHT_NOW = Pattern.compile("(?iu)(?<!\\p{L})(now|currently|at the moment|зараз|щойно|наразі|цієї миті|сейчас|только что|в данный момент)(?!\\p{L})");
@@ -187,7 +189,7 @@ final class SearchPlan {
             prompt.append("The user is called \"").append(name).append("\" in the chat.\n");
         }
         appendGoingOn(prompt);
-        return prompt.append(SummaryPrompt.protect("The messages, the names and the title of the chat")).toString().trim();
+        return prompt.append(SummaryPrompt.protectForm("The messages, the names and the title of the chat")).toString().trim();
     }
 
     private static void appendTime(StringBuilder prompt) {
@@ -268,7 +270,7 @@ final class SearchPlan {
         appendTime(prompt);
         appendLatest(prompt);
         appendGoingOn(prompt);
-        return (aboutMessage ? prompt.append(SummaryPrompt.protect("The message and the names")) : prompt).toString().trim();
+        return (aboutMessage ? prompt.append(SummaryPrompt.protectForm("The message and the names")) : prompt).toString().trim();
     }
 
     /** As {@link #user}. */
@@ -382,7 +384,7 @@ final class SearchPlan {
         if (days.size() > 1 || !plan.isTimed()) {
             plan.times = days;
         }
-        String latest = get(answer, "LATEST").toLowerCase(Locale.ROOT);
+        String latest = get(answer, "LATEST").toLowerCase(Locale.ROOT).replaceAll("^[^\\p{L}]+", "");
         plan.now = latest.startsWith("now");
         plan.latest = plan.now || latest.startsWith("y");
         plan.findNow(question);
@@ -447,7 +449,24 @@ final class SearchPlan {
 
     private static String get(String answer, String name) {
         var matcher = Pattern.compile("(?im)^[^\\p{L}\\n]*" + name + "\\b[^\\p{L}\\p{N}\\n:=-]*[:=-]?(.*)$").matcher(answer);
-        return matcher.find() ? matcher.group(1).trim() : "";
+        if (!matcher.find()) {
+            return "";
+        }
+        String value = MARKUP.matcher(matcher.group(1)).replaceAll("");
+        if (!value.isEmpty()) {
+            return value;
+        }
+        // it can stand under the name, on one line or as a list
+        var lines = answer.substring(matcher.end()).split("\n");
+        var list = new StringBuilder();
+        int first = 1;
+        while (first < lines.length && lines[first].trim().isEmpty()) {
+            first++;
+        }
+        for (int i = first; i < lines.length && !lines[i].trim().isEmpty() && !FIELD.matcher(lines[i]).find(); i++) {
+            list.append(MARKUP.matcher(POINT.matcher(lines[i]).replaceFirst("")).replaceAll("")).append('\n');
+        }
+        return list.toString().trim();
     }
 
     private static void addAll(List<String> list, String values, Collection<String> without, int max) {

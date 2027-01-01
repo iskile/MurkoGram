@@ -51,6 +51,25 @@ public class SearchPlanTest {
     }
 
     @Test
+    public void modelsWriteTheFieldsInTheirOwnWay() {
+        for (var answer : new String[]{
+                "**WORDS:** новий міст; рух мостом\n**AFTER:** 2026-12-28\n**LATEST:** yes",
+                "WORDS: \"новий міст\"; \"рух мостом\"\nAFTER: \"2026-12-28\"\nLATEST: \"yes\"",
+                "WORDS:\nновий міст; рух мостом\nAFTER:\n2026-12-28\nLATEST:\nyes",
+                "WORDS:\n- новий міст\n- рух мостом\nAFTER: 2026-12-28\nLATEST: `yes`",
+                "**WORDS:**\n1. новий міст\n2. рух мостом\n\nAFTER: 2026-12-28\nLATEST: - yes",
+                "WORDS - новий міст; рух мостом\nAFTER – 2026-12-28\nLATEST - yes"}) {
+            var plan = read(answer, "?");
+            assertEquals(answer, List.of("новий міст", "рух мостом"), plan.words);
+            assertTrue(answer, plan.latest && plan.isTimed());
+        }
+        // an empty one does not take the next field
+        var plan = read("WORDS:\nAFTER: -\nLATEST: now", "?");
+        assertTrue(plan.words.isEmpty() && plan.now);
+        assertEquals(List.of(), read("WORDS: міст\nCHANNELS: **-**\nLATEST: no", "?").channels);
+    }
+
+    @Test
     public void questionHelpsWithoutPlan() {
         var plan = SearchPlan.parse("I do not know.", "Коли розмовляли про відпустку?", List.of(), List.of(), UTC);
         assertEquals(List.of("розмовляли", "відпустку"), plan.words);

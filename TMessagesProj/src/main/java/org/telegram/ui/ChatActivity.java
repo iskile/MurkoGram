@@ -1747,11 +1747,12 @@ public class ChatActivity extends BaseFragment implements
     private final static int show_pinned = 90;
     private final static int delete_history = 91;
     private final static int recent_actions = 92;
-    private final static int ai_summary = 93;
-    private final static int ai_ask = 94;
-    private final static int ai_watch = 95;
-    private final static int ai_summary_period = 96;
-    private final static int ai_ask_message = 97;
+    // fork: far from the numbers of Telegram, an equal one would run the wrong action
+    private final static int ai_summary = 7301;
+    private final static int ai_ask = 7302;
+    private final static int ai_watch = 7303;
+    private final static int ai_summary_period = 7304;
+    private final static int ai_ask_message = 7305;
 
     private final static int bot_help = 30;
     private final static int bot_settings = 31;

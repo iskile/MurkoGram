@@ -11,6 +11,13 @@ name: Fork build
 # the app is encrypted with a key made from APK_PASSWORD and the name of the repository, and the app holds that key:
 # after a change of the password or a renaming the next build has to be installed by hand. The build warns then.
 #
+# The unit tests of the fork and the list of its changes in the files of others (Tools/fork_hooks.py) are checked first:
+# if one of them fails, nothing is published.
+#
+# To try something without giving it to the phones, such as a merge with a new version of Nekogram: push it to a branch
+# trial/<name>, or run this by hand with "publish" switched off. The APK is under Artifacts then, and there is no release.
+# It installs over the released app, and the next release is offered to it as to the others.
+#
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   API_ID, API_HASH      required, from https://my.telegram.org
 #   APK_PASSWORD          required, the password of the archive: at least 20 random characters, because
@@ -25,7 +32,7 @@ name: Fork build
 
 on:
   push:
-    branches: [ "main", "claude/**" ]
+    branches: [ "main", "claude/**", "trial/**" ]
     paths-ignore:
       - '**.md'
   workflow_dispatch:
@@ -39,6 +46,10 @@ on:
           - armeabi-v7a
           - x86_64
           - x86
+      publish:
+        description: Publish it as a release, the phones are offered it then
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -48,16 +59,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     # a newer push stops this one, whatever its branch, but not a release that is being published: the phones take only
-    # the latest build, and the same commit pushed to main and to another branch at once is built once
+    # the latest build, and the same commit pushed to main and to another branch at once is built once. A trial stops
+    # only a trial.
     concurrency:
-      group: fork-build-${{ inputs.abi || 'arm64-v8a' }}
+      group: fork-build-${{ inputs.abi || 'arm64-v8a' }}${{ (startsWith(github.ref_name, 'trial/') || github.event_name == 'workflow_dispatch' && !inputs.publish) && '-trial' || '' }}
       cancel-in-progress: true
     outputs:
       publish: ${{ steps.seal.outputs.publish }}
     env:
       ABI: ${{ inputs.abi || 'arm64-v8a' }}
       # the phones look for one architecture, and only a build with the permanent key can update another
-      PUBLISH: ${{ secrets.KEYSTORE_JKS != '' && (inputs.abi || 'arm64-v8a') == 'arm64-v8a' }}
+      UPDATES: ${{ secrets.KEYSTORE_JKS != '' && (inputs.abi || 'arm64-v8a') == 'arm64-v8a' }}
+      PUBLISH: ${{ secrets.KEYSTORE_JKS != '' && (inputs.abi || 'arm64-v8a') == 'arm64-v8a' && !startsWith(github.ref_name, 'trial/') && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_HARDLINK: "true"
       CCACHE_NOHASHDIR: "true"
@@ -88,20 +101,9 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      # A merge with Telegram can lose a line without a conflict: the windows of the AI would open as empty mini apps, or
-      # stay in the way of a new screen.
-      - name: Check the calls of the fork in Telegram's files
-        run: |
-          ui=TMessagesProj/src/main/java/org/telegram/ui
-          check() {
-            if [ "$(grep -cF "$2" "$ui/$1")" -lt "$3" ]; then
-              echo "::error file=$ui/$1::A call of $2 is missing, see AiTabs."
-              exit 1
-            fi
-          }
-          check ActionBar/BottomSheetTabs.java 'AiTabs.open(tab)' 1
-          # a new screen, and the end of the activity
-          check LaunchActivity.java 'AiTabs.minimiseShown()' 2
+      # a merge with Telegram can lose a line without a conflict
+      - name: Check the changes of the fork in Telegram's files
+        run: python3 Tools/fork_hooks.py check
 
       - name: Check out the submodules the build reads
         run: |
@@ -174,7 +176,7 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
         run: |
-          if [ "$PUBLISH" = true ]; then
+          if [ "$UPDATES" = true ]; then
             key=$(java TMessagesProj/src/main/java/tw/nekomimi/nekogram/update/SealedFile.java key)
             echo "::add-mask::$key"
             echo "updateKey=$key" >> local.properties
@@ -230,8 +232,17 @@ jobs:
       #   refuses to install it.
       # nativeLto=thin: the full-LTO link of the native library does not fit into the 16 GB of the runner.
       # nativeBuildType: the debug variant would compile the call and video code without optimisation.
-      - name: Build with Gradle
-        run: ./gradlew :TMessagesProj_App:assembleDebug -PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo -PforkBuild="$GITHUB_RUN_NUMBER" -PupdateRepo="$([ "$PUBLISH" = true ] && echo "$GITHUB_REPOSITORY")"
+      # The tests go first and are a run of their own: a failed one stops the build before the native code is compiled.
+      # Both get the same values, or the second one would compile the code anew.
+      - name: Run the unit tests and build
+        run: |
+          repo=
+          if [ "$UPDATES" = true ]; then
+            repo=$GITHUB_REPOSITORY
+          fi
+          values=(-PbuildAbi="$ABI" -PnativeLto=thin -PnativeBuildType=RelWithDebInfo -PforkBuild="$GITHUB_RUN_NUMBER" -PupdateRepo="$repo")
+          ./gradlew :TMessagesProj:testDebugUnitTest --tests 'tw.nekomimi.*' "${values[@]}"
+          ./gradlew :TMessagesProj_App:assembleDebug "${values[@]}"
 
       - name: Encrypt APK
         env:

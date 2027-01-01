@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import tw.nekomimi.nekogram.picker.ChatPickerActivity;
+import tw.nekomimi.nekogram.summary.AiClient;
 import tw.nekomimi.nekogram.summary.DailyDigest;
 import tw.nekomimi.nekogram.summary.Decisions;
 import tw.nekomimi.nekogram.summary.Watch;
@@ -60,6 +61,7 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
     private final int channelRows = rowId;
 
     private Watcher.Test test;
+    private AiClient.Task composing;
     private AlertDialog progress;
     // in this screen
     private boolean changed;
@@ -291,6 +293,13 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
 
     @Override
     public void onFragmentDestroy() {
+        // nobody is there to see the result
+        if (test != null) {
+            test.stop();
+        }
+        if (composing != null) {
+            composing.cancel();
+        }
         hideProgress();
         super.onFragmentDestroy();
     }
@@ -367,7 +376,8 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
         if (interest.isEmpty()) {
             return;
         }
-        var task = WatchComposer.compose(this, watch, error -> {
+        composing = WatchComposer.compose(this, watch, error -> {
+            composing = null;
             hideProgress();
             if (error == null) {
                 save();
@@ -376,8 +386,8 @@ public class NekoWatchSettingsActivity extends BaseNekoSettingsActivity {
                 BulletinFactory.of(this).createErrorBulletin(error).show();
             }
         });
-        if (task != null) {
-            showProgress(LocaleController.getString(R.string.AiWatchComposing), task::cancel);
+        if (composing != null) {
+            showProgress(LocaleController.getString(R.string.AiWatchComposing), composing::cancel);
         }
     }
 

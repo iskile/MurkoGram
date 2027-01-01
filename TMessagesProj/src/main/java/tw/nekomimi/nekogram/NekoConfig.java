@@ -670,6 +670,10 @@ public class NekoConfig {
         return object.toString();
     }
 
+    private static boolean isForkKey(String key) {
+        return key.startsWith("ai") || key.equals("shareFolders") || key.equals("showFindOriginal") || key.equals("autoCheckUpdates");
+    }
+
     public static void importConfigs(String config) {
         var map = JsonParser.parseString(config);
         if (!map.isJsonObject()) {
@@ -681,7 +685,7 @@ public class NekoConfig {
         editor.clear();
         // the settings of the fork, API keys among them: they are not in a backup and are not reset by one
         for (var entry : preferences.getAll().entrySet()) {
-            if (!entry.getKey().startsWith("ai") && !entry.getKey().equals("shareFolders")) {
+            if (!isForkKey(entry.getKey())) {
                 continue;
             }
             if (entry.getValue() instanceof String value) {

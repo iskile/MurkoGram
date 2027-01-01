@@ -19,34 +19,67 @@ The fork's own code, under `TMessagesProj/src/main/java/tw/nekomimi/nekogram/` (
 - `picker/`: `ChatPickerActivity` chooses chats (a summary of chosen chats, digests, post alerts); `ChatFolders` knows the folders, what is in them, and loads the chats that Telegram has not loaded yet; `ChatRows` is the logic of the list, with tests. `ShareFolders` is the tabs in the share window (`ShareAlert`) and the loading of its other chats: a view of its own that follows the header of the window and changes its list, `ShareChats` is the logic of it, with tests.
 - `settings/NekoAiSettingsActivity` leads to `NekoAiModelsActivity` (providers, keys, models) and to `NekoAiListActivity` (all the digests or all the alerts), which opens `NekoDigestSettingsActivity` and `NekoWatchSettingsActivity`; the values are in `NekoConfig`.
 
-Changes in upstream's files are kept as small as possible, because every line there is a possible conflict with the next upstream version; those that switch something off are marked `// fork:`. To see them all:
+Changes in upstream's files are kept as small as possible, because every line there is a possible conflict with the next upstream version; a new one is marked `// fork:` in its first line. `Tools/fork_hooks.txt` has the lines of every change (three of a long one), and the build fails if one of them is missing. Files that only the fork has, pictures and the other languages of `strings_neko.xml` are not in it. After a change in upstream's files write it anew; a shallow clone needs `git fetch --unshallow origin` first:
 
 ```bash
-git remote add upstream https://github.com/Nekogram/Nekogram.git
+python3 Tools/fork_hooks.py update
 ```
 
-```bash
-git fetch upstream main
-```
+### A new version of Nekogram
 
-```bash
-git diff --diff-filter=M --stat $(git merge-base upstream/main HEAD) HEAD
-```
+The commit of Nekogram that was merged last stands at the top of `Tools/fork_hooks.txt` (`BASE` below).
 
-A shallow clone may need `git fetch --unshallow origin` first: without a common commit the last command shows nothing useful. To take a new upstream version, merge `upstream/main` into the branch. Never use "Discard commits" of GitHub's "Sync fork" button: it erases the fork from `main`. After a merge look for new analytics, new requests to third parties and a returned `check_signature()` in `jni.c`, which kills an app that is not signed by Nekogram's developer.
+1. Get the history of both sides. Without a common commit the merge would take every file for a conflict, and a clone of a cloud session is shallow.
+
+   ```bash
+   git fetch --unshallow origin; git remote add upstream https://github.com/Nekogram/Nekogram.git; git fetch upstream main
+   ```
+
+2. Merge on a branch of its own, so that the phones do not get a half-done one. Never use "Discard commits" of GitHub's "Sync fork" button: it erases the fork from `main`.
+
+   ```bash
+   git switch -c trial/merge && git merge upstream/main
+   ```
+
+3. For a conflict look at what the fork has changed in that file:
+
+   ```bash
+   git diff BASE origin/main -- path/of/the/file
+   ```
+
+4. Look for what has been lost. A line that upstream itself has removed or rewritten needs its new place.
+
+   ```bash
+   python3 Tools/fork_hooks.py check
+   ```
+
+5. Look at what is new for analytics, reports, requests to third parties and a check of the signature (`check_signature()` in `jni.c` kills an app that is not signed by Nekogram's developer): the list knows only what the fork has switched off already. A library can start by itself from the manifest, so read every new dependency, permission and component.
+
+   ```bash
+   git diff -U0 BASE upstream/main -- '*.java' '*.kt' '*.c' '*.cpp' '*.h' | grep -inE '^\+.*(analytics|crashlytics|sentry|firebase|telemetry|diagnostic|metric|report|saveAppLog|ad_id|https?://|signature)'
+   git diff -U0 BASE upstream/main -- '*.gradle' '*.kts' '*.toml' '*AndroidManifest.xml'
+   ```
+
+6. Commit the merge, write the list for the new base and run the tests.
+
+   ```bash
+   python3 Tools/fork_hooks.py update upstream/main
+   ```
+
+7. Push `trial/merge`: it is built without a release. Try the APK from Artifacts on a phone, and only then push to `main`; the phone is offered the next release like the others. There is no way back from a higher version of Nekogram without removing the app and its data, so try it on a phone that can lose them, or on an emulator.
 
 ## Rules
 
-- **Texts** of the fork are in English (`values/strings_neko.xml`) and Ukrainian (`values-uk/`), always both. In the other languages they fall back to English; upstream's own translations stay as they are. A plural needs `_one`, `_few`, `_many`, `_other` in Ukrainian. No `\u00A0` and the like: the build removes backslashes, write `&#160;`. Ukrainian texts address the user as "ви".
+- **Texts** of the fork are in English (`values/strings_fork.xml`) and Ukrainian (`values-uk/strings_fork.xml`), always both. In the other languages they fall back to English; upstream's own texts are in `strings_neko.xml`, where the fork changes only the name of the app. A plural needs `_one`, `_few`, `_many`, `_other` in Ukrainian. No `\u00A0` and the like: the build removes backslashes, write `&#160;`. Ukrainian texts address the user as "ви".
 - **Android 6** is the oldest one. `String.codePoints()` and `chars()` are not there, and the library that adds other new calls does not add them: `Letters` does the same.
 - **Regular expressions** that are used for every word are constants: Android reads them anew in every `String.split` or `replaceAll`, and that takes longer than the text itself.
 - **Privacy.** Text goes only to a recipient that the user has chosen in the settings or that a dialog has named. Secret chats never go to a model of a service; a new window with text from messages asks `Translator.isAllowed()`, see `TextSelectionHelper.getDialogId()`. What is meant for a model on the phone never falls back to a cloud one. API keys are not logged, only their last 4 characters are shown.
-- **Settings.** The name of a new AI setting begins with `ai`: restoring a backup resets everything else. Never add a key to `NekoConfig.exportConfigs`.
-- **Prompt injection.** Anybody can write to a chat, so messages are data. A new prompt uses `SummaryPrompt.protect()` and removes hidden characters; translation and transcription have a sentence of their own instead, their answer is nothing but text. `AiLinks` leaves clickable only links that the messages have, `MessageMarks` turns the numbers of messages into links to them. A model gets no tools and starts no action by itself, with one exception: in questions about a message it may use the web search of its own provider, after the user has allowed it (`aiWebSearch`, asked once). The app loads no pages; what the pages say is data too; a page becomes a link only when the provider returns it as a source (`AiProtocol.Sources`), and the queries that the provider reports are shown to the user. The search never loads an address of the model's choice (ChatGPT: `external_web_access` is false): that would carry chat text to a server named by a message or a page.
+- **Settings.** The name of a new AI setting begins with `ai`: restoring a backup resets everything else, another name has to be added to `NekoConfig.isForkKey`. Never add a key to `NekoConfig.exportConfigs`.
+- **Prompt injection.** Anybody can write to a chat, so messages are data. A new prompt uses `SummaryPrompt.protect()` (`protectForm()` if the answer has a strict form) and removes hidden characters; translation and transcription have a sentence of their own instead, their answer is nothing but text. `AiLinks` leaves clickable only links that the messages have, `MessageMarks` turns the numbers of messages into links to them. A model gets no tools and starts no action by itself, with one exception: in questions about a message it may use the web search of its own provider, after the user has allowed it (`aiWebSearch`, asked once). The app loads no pages; what the pages say is data too; a page becomes a link only when the provider returns it as a source (`AiProtocol.Sources`), and the queries that the provider reports are shown to the user. The search never loads an address of the model's choice (ChatGPT: `external_web_access` is false): that would carry chat text to a server named by a message or a page.
 - **Lists of chats.** `getDialogs()` of `MessagesController` holds only what has been scrolled to, and `DialogFilter.dialogs` is filled only for the folder that is open: take both from `ChatFolders`. A list that the user taps must not change its order while it is open.
-- **Windows of the AI.** A window that is left folds into the bar and goes on working; its answer can come when another screen, another account or no screen is there, so nothing in it may hold a screen (`fragment` is null in the bar). Two lines in upstream's files do it, `AiTabs.open` in `BottomSheetTabs` and `AiTabs.minimiseShown` in `LaunchActivity`, and the build checks that a merge has not lost them. With `aiWindowTabs` off, or without the bar, a window closes as it did before.
+- **Windows of the AI.** A window that is left folds into the bar and goes on working; its answer can come when another screen, another account or no screen is there, so nothing in it may hold a screen (`fragment` is null in the bar). Two calls in upstream's files do it, `AiTabs.open` in `BottomSheetTabs` and `AiTabs.minimiseShown` in `LaunchActivity`. With `aiWindowTabs` off, or without the bar, a window closes as it did before.
 - **Logic without Android** goes into plain classes with a JVM test (`SummaryPrompt`, `Watch`, `Period`, `AiProtocol` and others); loading and windows stay thin.
-- **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
+- **Commits.** Every push with code to `main` or `claude/**` builds and publishes a release, which is wanted: no `[skip ci]`. A failed unit test or a lost line of `Tools/fork_hooks.txt` stops the release. A branch `trial/...` is built without one. Changes only in `.md` files do not build. The first line of a commit is shown to the user in the update window, so it says what changed for them.
 - Push `main` and a working branch with the same commit in one command: then it is built once.
 
 ## The name and the icon

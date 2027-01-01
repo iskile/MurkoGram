@@ -1,0 +1,835 @@
+# Keeps what the fork has changed in the files of Telegram and Nekogram from getting lost in a merge.
+# Written by Tools/fork_hooks.py, which tells about it. "+" has to be in the file, "-" must not come back.
+# Nekogram: 059479b0b19ef918c000246a928ffd04ee9a2188
+
+TMessagesProj/build.gradle
++ testImplementation 'com.vaadin.external.google:android-json:0.0.20131108.vaadin1'
++ implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
++ implementation 'com.google.mlkit:genai-prompt:1.0.0'
++ if (project.hasProperty("nativeLto")) {
++ arguments += "-DTG_LTO=${project.property("nativeLto")}"
++ if (project.hasProperty("nativeBuildType")) {
++ arguments += "-DCMAKE_BUILD_TYPE=${project.property("nativeBuildType")}"
++ if (project.hasProperty("buildAbi")) {
++ abiFilters project.property("buildAbi")
++ defaultConfig.buildConfigField("int", "FORK_BUILD", "${project.findProperty("forkBuild") ?: 0}")
++ defaultConfig.buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
++ defaultConfig.buildConfigField("String", "UPDATE_KEY", "\"${localProperties.getProperty("updateKey", "")}\"")
++ debuggable project.hasProperty("debuggable")
+
+TMessagesProj/jni/CMakeLists.txt
++ if (NOT DEFINED TG_LTO)
++ set(TG_LTO "full")
++ if (TG_LTO STREQUAL "off")
++ set(TG_LTO_FLAG "")
++ set(TG_LTO_FLAG "-flto=${TG_LTO}")
++ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffunction-sections -fdata-sections -fvisibility=hidden ${TG_LTO_FLAG}")
++ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden ${TG_LTO_FLAG}")
++ set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} ${TG_LTO_FLAG} -Wl,--gc-sections -Wl,--icf=safe -Wl,-Bsymbolic")
+- set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffunction-sections -fdata-sections -fvisibility=hidden -flto=full")
+- set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden -flto=full")
+- set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -flto=full -Wl,--gc-sections -Wl,--icf=safe -Wl,-Bsymbolic")
+
+TMessagesProj/jni/jni.c
+- #include "colorado/colorado.h"
++ // fork: no check_signature() here. It accepts only the certificate of the Nekogram developer and kills the process
+- if (!check_signature()) {
+- return JNI_ERR;
+
+TMessagesProj/proguard-rules.pro
++ -keep class com.google.ai.edge.litertlm.** { *; }
++ -dontwarn com.google.ai.edge.litertlm.**
+
+TMessagesProj/src/main/AndroidManifest.xml
++ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
++ <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
++ <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
++ <uses-sdk tools:overrideLibrary="com.google.mlkit.vision.segmentation.subject, com.google.ai.edge.litertlm, com.google.ai.edge.litert.impl, com.google.ai.edge.litert.gpu, com.google.ai.edge.litert, com.google.mlkit.common, com.google.mlkit.genai.prompt, com.google.mlkit.genai.common, com.google.mlkit.genai.schema"/>
+- <uses-sdk tools:overrideLibrary="com.google.mlkit.vision.segmentation.subject"/>
++ <action android:name="android.support.customtabs.action.CustomTabsService"/>
++ android:name="tw.nekomimi.nekogram.summary.AiEngineService"
++ android:process=":ai"
++ android:name="tw.nekomimi.nekogram.summary.AiModelDownloadService"
++ android:name="tw.nekomimi.nekogram.summary.ChatGptLoginService"
++ <uses-native-library android:name="libvndksupport.so" android:required="false" />
++ <uses-native-library android:name="libOpenCL.so" android:required="false" />
++ <receiver android:name="tw.nekomimi.nekogram.update.AppUpdater$Receiver" android:exported="false">
++ <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++ <receiver android:name="tw.nekomimi.nekogram.summary.DailyDigest$Receiver" android:exported="false">
++ <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++ <action android:name="android.intent.action.TIME_SET" />
++ <action android:name="android.intent.action.TIMEZONE_CHANGED" />
++ android:name="tw.nekomimi.nekogram.summary.DailyDigest$Service"
++ android:permission="android.permission.BIND_JOB_SERVICE" />
++ android:name="tw.nekomimi.nekogram.summary.Watcher$Job"
++ android:permission="android.permission.BIND_JOB_SERVICE" />
++ android:name="tw.nekomimi.nekogram.summary.WatchService"
++ android:foregroundServiceType="specialUse">
++ <property
++ android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++ android:value="Keeps the connection for notifications about urgent posts that the user has subscribed to" />
+
+TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++ tw.nekomimi.nekogram.summary.DailyDigest.onAppStart();
++ tw.nekomimi.nekogram.summary.Watcher.onAppStart();
++ if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess() || tw.nekomimi.nekogram.summary.AiEngineService.isEngineProcess()) {
+- if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
++ if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess() || tw.nekomimi.nekogram.summary.AiEngineService.isEngineProcess()) {
+- if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+
+TMessagesProj/src/main/java/org/telegram/messenger/FeedReports.java
++ if (true) return; // fork: reading time of messages is not reported
++ if (owner != null && event.isCall()) queue.postRunnable(() -> outbox(owner).enqueue(event)); // fork: a like or dislike the user gave, no view and tap events
+- if (owner != null) queue.postRunnable(() -> outbox(owner).enqueue(event));
++ // fork: taps on links are not reported: if (owner != null) queue.postRunnable(() -> outbox(owner).hold(copy));
+- if (owner != null) queue.postRunnable(() -> outbox(owner).hold(copy));
+
+TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java
++ // fork: upstream's remote actions (update check, remote config) are ignored
+- PushHelper.processRemoteMessage(data.get("n"));
+
+TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++ // fork: listening is not reported: ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
+- ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
+
+TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
++ if (document == null || true) {
+
+TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++ tw.nekomimi.nekogram.summary.DailyDigest.onLogout(currentAccount);
++ tw.nekomimi.nekogram.summary.Watcher.onLogout(currentAccount);
++ public boolean isGettingChannelDifference() {
++ return gettingDifferenceChannels.size() > 0;
+
+TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
++ if (false) FirebaseMessaging.getInstance().subscribeToTopic("remote_action")
+- FirebaseMessaging.getInstance().subscribeToTopic("remote_action")
+
+TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
++ reqSend.clear_draft = retryMessageObject == null && !sendMessageParams.keepDraft;
+- reqSend.clear_draft = retryMessageObject == null;
++ if (retryMessageObject == null && !sendMessageParams.keepDraft) {
++ reqSend.clear_draft = retryMessageObject == null && !sendMessageParams.keepDraft;
+- reqSend.clear_draft = retryMessageObject == null;
++ if (retryMessageObject == null && !sendMessageParams.keepDraft) {
++ if (retryMessageObject == null && !sendMessageParams.keepDraft) {
++ reqSend.clear_draft = retryMessageObject == null && !sendMessageParams.keepDraft;
+- reqSend.clear_draft = retryMessageObject == null;
++ if (retryMessageObject == null && !sendMessageParams.keepDraft) {
++ if (retryMessageObject == null && !sendMessageParams.keepDraft) {
++ public boolean keepDraft;
+
+TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
++ if (!Translator.PROVIDER_TELEGRAM.equals(NekoConfig.translationProvider)) return false;
++ if (!Translator.PROVIDER_TELEGRAM.equals(NekoConfig.translationProvider)) return; // fork: as in isChatAutoTranslated
++ private final AiTranslationQueue aiTranslations = new AiTranslationQueue();
++ private void translateDialogMessage(MessageObject message, String kind, TLRPC.TL_textWithEntities text, PollText poll, String language, Translator.TranslateCallBack callback) {
++ final String originalLanguage = message.messageOwner.originalLanguage;
++ if (!Translator.PROVIDER_AI.equals(NekoConfig.translationProvider)) {
++ Translator.translate(text, poll, originalLanguage, language, callback);
++ aiTranslations.translate(
++ kind + "|" + dialogId + "|" + message.getId() + "|" + message.messageOwner.edit_date,
++ () -> isTranslatingDialog(dialogId) && language.equals(Translator.getTargetLanguage(getDialogTranslateTo(dialogId))),
++ text, poll, originalLanguage, language, callback
++ final Translator.TranslateCallBack translateCallBack = new Translator.TranslateCallBack() {
+- Translator.translate(source, null, message.messageOwner.originalLanguage, language, new Translator.TranslateCallBack() {
++ NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, Translator.getErrorText(t));
+- NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, getString(t instanceof Http429Exception ? R.string.TranslationFailedAlert1 : R.string.TranslationFailedAlert2));
++ translateDialogMessage(message, isTranscription ? "voice" : "text", source, null, language, translateCallBack);
++ final Translator.TranslateCallBack translateCallBack = new Translator.TranslateCallBack() {
+- Translator.translate(null, pollText, message.messageOwner.originalLanguage, language, new Translator.TranslateCallBack() {
++ NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, Translator.getErrorText(t));
+- NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, getString(t instanceof Http429Exception ? R.string.TranslationFailedAlert1 : R.string.TranslationFailedAlert2));
++ translateDialogMessage(message, "poll", null, pollText, language, translateCallBack);
++ if (!Translator.checkAllowed(messageObject.getDialogId())) {
+
+TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindDiagnostics.java
++ if (true) return false; // fork: SIM and carrier snapshots are never sent
+
+TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPDebugToSend.java
++ if (true) return; // fork: call logs are not uploaded when the server asks for them
+
+TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
++ if (tw.nekomimi.nekogram.summary.Watcher.needsConnection()) {
++ return true;
++ if (object instanceof TLRPC.TL_help_saveAppLog) return; // fork: app events are not reported, no caller waits for the answer
+
+TMessagesProj/src/main/java/org/telegram/ui/ActionBar/BaseFragment.java
++ if (visibleDialog instanceof tw.nekomimi.nekogram.summary.SummaryBottomSheet) dismissCurrentDialog(); // fork: the window folds or closes with its screen
++ return !(dialog instanceof tw.nekomimi.nekogram.summary.SummaryBottomSheet && !LaunchActivity.isResumed);
+
+TMessagesProj/src/main/java/org/telegram/ui/ActionBar/BottomSheetTabs.java
++ if (tw.nekomimi.nekogram.summary.AiTabs.open(tab)) return; // fork: a window of the AI opens itself
+
+TMessagesProj/src/main/java/org/telegram/ui/ArticleViewer.java
++ protected boolean isTranslated() {
++ return translations.containsKey(pages[0].adapter.currentPage);
++ } else if (id == WebActionBar.translate_item) {
++ translateArticle(pages[0].adapter.currentPage);
++ } else if (id == WebActionBar.summary_item) {
++ if (!pages[0].isLocal()) {
++ MessageExplainer.summarize(sheet != null ? sheet.fragment : LaunchActivity.getSafeLastFragment(), pages[0].adapter.currentPage);
++ final Translation translation = pagesStack.isEmpty() ? null : translations.get(pagesStack.get(0));
++ final boolean translated = translation != null && translation.original == webPageFinal;
++ if (translated) {
++ translations.remove(pagesStack.get(0));
++ translation.translator.restore();
++ pagesStack.set(0, webPageFinal);
++ if (translated) {
++ translateArticle(webPage);
++ isTranslationLine = false;
++ BulletinFactory.of(pages[0], getResourcesProvider()).createSimpleBulletin(R.raw.contact_check, getString(R.string.AiArticleTranslated)).show();
++ BulletinFactory.of(pages[0], getResourcesProvider()).createSimpleBulletin(R.raw.msg_translate, getString(R.string.AiArticleTranslating)).show();
++ final View view = position == RecyclerView.NO_POSITION ? null : pages[0].layoutManager.findViewByPosition(position);
++ restoreArticles();
++ restoreArticles();
++ if (!translations.isEmpty()) {
++ AndroidUtilities.runOnUIThread(this::showTranslationState);
+
+TMessagesProj/src/main/java/org/telegram/ui/Cells/TextSelectionHelper.java
++ protected long getDialogId() {
++ return selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null ? cell.getMessageObject().getDialogId() : 0;
++ private static final int ASK = 5;
++ menu.add(Menu.NONE, ASK, 2, LocaleController.getString(R.string.AiExplainAsk));
++ boolean canExplain = selectedView instanceof ChatMessageCell cell && cell.getMessageObject() != null && TextSelectionHelper.this.callback != null && TextSelectionHelper.this.callback.canAsk(cell.getMessageObject());
++ menu.findItem(ASK).setVisible(canExplain);
++ (selectedView instanceof ChatMessageCell || Translator.isAllowed(getDialogId())) && (
++ if (!Translator.checkAllowed(getDialogId())) {
++ } else if (itemId == ASK) {
++ if (str != null && selectedView instanceof ChatMessageCell cell && TextSelectionHelper.this.callback != null) {
++ TextSelectionHelper.this.callback.onAsk(cell.getMessageObject(), str);
++ public boolean canAsk(MessageObject messageObject) { return false; }
++ public void onAsk(MessageObject messageObject, CharSequence selected) {}
+
+TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++ UnreadSummaryHelper.ReturnHost,
++ public final static int OPTION_EXPLAIN = 95;
++ public final static int OPTION_FIND_ORIGINAL = 96;
++ private final static int ai_summary = 7301;
++ private final static int ai_ask = 7302;
++ private final static int ai_watch = 7303;
++ private final static int ai_summary_period = 7304;
++ private final static int ai_ask_message = 7305;
++ UnreadSummaryHelper.onChatClosed(currentAccount, dialog_id, isTopic ? getTopicId() : 0);
++ } else if (id == ai_ask_message) {
++ final MessageObject asked = getSelectedToAsk();
++ if (asked != null) {
++ MessageExplainer.ask(ChatActivity.this, asked, messages, isTopic ? getTopicId() : 0, "");
++ } else if (id == ai_summary) {
++ openUnreadSummary(false);
++ } else if (id == ai_summary_period) {
++ openPeriodSummary();
++ } else if (id == ai_ask) {
++ UnreadSummaryHelper.askChat(ChatActivity.this, dialog_id, isTopic ? getTopicId() : 0, getUnreadSummaryTitle());
++ } else if (id == ai_watch) {
++ presentFragment(NekoWatchSettingsActivity.forChat(currentAccount, dialog_id, isTopic ? getTopicId() : 0));
++ if (isUnreadSummaryAvailable()) {
++ headerItem.lazilyAddSubItem(ai_summary, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread));
++ headerItem.lazilyAddSubItem(ai_summary_period, R.drawable.msg_calendar2, LocaleController.getString(R.string.AiSummaryPeriod));
++ if (isAskAvailable()) {
++ headerItem.lazilyAddSubItem(ai_ask, R.drawable.msg2_ask_question, LocaleController.getString(isTopic ? R.string.AiAskTopic : R.string.AiAskChat));
++ headerItem.lazilyAddSubItem(ai_watch, R.drawable.msg_notifications, LocaleController.getString(R.string.AiWatchChat));
++ captureUnreadSummaryStart();
++ public boolean canAsk(MessageObject messageObject) {
++ return ChatActivity.this.canExplain(messageObject);
++ public void onAsk(MessageObject messageObject, CharSequence selected) {
++ final MessageObject.GroupedMessages group = getGroup(messageObject.getGroupId());
++ final MessageObject captioned = group == null || group.isDocuments ? null : group.findCaptionMessageObject();
++ MessageExplainer.ask(ChatActivity.this, captioned != null ? captioned : messageObject, messages, isTopic ? getTopicId() : 0, selected.toString());
++ resetUnreadSummaryStart();
++ resetUnreadSummaryStart();
++ actionModeViews.add(actionMode.addItemWithWidth(ai_ask_message, R.drawable.ai_summary, dp(48), LocaleController.getString(R.string.AiAskMessage)));
++ actionMode.setItemVisibility(ai_ask_message, getSelectedToAsk() != null ? View.VISIBLE : View.GONE);
++ updateUnreadSummaryButton(openAnimationEnded);
++ updateUnreadSummaryButton(true);
++ return currentChat != null ? currentChat.title : UserObject.isUserSelf(currentUser) ? LocaleController.getString(R.string.SavedMessages) : UserObject.getUserName(currentUser);
++ sideControlsButtonsLayout.setButtonCount(ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY, UnreadSummaryHelper.getNewerCount(currentAccount, dialog_id, isTopic ? getTopicId() : 0), animated);
++ UnreadSummaryHelper.summarizeChat(this, dialog_id, isTopic ? getTopicId() : 0, title, unreadSummaryStartId, Math.max(unreadSummaryInitialCount, newUnreadMessageCount), this::startUnreadSummary, again);
++ updateUnreadSummaryButton(animated);
++ ActionBarMenuItem askItem = actionBar.createActionMode().getItem(ai_ask_message);
++ if (askItem != null) {
++ askItem.setVisibility(getSelectedToAsk() != null ? View.VISIBLE : View.GONE);
++ if (fnid > 1 && !isTopic && did == dialog_id && unreadSummaryStartCaptured && unreadSummaryStartId == 0 && unreadSummaryTopics == null) {
++ unreadSummaryStartId = fnid - 1;
++ unreadSummaryInitialCount = Math.max(unreadSummaryInitialCount, unread_to_load);
++ updateUnreadSummaryButton(openAnimationEnded);
++ if ((updateMask & MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE) != 0) {
++ updateUnreadSummaryButton(true);
++ updateUnreadSummaryButton(true);
++ updateUnreadSummaryButton(true);
++ updateUnreadSummaryButton(false);
++ if (onSummaryReturn != null) {
++ onSummaryReturn.run();
++ onSummaryReturn = null;
++ if (messageObject == null || messageObject.translating || !Translator.checkAllowed(dialog_id)) {
+- if (messageObject == null || messageObject.translating) {
++ } case OPTION_EXPLAIN: {
++ MessageExplainer.ask(this, getMessageToExplain(), messages, isTopic ? getTopicId() : 0, "");
++ } case OPTION_FIND_ORIGINAL: {
++ OriginalFinder.find(this, getMessageToExplain());
++ TagWatch.addItem(options, this, messageObject, str);
++ if (canExplain(getMessageToExplain())) {
++ items.add(LocaleController.getString(R.string.AiAskMessage));
++ options.add(OPTION_EXPLAIN);
++ icons.add(R.drawable.ai_summary);
++ if (NekoConfig.showFindOriginal && chatMode != MODE_SCHEDULED && !isQuickRepliesOrWelcomeMessagesMode() && OriginalFinder.canFind(getMessageToExplain())) {
++ items.add(LocaleController.getString(R.string.FindOriginal));
++ options.add(OPTION_FIND_ORIGINAL);
++ icons.add(R.drawable.msg_search);
++ if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY) {
++ openUnreadSummary(true);
++ } else if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN) {
++ if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_SUMMARY) {
++ presentFragment(new NekoAiSettingsActivity());
+
+TMessagesProj/src/main/java/org/telegram/ui/Components/ShareAlert.java
++ private ShareFolders folders; // fork: the folders and the chats that are not loaded when the window opens
++ contentSize += ShareFolders.getExtraHeight(folders, size); // fork: the row of the folders, and the same height in all of them
++ folders = ShareFolders.add(containerView, frameLayout, shadow[0], gridView, listAdapter.dialogs, listAdapter.dialogsMap, listAdapter::fetchDialogs, selectedDialogs,
++ () -> selectedTopicDialog != null || topicsGridView.getVisibility() != View.GONE, currentAccount, resourcesProvider);
++ if (count != 0 || folders != null) { // fork: the header has its place in an empty folder too
+- if (count != 0) {
+
+TMessagesProj/src/main/java/org/telegram/ui/Components/TranscribeButton.java
++ VoiceReader.fill(messageObject);
++ if (!WhisperHelper.useOwnService(messageObject) && (route == null || org.telegram.ui.Dictation.DictationAsr.needsManualDownload(route.model))) {
+- if (!WhisperHelper.useWorkersAi(messageObject.currentAccount) && (route == null || org.telegram.ui.Dictation.DictationAsr.needsManualDownload(route.model))) {
++ if (WhisperHelper.useOwnService(messageObject)) return true;
+- if (WhisperHelper.useWorkersAi(messageObject.currentAccount)) return true;
++ if (WhisperHelper.useOwnService(messageObject)) {
++ WhisperHelper.request(path, messageObject.isRoundVideo(), new WhisperHelper.WhisperCallback() {
+- if (WhisperHelper.useWorkersAi(account)) {
+- WhisperHelper.requestWorkersAi(path, messageObject.isRoundVideo(), new WhisperHelper.WhisperCallback() {
+
+TMessagesProj/src/main/java/org/telegram/ui/Components/UpdateAppAlertDialog.java
++ this(context, update, account, null);
++ public UpdateAppAlertDialog(Context context, TLRPC.TL_help_appUpdate update, int account, Runnable action) {
++ doneButton.setText(LocaleController.formatString(action != null ? R.string.AppUpdateNow : R.string.AppUpdateDownloadNow), false);
+- doneButton.setText(LocaleController.formatString(R.string.AppUpdateDownloadNow), false);
++ if (action != null) {
++ action.run();
++ } else if (update.document instanceof TLRPC.TL_document) {
+- if (update.document instanceof TLRPC.TL_document) {
+
+TMessagesProj/src/main/java/org/telegram/ui/Components/UpdateLayout.java
++ if (AppUpdater.hasUpdate()) {
++ AppUpdater.onClick();
++ if (AppUpdater.hasUpdate()) {
++ boolean showSize = false;
++ if (AppUpdater.isDownloading()) {
++ updateLayoutIcon.setProgress(AppUpdater.getProgress(), animated);
++ setUpdateText(LocaleController.formatString(R.string.AppUpdateDownloading, (int) (AppUpdater.getProgress() * 100)), animated);
++ } else if (AppUpdater.isInstalling() || AppUpdater.isReady()) {
++ setUpdateText(LocaleController.getString(AppUpdater.isInstalling() ? R.string.UpdateInstalling : R.string.AppUpdateNow), animated);
++ updateSizeTextView.setText(showSize ? AndroidUtilities.formatFileSize(AppUpdater.getSize()) : null, animated);
++ showLayout(animated);
++ } else if (SharedConfig.isAppUpdateAvailable()) {
++ showLayout(animated);
++ sideMenuContainer.requestLayout();
++ sideMenuContainer.requestLayout();
++ private void showLayout(boolean animated) {
++ sideMenuContainer.requestLayout();
+
+TMessagesProj/src/main/java/org/telegram/ui/Components/chat/layouts/ChatActivitySideControlsButtonsLayout.java
++ public static final int BUTTON_SUMMARY = 7;
++ private static final int BUTTONS_COUNT = 8;
+- private static final int BUTTONS_COUNT = 7;
++ R.drawable.ai_summary
+- R.drawable.pagedown
++ LocaleController.getString(R.string.AccDescrSearchNext),
++ LocaleController.getString(R.string.AiSummaryUnread)
+- LocaleController.getString(R.string.AccDescrSearchNext)
+
+TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
++ public class DialogsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, FloatingDebugProvider, FactorAnimator.Target, MainTabsActivity.TabFragmentDelegate, UnreadSummaryHelper.ReturnHost {
+- public class DialogsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, FloatingDebugProvider, FactorAnimator.Target, MainTabsActivity.TabFragmentDelegate {
++ private Runnable onReturn;
++ public void setOnReturn(Runnable onReturn) {
++ this.onReturn = onReturn;
++ .addIf(hasUnread, R.drawable.ai_summary, LocaleController.getString(R.string.AiSummaryUnread), () -> {
++ UnreadSummaryHelper.openFolder(DialogsActivity.this, folderId, dialogFilter, false);
++ .addIf(!dialogs.isEmpty(), R.drawable.msg_calendar2, LocaleController.getString(R.string.AiSummaryPeriod), () -> {
++ UnreadSummaryHelper.openFolder(DialogsActivity.this, folderId, dialogFilter, true);
++ if (onReturn != null) {
++ onReturn.run();
++ onReturn = null;
++ ItemOptions io = ItemOptions.makeOptions(this, optionsItem, true); // fork: with a second page for the AI items
+- ItemOptions io = ItemOptions.makeOptions(this, optionsItem);
++ AiMenu.add(io, this,
++ () -> UnreadSummaryHelper.openFolder(this, folderId, null, false),
++ () -> UnreadSummaryHelper.openFolder(this, folderId, null, true));
+
+TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++ AndroidUtilities.runOnUIThread(() -> AppUpdater.show(false), 500);
++ boolean showDigest = false;
++ boolean showWatch = false;
++ } else if (intent.getAction().equals(DailyDigest.ACTION_OPEN)) {
++ showDigest = true;
++ } else if (intent.getAction().equals(Watcher.ACTION_OPEN)) {
++ showWatch = true;
++ } else if (showDigest) {
++ DailyDigest.openFromNotification(intentAccount[0], intent);
++ } else if (showWatch) {
++ Watcher.openFromNotification(intentAccount[0], intent);
++ if (AppUpdater.isSupported()) {
++ AppUpdater.check(force, error -> {
++ if (force && !AppUpdater.hasUpdate()) {
++ BulletinFactory factory = BulletinFactory.of(fragment);
++ (error == null ? factory.createSimpleBulletin(R.raw.chats_infotip, LocaleController.getString(R.string.YourVersionIsLatest)) : factory.createErrorBulletin(LocaleController.formatString(R.string.UpdateCheckFailed, error))).show();
++ AppUpdater.show(force);
++ if (instance == this) tw.nekomimi.nekogram.summary.AiTabs.minimiseShown(); // fork: the windows of the AI outlive the activity in the bar
++ Watcher.onResume();
++ AppUpdater.onResume();
++ AppUpdater.show(false);
++ tw.nekomimi.nekogram.summary.AiTabs.minimiseShown(); // fork: the windows of the AI make room for a new screen too
+
+TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
++ DEFAULT("DefaultIcon", R.color.fork_launcher_background, R.drawable.ic_launcher_foreground, R.string.AppIconDefault),
+- DEFAULT("DefaultIcon", R.color.ic_launcher_background, R.drawable.ic_launcher_foreground, R.string.AppIconDefault),
+
+TMessagesProj/src/main/java/org/telegram/ui/NewsLinks.java
++ TagWatch.addItem(options, fragment, message, str);
+
+TMessagesProj/src/main/java/org/telegram/ui/NotificationsSettingsActivity.java
++ ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(tw.nekomimi.nekogram.summary.Watcher.needsConnection());
+- ConnectionsManager.getInstance(currentAccount).setPushConnectionEnabled(false);
+
+TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++ protected long getDialogId() {
++ return currentMessageObject != null ? currentMessageObject.getDialogId() : 0;
+
+TMessagesProj/src/main/java/org/telegram/ui/SecretMediaViewer.java
++ protected long getDialogId() {
++ return currentMessageObject != null ? currentMessageObject.getDialogId() : 0;
+
+TMessagesProj/src/main/java/org/telegram/ui/web/WebActionBar.java
++ public static final int translate_item = 11;
++ public static final int summary_item = 12;
++ o.addIf(!isLocal, R.drawable.msg_translate, getString(isTranslated() ? R.string.ShowOriginalButton : R.string.TranslateMessage), click.run(translate_item));
++ o.addIf(!isLocal, R.drawable.ai_summary, getString(R.string.AiArticle), click.run(summary_item));
++ protected boolean isTranslated() {
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/Extra.java
++ var username = BuildConfig.HELPER_BOT_USERNAME;
++ if (BuildConfig.HELPER_BOT_ID == 0 || username == null || username.isEmpty() || "null".equals(username)) {
+- if (BuildConfig.HELPER_BOT_USERNAME == null) {
++ private static final UserHelper.BotInfo OFFICIAL_BOT = new UserHelper.BotInfo() {
++ return 1190800416L;
++ return "nekonotificationbot";
++ public static UserHelper.BotInfo getOfficialBot() {
++ return OFFICIAL_BOT;
++ return id != 0 && id == BuildConfig.HELPER_BOT_ID;
+- return id == BuildConfig.HELPER_BOT_ID;
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/NekoConfig.java
++ public static final int TRANSCRIBE_OPENAI = 3;
++ public static final int TRANSCRIBE_GEMINI = 4;
++ public static boolean shareFolders = true;
++ private static final String[] AI_CHATS_KEYS = {"Private", "Groups", "Channels", "Translation"};
++ public static final int[] aiChatsProvider = {AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME, AI_PROVIDER_SAME};
++ public static String aiSearchLanguages = SearchLanguages.BY_CHANNELS;
++ shareFolders = preferences.getBoolean("shareFolders", true);
++ aiOpenAiVoiceModel = preferences.getString("aiOpenAiVoiceModel", AI_OPENAI_DEFAULT_VOICE_MODEL);
++ aiSummaryVolume = Math.max(0, Math.min(2, preferences.getInt("aiSummaryVolume", preferences.getInt("aiSummaryMaxMessages", 300) <= 100 ? 0 : 1)));
++ var first = Digest.readFirst(preferences.getBoolean("aiDigest", false), preferences.getString("aiDigestUser", ""), preferences.getInt("aiDigestTime", Digest.DEFAULT_TIME), preferences.getString("aiDigestFolders", ""), preferences.getLong("aiDigestLast", 0));
++ private static boolean isForkKey(String key) {
++ return key.startsWith("ai") || key.equals("shareFolders") || key.equals("showFindOriginal") || key.equals("autoCheckUpdates");
++ for (var entry : preferences.getAll().entrySet()) {
++ if (!isForkKey(entry.getKey())) {
++ continue;
++ if (entry.getValue() instanceof String value) {
++ editor.putString(entry.getKey(), value);
++ } else if (entry.getValue() instanceof Integer value) {
++ editor.putInt(entry.getKey(), value);
++ } else if (entry.getValue() instanceof Boolean value) {
++ editor.putBoolean(entry.getKey(), value);
++ } else if (entry.getValue() instanceof Long value) {
++ editor.putLong(entry.getKey(), value);
++ public static void toggleAutoCheckUpdates() {
++ autoCheckUpdates = !autoCheckUpdates;
++ preferences.edit().putBoolean("autoCheckUpdates", autoCheckUpdates).apply();
++ public static void toggleShareFolders() {
++ shareFolders = !shareFolders;
++ preferences.edit().putBoolean("shareFolders", shareFolders).apply();
++ preferences.edit().putInt("aiProvider" + AI_CHATS_KEYS[chats], value).remove("aiModel" + AI_CHATS_KEYS[chats]).apply();
++ preferences.edit().putBoolean("aiSummaryButton", aiSummaryButton).apply();
++ preferences.edit().putBoolean("aiWebSearch", allowed).putBoolean("aiWebSearchAsked", true).apply();
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/AnalyticsHelper.java
++ public static boolean sendBugReport = false;
++ public static boolean analyticsDisabled = true;
+- public static boolean sendBugReport = true;
+- public static boolean analyticsDisabled = false;
++ analyticsDisabled = true;
++ sendBugReport = false;
+- analyticsDisabled = !Extra.FORCE_ANALYTICS && preferences.getBoolean("analyticsDisabled", false);
+- sendBugReport = Extra.FORCE_ANALYTICS || preferences.getBoolean("sendBugReport", true);
++ return !Extra.FORCE_ANALYTICS && !analyticsDisabled;
+- return !Extra.FORCE_ANALYTICS;
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/CloudSettingsHelper.kt
++ if (Extra.getHelperBot() == null) {
++ addOfficialItem(parentFragment, item)
++ private fun addOfficialItem(parentFragment: BaseFragment, item: ActionBarMenuItem) {
++ private fun confirmOfficial(parentFragment: BaseFragment, payload: String, date: Long) {
++ .setPositiveButton(LocaleController.getString(R.string.CloudConfigRestoreShort)) { _, _ ->
++ if (!autoSync || Extra.getHelperBot() == null) return
+- if (!autoSync) return
++ val failure = applyConfig(res)
++ if (failure == null) {
+- val config = decodeConfig(res)
+- if (config == null) {
+- callback(false, "DECODE_FAILED")
+- callback(false, e.localizedMessage)
++ callback(failure == null, failure)
++ private fun applyConfig(payload: String): String? {
++ val config = decodeConfig(payload) ?: return "DECODE_FAILED"
++ e.localizedMessage ?: e.javaClass.simpleName
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/CloudStorageHelper.java
++ invokeWebViewCustomMethod(Extra.getHelperBot(), method, data, true, callback);
+- invokeWebViewCustomMethod(method, data, true, callback);
++ private void invokeWebViewCustomMethod(UserHelper.BotInfo botInfo, String method, String data, boolean searchUser, @NonNull BiConsumer<String, String> callback) {
+- private void invokeWebViewCustomMethod(String method, String data, boolean searchUser, @NonNull BiConsumer<String, String> callback) {
+- var botInfo = Extra.getHelperBot();
++ callback.accept(null, "EMPTY_BOT_INFO");
++ getUserHelper().resolveUser(botInfo.getUsername(), botInfo.getId(), arg -> invokeWebViewCustomMethod(botInfo, method, data, false, callback));
+- getUserHelper().resolveUser(botInfo.getUsername(), botInfo.getId(), arg -> invokeWebViewCustomMethod(method, data, false, callback));
++ getItems(Extra.getHelperBot(), keys, callback);
++ public void getItems(UserHelper.BotInfo botInfo, String[] keys, @NonNull BiConsumer<Map<String, String>, String> callback) {
++ invokeWebViewCustomMethod(botInfo, "getStorageValues", GSON.toJson(map), true, (res, error) -> {
+- invokeWebViewCustomMethod("getStorageValues", GSON.toJson(map), (res, error) -> {
+- callback.accept(GSON.fromJson(res, STRING_MAP_TYPE), null);
++ Map<String, String> values;
++ values = GSON.fromJson(res, STRING_MAP_TYPE);
++ } catch (JsonParseException e) {
++ FileLog.e(e);
++ callback.accept(null, "BAD_RESPONSE");
++ callback.accept(values == null ? new HashMap<>() : values, null);
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/PasscodeHelper.java
++ Watcher.update();
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/UserHelper.java
++ private static final boolean THIRD_PARTY_ID_LOOKUP = false;
++ if (!THIRD_PARTY_ID_LOOKUP) {
++ AndroidUtilities.runOnUIThread(() -> callback.accept(null));
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/WhisperHelper.kt
++ NekoConfig.TRANSCRIBE_WORKERSAI, NekoConfig.TRANSCRIBE_OPENAI, NekoConfig.TRANSCRIBE_GEMINI -> true
++ return getAiTarget()?.isReady ?: (NekoConfig.cfAccountID.isNotEmpty() && NekoConfig.cfApiToken.isNotEmpty())
++ val audioFile = File.createTempFile("voice", ".m4a", ApplicationLoader.applicationContext.cacheDir)
+- fun useWorkersAi(account: Int): Boolean {
+- return NekoConfig.transcribeProvider == NekoConfig.TRANSCRIBE_WORKERSAI ||
+- (!UserConfig.getInstance(account).isPremium() &&
+- NekoConfig.transcribeProvider == NekoConfig.TRANSCRIBE_AUTO)
++ private fun requestWorkersAi(path: String, video: Boolean, callback: WhisperCallback) {
+- fun requestWorkersAi(path: String, video: Boolean, callback: WhisperCallback) {
++ val audio = readAudio(path, video)
+- val audioPath: File
+- val audioFile = File("$path.m4a")
+- audioPath = if (audioFile.exists()) audioFile else File(path)
+- audioPath = File(path)
+- val audio: ByteArray = audioPath.readBytes()
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/helpers/remote/BaseRemoteHelper.java
++ if (delegate != null) {
++ AndroidUtilities.runOnUIThread(() -> delegate.onTLResponse(null, "EMPTY_BOT_INFO"));
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/settings/BaseNekoSettingsActivity.java
++ if (id == -1 && canLeave()) {
++ protected boolean canLeave() {
++ protected void showInput(String title, String value, String hint, int inputType, boolean multiline, Runnable onDelete, Consumer<String> onSave) {
++ container.addView(editText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 0));
++ builder.setNeutralButton(LocaleController.getString(R.string.Delete), (d, which) -> onDelete.run());
++ public boolean equals(UItem a, UItem b) {
++ return a.id != 0 ? a.id == b.id : super.equals(a, b);
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/settings/NekoChatSettingsActivity.java
++ private final int shareFoldersRow = rowId++;
++ items.add(UItem.asCheck(shareFoldersRow, LocaleController.getString(R.string.ShareFolders)).slug("shareFolders").setChecked(NekoConfig.shareFolders));
++ case NekoConfig.TRANSCRIBE_OPENAI -> "OpenAI";
++ case NekoConfig.TRANSCRIBE_GEMINI -> "Gemini";
++ items.add(UItem.asShadow(LocaleController.formatString(R.string.TranscribeProviderDesc, LocaleController.getString(R.string.TranscribeProviderWorkersAI)) + "\n\n" + LocaleController.getString(R.string.TranscribeProviderDescAi)));
+- items.add(UItem.asShadow(LocaleController.formatString(R.string.TranscribeProviderDesc, LocaleController.getString(R.string.TranscribeProviderWorkersAI))));
++ items.add(TextCheckbox2CellFactory.of(messageMenuRow + 13, LocaleController.getString(R.string.AiAskMessage)).slug("aiExplain").setChecked(NekoConfig.aiExplain));
++ items.add(TextCheckbox2CellFactory.of(messageMenuRow + 14, LocaleController.getString(R.string.FindOriginal)).slug("showFindOriginal").setChecked(NekoConfig.showFindOriginal));
++ } else if (menuPosition == 12) {
++ NekoConfig.toggleAiExplain();
++ cell.setChecked(NekoConfig.aiExplain);
++ } else if (menuPosition == 13) {
++ NekoConfig.toggleShowFindOriginal();
++ cell.setChecked(NekoConfig.showFindOriginal);
++ } else if (id == shareFoldersRow) {
++ NekoConfig.toggleShareFolders();
++ ((TextCheckCell) view).setChecked(NekoConfig.shareFolders);
++ arrayList.add("OpenAI");
++ types.add(NekoConfig.TRANSCRIBE_OPENAI);
++ arrayList.add("Gemini");
++ types.add(NekoConfig.TRANSCRIBE_GEMINI);
++ if (WhisperHelper.needsKey()) {
++ showDialog(new AlertDialog.Builder(getParentActivity(), resourcesProvider)
++ .setTitle(LocaleController.getString(R.string.SpeechToTextTranscriptionHeader))
++ .setMessage(LocaleController.formatString(R.string.TranscribeProviderNoKey, arrayList.get(i)))
++ .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++ .setPositiveButton(LocaleController.getString(R.string.Settings), (dialog, which) -> presentFragment(new NekoAiModelsActivity()))
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/settings/NekoExperimentalSettingsActivity.java
++ if (getParentActivity() instanceof LaunchActivity && Extra.getHelperBot() != null) {
+- if (getParentActivity() instanceof LaunchActivity) {
++ if (!AnalyticsHelper.analyticsDisabled) {
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/settings/NekoLanguagesSelectActivity.java
++ public static final int TYPE_SUMMARY = 2;
++ public static final int TYPE_SEARCH = 3;
++ private List<String> channelLanguages;
++ if (currentType == TYPE_RESTRICTED || currentType == TYPE_SEARCH) {
++ if (currentType == TYPE_SEARCH) {
++ ChannelLanguages.find(currentAccount, languages -> {
++ channelLanguages = languages;
++ if (listView != null && !isFinished) {
++ listView.adapter.update(false);
++ static CharSequence getName(String code) {
++ if (code.isEmpty()) {
++ return LocaleController.getString(R.string.AiSummaryLanguageTranslator);
++ return code.equals("app") ? LocaleController.getString(R.string.TranslationTargetApp) : Locale.forLanguageTag(code).getDisplayName();
++ static CharSequence getSearchNames(String value) {
++ if (value.equals(SearchLanguages.BY_CHANNELS)) {
++ return LocaleController.getString(R.string.AiSearchLanguagesChannels);
++ return value.equals(SearchLanguages.ANSWER) ? LocaleController.getString(R.string.AiSearchLanguagesAnswer) : join(SearchLanguages.parse(value));
++ private static String join(List<String> languages) {
++ var names = new ArrayList<CharSequence>();
++ for (var language : languages) {
++ names.add(getName(language));
++ return TextUtils.join(", ", names);
++ for (String languageCode : currentType != TYPE_TARGET ? RESTRICTED_LIST : Translator.getCurrentTargetLanguages()) {
+- for (String languageCode : currentType == TYPE_RESTRICTED ? RESTRICTED_LIST : Translator.getCurrentTargetLanguages()) {
++ if (currentType == TYPE_SEARCH) {
++ var chosen = SearchLanguages.parse(NekoConfig.aiSearchLanguages);
++ var first = new ArrayList<LocaleInfo>();
++ if (chosen.contains(language.langCode)) {
++ first.add(language);
++ sortedLanguages.removeAll(first);
++ first.add(0, new LocaleInfo(SearchLanguages.BY_CHANNELS));
++ first.add(1, new LocaleInfo(SearchLanguages.ANSWER));
++ first.add(2, new LocaleInfo("shadow"));
++ sortedLanguages.addAll(0, first);
++ if (currentType == TYPE_SUMMARY) {
++ var first = new ArrayList<LocaleInfo>();
++ first.add(new LocaleInfo(""));
++ first.add(new LocaleInfo("app"));
++ if (language.langCode.equals(NekoConfig.aiSummaryLanguage)) {
++ first.add(language);
++ sortedLanguages.removeAll(first);
++ first.add(new LocaleInfo("shadow"));
++ sortedLanguages.addAll(0, first);
++ var factory = currentType != TYPE_RESTRICTED && currentType != TYPE_SEARCH ? TextRadioCellFactory.class : TextCheckbox2CellFactory.class;
+- var factory = currentType == TYPE_TARGET ? TextRadioCellFactory.class : TextCheckbox2CellFactory.class;
++ items.add(UItem.asShadow(currentType == TYPE_SEARCH ? LocaleController.formatString(R.string.AiSearchLanguagesAbout, SearchLanguages.MAX) : null));
++ if (currentType == TYPE_SEARCH && locale.name == null) {
++ item.text = getSearchNames(locale.langCode);
++ if (locale.langCode.equals(SearchLanguages.BY_CHANNELS)) {
++ item.subtext = channelLanguages == null ? LocaleController.getString(R.string.AiSearchLanguagesFinding) : join(channelLanguages);
++ } else if (locale.langCode.isEmpty() || locale.langCode.equals("app")) {
++ item.text = getName(locale.langCode);
+- if (locale.langCode.equals("app")) {
+- item.text = LocaleController.getString(R.string.TranslationTargetApp);
++ item.checked = currentType == TYPE_RESTRICTED ? restrictedLanguages.contains(locale.langCode) : currentType == TYPE_SEARCH ? isSearched(locale) : (currentType == TYPE_SUMMARY ? NekoConfig.aiSummaryLanguage : NekoConfig.translationTarget).equals(locale.langCode);
+- item.checked = currentType == TYPE_RESTRICTED ? restrictedLanguages.contains(locale.langCode) : NekoConfig.translationTarget.equals(locale.langCode);
++ private static boolean isSearched(LocaleInfo locale) {
++ return locale.name == null ? locale.langCode.equals(NekoConfig.aiSearchLanguages) : SearchLanguages.parse(NekoConfig.aiSearchLanguages).contains(locale.langCode);
++ private void toggleSearched(LocaleInfo locale) {
++ String value = locale.name == null ? locale.langCode : SearchLanguages.toggle(NekoConfig.aiSearchLanguages, locale.langCode);
++ if (locale.name != null && value.equals(NekoConfig.aiSearchLanguages)) {
++ BulletinFactory.of(this).createErrorBulletin(LocaleController.formatString(R.string.AiSearchLanguagesMax, SearchLanguages.MAX)).show();
++ NekoConfig.setAiSearchLanguages(value);
++ listView.adapter.update(false);
++ } else if (currentType == TYPE_SEARCH) {
++ toggleSearched(localeInfo);
++ } else if (currentType == TYPE_SUMMARY) {
++ NekoConfig.setAiSummaryLanguage(localeInfo.langCode);
++ return currentType == TYPE_RESTRICTED ? LocaleController.getString(R.string.DoNotTranslate) : currentType == TYPE_SUMMARY ? LocaleController.getString(R.string.AiSummaryLanguage) : currentType == TYPE_SEARCH ? LocaleController.getString(R.string.AiSearchLanguages) : LocaleController.getString(R.string.TranslationTarget);
+- return currentType == TYPE_RESTRICTED ? LocaleController.getString(R.string.DoNotTranslate) : LocaleController.getString(R.string.TranslationTarget);
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/settings/NekoSettingsActivity.java
++ public class NekoSettingsActivity extends BaseNekoSettingsActivity implements NotificationCenter.NotificationCenterDelegate {
+- public class NekoSettingsActivity extends BaseNekoSettingsActivity {
++ private final int aiRow = rowId++;
++ private final int updateRow = rowId++;
++ private final int autoUpdateRow = rowId++;
++ private boolean checkingUpdate;
++ var version = String.format(Locale.US, "%s (%d)", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE);
++ subtitleView.setText(BuildConfig.FORK_BUILD == 0 ? version : LocaleController.formatString(R.string.ForkBuild, version, BuildConfig.FORK_BUILD));
+- subtitleView.setText(String.format(Locale.US, "%s (%d)", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
++ return LocaleController.formatString(R.string.AppUpdateDownloading, (int) (AppUpdater.getProgress() * 100));
++ return AppUpdater.hasUpdate() ? AppUpdater.getTitle() : UpdateHelper.formatDateUpdate(SharedConfig.lastUpdateCheckTime);
++ if ((id == NotificationCenter.appUpdateLoading || id == NotificationCenter.appUpdateAvailable) && listView != null && !isSearchFieldVisible()) {
++ items.add(UItem.asButton(aiRow, R.drawable.input_ai, LocaleController.getString(R.string.AiSettings)).slug("ai"));
++ if (AppUpdater.isSupported()) {
++ items.add(TextDetailSettingsCellFactory.of(updateRow, getUpdateTitle(), getUpdateText()).slug("checkUpdate"));
++ items.add(UItem.asCheck(autoUpdateRow, LocaleController.getString(R.string.UpdateAuto)).slug("autoCheckUpdates").setChecked(NekoConfig.autoCheckUpdates));
++ items.add(UItem.asShadow(LocaleController.getString(R.string.UpdateAutoInfo)));
++ if (id == updateRow) {
++ if (!(getParentActivity() instanceof LaunchActivity activity)) {
++ if (AppUpdater.isReady()) {
++ AppUpdater.onClick();
++ } else if (!checkingUpdate && !AppUpdater.isDownloading()) {
++ checkingUpdate = true;
++ listView.adapter.update(false);
++ activity.checkAppUpdate(true, new Browser.Progress() {
++ public void end() {
++ checkingUpdate = false;
++ if (listView != null) {
++ listView.adapter.update(false);
++ } else if (id == autoUpdateRow) {
++ NekoConfig.toggleAutoCheckUpdates();
++ if (view instanceof TextCheckCell cell) {
++ cell.setChecked(NekoConfig.autoCheckUpdates);
++ AppUpdater.onAutoCheckChanged();
++ } else if (id == chatRow) {
+- if (id == chatRow) {
++ } else if (id == aiRow) {
++ presentFragment(new NekoAiSettingsActivity());
++ } else if (icon == R.drawable.input_ai) {
++ return new NekoAiSettingsActivity();
++ } else if (icon == R.drawable.input_ai_star) {
++ return new NekoAiModelsActivity();
++ R.drawable.input_ai,
++ R.drawable.input_ai_star,
++ searchResultList.add(new SearchResult(10000 + i, fragmentTitle, icon, () -> presentFragment(createFragment(icon))));
+- searchResultList.add(new SearchResult(10000 + i, fragmentTitle, icon, () -> presentFragment(fragment)));
+
+TMessagesProj/src/main/java/tw/nekomimi/nekogram/translator/Translator.java
++ public static final String PROVIDER_AI = "ai";
++ public static boolean isAllowed(long dialogId) {
++ return NekoConfig.transType == NekoConfig.TRANS_TYPE_EXTERNAL || !PROVIDER_AI.equals(NekoConfig.translationProvider) || !DialogObject.isEncryptedDialog(dialogId) || AiTranslator.getTarget().isDevice;
++ public static boolean checkAllowed(long dialogId) {
++ if (isAllowed(dialogId)) {
++ return true;
++ var fragment = LaunchActivity.getSafeLastFragment();
++ if (fragment != null) {
++ BulletinFactory.of(fragment).createErrorBulletin(LocaleController.getString(R.string.AiTranslatorSecret)).setDuration(Bulletin.DURATION_LONG).show();
++ public static String getErrorText(Throwable t) {
++ return LocaleController.getString(R.string.TranslationFailedAlert1);
++ if (PROVIDER_AI.equals(NekoConfig.translationProvider) && !TextUtils.isEmpty(t.getLocalizedMessage())) {
++ return t.getLocalizedMessage();
++ return LocaleController.getString(R.string.TranslationFailedAlert2);
++ names.add(LocaleController.getString(R.string.AiTranslator));
++ types.add(PROVIDER_AI);
++ if (PROVIDER_AI.equals(types.get(i))) {
++ confirmAi(fragment, callback);
++ private static void confirmAi(BaseFragment fragment, Consumer<Boolean> callback) {
++ var target = AiTranslator.getTarget();
++ var message = !target.isReady() ? target.getNotReadyText()
++ : LocaleController.formatString(target.isDevice ? R.string.AiTranslatorDevice : R.string.AiTranslatorCloud, target.getTitle());
++ fragment.showDialog(new AlertDialog.Builder(fragment.getParentActivity(), fragment.getResourceProvider())
++ .setTitle(LocaleController.getString(R.string.AiTranslator))
++ .setMessage(message)
++ .setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
++ NekoConfig.setTranslationProvider(PROVIDER_AI);
++ .setNeutralButton(LocaleController.getString(R.string.AiSettings), (dialog, which) -> {
++ NekoConfig.setTranslationProvider(PROVIDER_AI);
++ fragment.presentFragment(new NekoAiModelsActivity());
++ .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++ if (PROVIDER_AI.equals(type)) {
++ return AiTranslator.getInstance();
++ var key = CacheKey.of(query, tl, PROVIDER_AI.equals(NekoConfig.translationProvider) ? AiTranslator.getTarget().key : NekoConfig.translationProvider);
+- var key = CacheKey.of(query, tl, NekoConfig.translationProvider);
+
+TMessagesProj/src/main/res/drawable/ic_launcher_animated.xml
++ android:fillColor="@color/fork_launcher_background"
+- android:fillColor="@color/ic_launcher_background"
++ android:scaleX="2.96296296"
++ android:scaleY="2.96296296">
++ <clip-path android:pathData="M0,0h108v108h-108z" />
+- android:scaleX="0.73903004444"
+- android:scaleY="0.73903004444">
+- <clip-path android:pathData="M0.81,0.07h432v432h-432z" />
++ android:pathData="M34.23,46.64L34.37,46.46L35.5,32.88L35.52,32.74L35.56,32.61L35.61,32.49L35.68,32.37L35.77,32.26L35.86,32.16L35.98,32.08L36.1,32.01L36.22,31.96L36.36,31.93L36.49,31.91L36.63,31.91L36.77,31.93L36.9,31.97L37.03,32.02L37.15,32.09L50.9,41.43L57.1,41.43L70.85,32.09L70.97,32.02L71.1,31.97L71.23,31.93L71.37,31.91L71.51,31.91L71.64,31.93L71.78,31.96L71.9,32.01L72.02,32.08L72.14,32.16L72.23,32.26L72.32,32.37L72.39,32.49L72.44,32.61L72.48,32.74L72.5,32.88L73.63,46.46L73.8,46.68L74.08,47.09L74.35,47.51L74.6,47.94L74.81,48.34L75.03,48.79L75.23,49.24L75.42,49.71L75.59,50.22L75.74,50.69L75.86,51.18L75.97,51.66L76.05,52.15L76.12,52.61L76.17,53.1L76.2,53.6L76.21,54.12L76.21,61.52L76.2,62.04L76.17,62.54L76.12,63.03L76.05,63.49L75.97,63.98L75.85,64.5L75.73,64.99L75.58,65.46L75.42,65.93L75.23,66.4L75.03,66.85L74.83,67.26L74.6,67.7L74.33,68.17L74.06,68.59L73.8,68.96L73.5,69.36L73.18,69.75L72.82,70.15L72.48,70.51L72.15,70.82L71.77,71.16L71.36,71.5L70.96,71.8L70.58,72.06L70.17,72.33L69.74,72.58L69.3,72.82L68.81,73.05L68.35,73.25L67.93,73.42L67.46,73.58L66.98,73.73L66.5,73.85L66.01,73.96L65.52,74.05L64.99,74.12L64.49,74.17L63.99,74.2L63.52,74.21L51.04,74.21L39.12,79.92L39,79.97L38.86,80.01L38.73,80.02L38.59,80.02L38.46,80.01L38.33,79.97L38.2,79.92L38.08,79.85L37.97,79.77L37.88,79.67L37.79,79.57L37.72,79.45L37.67,79.32L37.63,79.19L37.61,79.06L37.61,78.92L37.62,78.79L37.66,78.65L39.38,73.14L39.15,73.04L38.7,72.82L38.3,72.6L37.87,72.35L37.45,72.08L37.04,71.8L36.61,71.47L36.26,71.18L35.88,70.85L35.49,70.48L35.15,70.12L34.82,69.75L34.53,69.39L34.23,69L33.94,68.59L33.67,68.17L33.4,67.7L33.17,67.26L32.97,66.85L32.75,66.36L32.57,65.89L32.42,65.46L32.27,64.99L32.15,64.5L32.03,63.98L31.95,63.53L31.88,63.03L31.83,62.5L31.8,62L31.79,61.54L31.79,54.12L31.8,53.64L31.83,53.14L31.88,52.65L31.95,52.15L32.04,51.62L32.15,51.14L32.27,50.65L32.41,50.22L32.57,49.75L32.77,49.24L32.95,48.82L33.17,48.38L33.42,47.9L33.67,47.47L33.92,47.09ZM49.24,56.23L49.24,55.99L49.22,55.75L49.19,55.51L49.15,55.28L49.1,55.04L49.04,54.82L48.97,54.6L48.89,54.38L48.8,54.18L48.69,53.98L48.59,53.79L48.47,53.62L48.34,53.45L48.21,53.3L48.07,53.16L47.92,53.03L47.77,52.91L47.61,52.81L47.45,52.73L47.28,52.66L47.11,52.6L46.94,52.56L46.77,52.54L46.6,52.53L46.42,52.54L46.25,52.56L46.08,52.6L45.91,52.66L45.75,52.73L45.59,52.81L45.43,52.91L45.28,53.03L45.13,53.16L44.99,53.3L44.85,53.45L44.73,53.62L44.61,53.79L44.5,53.98L44.4,54.18L44.31,54.38L44.23,54.6L44.15,54.82L44.09,55.04L44.04,55.28L44,55.51L43.98,55.75L43.96,55.99L43.95,56.23L43.96,56.48L43.98,56.72L44,56.96L44.04,57.19L44.09,57.42L44.15,57.65L44.23,57.87L44.31,58.08L44.4,58.29L44.5,58.49L44.61,58.67L44.73,58.85L44.85,59.02L44.99,59.17L45.13,59.31L45.28,59.44L45.43,59.55L45.59,59.65L45.75,59.74L45.91,59.81L46.08,59.86L46.25,59.9L46.42,59.93L46.6,59.93L46.77,59.93L46.94,59.9L47.11,59.86L47.28,59.81L47.45,59.74L47.61,59.65L47.77,59.55L47.92,59.44L48.07,59.31L48.21,59.17L48.34,59.02L48.47,58.85L48.59,58.67L48.69,58.49L48.8,58.29L48.89,58.08L48.97,57.87L49.04,57.65L49.1,57.42L49.15,57.19L49.19,56.96L49.22,56.72L49.24,56.48ZM61.33,50.4L61.25,50.89L61.15,51.35L61.04,51.79L60.92,52.2L60.78,52.59L60.63,52.95L60.46,53.3L60.28,53.62L60.08,53.91L59.86,54.19L59.62,54.45L59.36,54.69L59.08,54.91L58.78,55.11L58.47,55.29L58.12,55.46L57.76,55.61L57.37,55.75L56.96,55.87L56.52,55.98L56.06,56.08L55.57,56.16L55.06,56.23L55.57,56.3L56.06,56.39L56.52,56.48L56.96,56.59L57.37,56.72L57.76,56.85L58.12,57.01L58.46,57.17L58.78,57.36L59.08,57.56L59.36,57.78L59.62,58.02L59.86,58.28L60.08,58.55L60.28,58.85L60.46,59.17L60.63,59.51L60.78,59.88L60.92,60.26L61.04,60.68L61.15,61.11L61.25,61.57L61.33,62.06L61.4,62.58L61.47,62.06L61.56,61.57L61.65,61.11L61.76,60.68L61.89,60.26L62.02,59.88L62.17,59.51L62.34,59.17L62.53,58.85L62.73,58.55L62.95,58.28L63.19,58.02L63.44,57.78L63.72,57.56L64.02,57.36L64.34,57.17L64.68,57.01L65.05,56.85L65.43,56.72L65.85,56.59L66.28,56.48L66.74,56.39L67.23,56.3L67.75,56.23L67.23,56.16L66.74,56.08L66.28,55.98L65.85,55.87L65.43,55.75L65.05,55.61L64.68,55.46L64.34,55.29L64.02,55.11L63.72,54.91L63.44,54.69L63.19,54.45L62.95,54.19L62.73,53.91L62.53,53.62L62.34,53.3L62.17,52.95L62.02,52.59L61.89,52.2L61.76,51.79L61.65,51.35L61.56,50.89L61.47,50.4L61.4,49.89ZM50.57,64.56L50.76,64.8L51,65.04L51.29,65.29L51.49,65.42L51.76,65.55L52.05,65.64L52.16,65.66L52.36,65.68L52.47,65.68L52.67,65.66L52.77,65.64L53.06,65.55L53.33,65.42L53.53,65.29L53.79,65.08L54,64.87L54.21,65.08L54.47,65.29L54.67,65.42L54.94,65.55L55.23,65.64L55.33,65.66L55.53,65.68L55.64,65.68L55.84,65.66L55.95,65.64L56.14,65.59L56.43,65.46L56.71,65.29L57,65.04L57.24,64.8L57.46,64.52L57.66,64.24L57.72,64.14L57.75,64.03L57.77,63.92L57.76,63.8L57.73,63.69L57.68,63.58L57.61,63.49L57.52,63.42L57.42,63.36L57.31,63.32L57.19,63.31L57.07,63.31L56.96,63.34L56.86,63.4L56.76,63.47L56.69,63.56L56.5,63.82L56.33,64.02L56.17,64.19L56.02,64.31L55.89,64.4L55.77,64.46L55.68,64.48L55.59,64.49L55.5,64.48L55.4,64.46L55.28,64.4L55.15,64.31L55,64.19L54.84,64.02L54.67,63.82L54.48,63.56L54.41,63.47L54.32,63.4L54.22,63.35L54.11,63.32L54,63.31L53.89,63.32L53.78,63.35L53.68,63.4L53.59,63.47L53.52,63.56L53.33,63.82L53.16,64.02L53,64.19L52.85,64.31L52.72,64.4L52.6,64.46L52.5,64.48L52.41,64.49L52.32,64.48L52.23,64.46L52.11,64.4L51.98,64.31L51.83,64.19L51.67,64.02L51.5,63.82L51.31,63.56L51.24,63.47L51.14,63.4L51.04,63.34L50.93,63.31L50.81,63.31L50.69,63.32L50.58,63.36L50.48,63.42L50.39,63.49L50.32,63.58L50.27,63.69L50.24,63.8L50.23,63.92L50.25,64.03L50.28,64.14L50.34,64.24Z"
+- android:pathData="M513.8,348.07C512.21,423.75 408.56,507.88 330.42,511.95C323.58,511.7 276.4,537.39 231.04,455.79C226.69,447.96 210.06,422.53 201.2,384.37C196,361.96 194.46,345.02 192.58,332.53C190.29,317.31 190.19,316.88 184.83,302.76C175.98,279.44 175.37,276.52 174.13,251.17C173.43,236.95 173.92,216.03 174.97,212.48C175.57,210.54 176.91,207.73 181.71,208.17C189.42,208.89 199.86,214.55 219.87,225.78C234.82,234.17 240.41,237.52 243.52,239.28C246.24,239.3 246.05,238.51 252.15,233.12C264.14,222.52 269.72,217.81 286.39,209.15C290.8,206.87 295.8,205.62 296.19,204.89C296.72,203.91 296.44,200.92 295.07,193.79C290.68,171.07 287.59,143.26 287.51,135.29C287.47,130.94 287.96,129.28 290.18,128.93C290.92,128.81 291.86,128.83 293.03,128.96C297.48,129.43 305.19,132.11 313.73,135.29C326.4,140 341.54,146.87 352.02,155.31C360.15,161.86 368.46,169.02 377.87,173.53C465.3,208.17 526.3,293.07 513.8,348.07ZM324.83,230.07C330.18,230.07 333.25,231.75 336.83,236.57C340.74,242.44 339.41,252.82 335.33,255.57C329.51,259.48 321.42,259.1 315.83,251.57C311.43,244.72 313.83,234.82 317.83,232.07C319.83,230.69 322.92,230.06 324.83,230.07ZM243.83,290.57C249.18,290.56 254.74,293.24 258.33,298.07C262.33,304.07 263.46,314.61 256.88,319.15C250.3,323.7 239.64,322.32 235.44,313.93C231.04,305.13 232.85,296.15 237.33,293.07C238.89,291.99 241.87,290.57 243.83,290.57Z"
++ android:valueFrom="1.48148148"
++ android:valueTo="2.96296296"
+- android:valueFrom="0.36951502222"
+- android:valueTo="0.73903004444"
++ android:valueFrom="1.48148148"
++ android:valueTo="2.96296296"
+- android:valueFrom="0.36951502222"
+- android:valueTo="0.73903004444"
+
+TMessagesProj/src/main/res/drawable/ic_launcher_foreground.xml
++ android:pathData="M34.23,46.64L34.37,46.46L35.5,32.88L35.52,32.74L35.56,32.61L35.61,32.49L35.68,32.37L35.77,32.26L35.86,32.16L35.98,32.08L36.1,32.01L36.22,31.96L36.36,31.93L36.49,31.91L36.63,31.91L36.77,31.93L36.9,31.97L37.03,32.02L37.15,32.09L50.9,41.43L57.1,41.43L70.85,32.09L70.97,32.02L71.1,31.97L71.23,31.93L71.37,31.91L71.51,31.91L71.64,31.93L71.78,31.96L71.9,32.01L72.02,32.08L72.14,32.16L72.23,32.26L72.32,32.37L72.39,32.49L72.44,32.61L72.48,32.74L72.5,32.88L73.63,46.46L73.8,46.68L74.08,47.09L74.35,47.51L74.6,47.94L74.81,48.34L75.03,48.79L75.23,49.24L75.42,49.71L75.59,50.22L75.74,50.69L75.86,51.18L75.97,51.66L76.05,52.15L76.12,52.61L76.17,53.1L76.2,53.6L76.21,54.12L76.21,61.52L76.2,62.04L76.17,62.54L76.12,63.03L76.05,63.49L75.97,63.98L75.85,64.5L75.73,64.99L75.58,65.46L75.42,65.93L75.23,66.4L75.03,66.85L74.83,67.26L74.6,67.7L74.33,68.17L74.06,68.59L73.8,68.96L73.5,69.36L73.18,69.75L72.82,70.15L72.48,70.51L72.15,70.82L71.77,71.16L71.36,71.5L70.96,71.8L70.58,72.06L70.17,72.33L69.74,72.58L69.3,72.82L68.81,73.05L68.35,73.25L67.93,73.42L67.46,73.58L66.98,73.73L66.5,73.85L66.01,73.96L65.52,74.05L64.99,74.12L64.49,74.17L63.99,74.2L63.52,74.21L51.04,74.21L39.12,79.92L39,79.97L38.86,80.01L38.73,80.02L38.59,80.02L38.46,80.01L38.33,79.97L38.2,79.92L38.08,79.85L37.97,79.77L37.88,79.67L37.79,79.57L37.72,79.45L37.67,79.32L37.63,79.19L37.61,79.06L37.61,78.92L37.62,78.79L37.66,78.65L39.38,73.14L39.15,73.04L38.7,72.82L38.3,72.6L37.87,72.35L37.45,72.08L37.04,71.8L36.61,71.47L36.26,71.18L35.88,70.85L35.49,70.48L35.15,70.12L34.82,69.75L34.53,69.39L34.23,69L33.94,68.59L33.67,68.17L33.4,67.7L33.17,67.26L32.97,66.85L32.75,66.36L32.57,65.89L32.42,65.46L32.27,64.99L32.15,64.5L32.03,63.98L31.95,63.53L31.88,63.03L31.83,62.5L31.8,62L31.79,61.54L31.79,54.12L31.8,53.64L31.83,53.14L31.88,52.65L31.95,52.15L32.04,51.62L32.15,51.14L32.27,50.65L32.41,50.22L32.57,49.75L32.77,49.24L32.95,48.82L33.17,48.38L33.42,47.9L33.67,47.47L33.92,47.09ZM49.24,56.23L49.24,55.99L49.22,55.75L49.19,55.51L49.15,55.28L49.1,55.04L49.04,54.82L48.97,54.6L48.89,54.38L48.8,54.18L48.69,53.98L48.59,53.79L48.47,53.62L48.34,53.45L48.21,53.3L48.07,53.16L47.92,53.03L47.77,52.91L47.61,52.81L47.45,52.73L47.28,52.66L47.11,52.6L46.94,52.56L46.77,52.54L46.6,52.53L46.42,52.54L46.25,52.56L46.08,52.6L45.91,52.66L45.75,52.73L45.59,52.81L45.43,52.91L45.28,53.03L45.13,53.16L44.99,53.3L44.85,53.45L44.73,53.62L44.61,53.79L44.5,53.98L44.4,54.18L44.31,54.38L44.23,54.6L44.15,54.82L44.09,55.04L44.04,55.28L44,55.51L43.98,55.75L43.96,55.99L43.95,56.23L43.96,56.48L43.98,56.72L44,56.96L44.04,57.19L44.09,57.42L44.15,57.65L44.23,57.87L44.31,58.08L44.4,58.29L44.5,58.49L44.61,58.67L44.73,58.85L44.85,59.02L44.99,59.17L45.13,59.31L45.28,59.44L45.43,59.55L45.59,59.65L45.75,59.74L45.91,59.81L46.08,59.86L46.25,59.9L46.42,59.93L46.6,59.93L46.77,59.93L46.94,59.9L47.11,59.86L47.28,59.81L47.45,59.74L47.61,59.65L47.77,59.55L47.92,59.44L48.07,59.31L48.21,59.17L48.34,59.02L48.47,58.85L48.59,58.67L48.69,58.49L48.8,58.29L48.89,58.08L48.97,57.87L49.04,57.65L49.1,57.42L49.15,57.19L49.19,56.96L49.22,56.72L49.24,56.48ZM61.33,50.4L61.25,50.89L61.15,51.35L61.04,51.79L60.92,52.2L60.78,52.59L60.63,52.95L60.46,53.3L60.28,53.62L60.08,53.91L59.86,54.19L59.62,54.45L59.36,54.69L59.08,54.91L58.78,55.11L58.47,55.29L58.12,55.46L57.76,55.61L57.37,55.75L56.96,55.87L56.52,55.98L56.06,56.08L55.57,56.16L55.06,56.23L55.57,56.3L56.06,56.39L56.52,56.48L56.96,56.59L57.37,56.72L57.76,56.85L58.12,57.01L58.46,57.17L58.78,57.36L59.08,57.56L59.36,57.78L59.62,58.02L59.86,58.28L60.08,58.55L60.28,58.85L60.46,59.17L60.63,59.51L60.78,59.88L60.92,60.26L61.04,60.68L61.15,61.11L61.25,61.57L61.33,62.06L61.4,62.58L61.47,62.06L61.56,61.57L61.65,61.11L61.76,60.68L61.89,60.26L62.02,59.88L62.17,59.51L62.34,59.17L62.53,58.85L62.73,58.55L62.95,58.28L63.19,58.02L63.44,57.78L63.72,57.56L64.02,57.36L64.34,57.17L64.68,57.01L65.05,56.85L65.43,56.72L65.85,56.59L66.28,56.48L66.74,56.39L67.23,56.3L67.75,56.23L67.23,56.16L66.74,56.08L66.28,55.98L65.85,55.87L65.43,55.75L65.05,55.61L64.68,55.46L64.34,55.29L64.02,55.11L63.72,54.91L63.44,54.69L63.19,54.45L62.95,54.19L62.73,53.91L62.53,53.62L62.34,53.3L62.17,52.95L62.02,52.59L61.89,52.2L61.76,51.79L61.65,51.35L61.56,50.89L61.47,50.4L61.4,49.89ZM50.57,64.56L50.76,64.8L51,65.04L51.29,65.29L51.49,65.42L51.76,65.55L52.05,65.64L52.16,65.66L52.36,65.68L52.47,65.68L52.67,65.66L52.77,65.64L53.06,65.55L53.33,65.42L53.53,65.29L53.79,65.08L54,64.87L54.21,65.08L54.47,65.29L54.67,65.42L54.94,65.55L55.23,65.64L55.33,65.66L55.53,65.68L55.64,65.68L55.84,65.66L55.95,65.64L56.14,65.59L56.43,65.46L56.71,65.29L57,65.04L57.24,64.8L57.46,64.52L57.66,64.24L57.72,64.14L57.75,64.03L57.77,63.92L57.76,63.8L57.73,63.69L57.68,63.58L57.61,63.49L57.52,63.42L57.42,63.36L57.31,63.32L57.19,63.31L57.07,63.31L56.96,63.34L56.86,63.4L56.76,63.47L56.69,63.56L56.5,63.82L56.33,64.02L56.17,64.19L56.02,64.31L55.89,64.4L55.77,64.46L55.68,64.48L55.59,64.49L55.5,64.48L55.4,64.46L55.28,64.4L55.15,64.31L55,64.19L54.84,64.02L54.67,63.82L54.48,63.56L54.41,63.47L54.32,63.4L54.22,63.35L54.11,63.32L54,63.31L53.89,63.32L53.78,63.35L53.68,63.4L53.59,63.47L53.52,63.56L53.33,63.82L53.16,64.02L53,64.19L52.85,64.31L52.72,64.4L52.6,64.46L52.5,64.48L52.41,64.49L52.32,64.48L52.23,64.46L52.11,64.4L51.98,64.31L51.83,64.19L51.67,64.02L51.5,63.82L51.31,63.56L51.24,63.47L51.14,63.4L51.04,63.34L50.93,63.31L50.81,63.31L50.69,63.32L50.58,63.36L50.48,63.42L50.39,63.49L50.32,63.58L50.27,63.69L50.24,63.8L50.23,63.92L50.25,64.03L50.28,64.14L50.34,64.24Z"
++ tools:targetApi="n" />
+- android:scaleX="0.24942264"
+- android:scaleY="0.24942264">
+- <clip-path
+- android:pathData="M0.81,0.07h432v432h-432z"
+- tools:ignore="VectorRaster" />
+- android:pathData="M513.8,348.07C512.21,423.75 408.56,507.88 330.42,511.95C323.58,511.7 276.4,537.39 231.04,455.79C226.69,447.96 210.06,422.53 201.2,384.37C196,361.96 194.46,345.02 192.58,332.53C190.29,317.31 190.19,316.88 184.83,302.76C175.98,279.44 175.37,276.52 174.13,251.17C173.43,236.95 173.92,216.03 174.97,212.48C175.57,210.54 176.91,207.73 181.71,208.17C189.42,208.89 199.86,214.55 219.87,225.78C234.82,234.17 240.41,237.52 243.52,239.28C246.24,239.3 246.05,238.51 252.15,233.12C264.14,222.52 269.72,217.81 286.39,209.15C290.8,206.87 295.8,205.62 296.19,204.89C296.72,203.91 296.44,200.92 295.07,193.79C290.68,171.07 287.59,143.26 287.51,135.29C287.47,130.94 287.96,129.28 290.18,128.93C290.92,128.81 291.86,128.83 293.03,128.96C297.48,129.43 305.19,132.11 313.73,135.29C326.4,140 341.54,146.87 352.02,155.31C360.15,161.86 368.46,169.02 377.87,173.53C465.3,208.17 526.3,293.07 513.8,348.07ZM324.83,230.07C330.18,230.07 333.25,231.75 336.83,236.57C340.74,242.44 339.41,252.82 335.33,255.57C329.51,259.48 321.42,259.1 315.83,251.57C311.43,244.72 313.83,234.82 317.83,232.07C319.83,230.69 322.92,230.06 324.83,230.07ZM243.83,290.57C249.18,290.56 254.74,293.24 258.33,298.07C262.33,304.07 263.46,314.61 256.88,319.15C250.3,323.7 239.64,322.32 235.44,313.93C231.04,305.13 232.85,296.15 237.33,293.07C238.89,291.99 241.87,290.57 243.83,290.57Z"
+- tools:targetApi="o" />
+
+TMessagesProj/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
++ <background android:drawable="@color/fork_launcher_background" />
+- <background android:drawable="@color/ic_launcher_background" />
+
+TMessagesProj/src/main/res/values-uk/strings_neko.xml
++ <string name="NekogramRunning">MurkoGram запущений</string>
+- <string name="NekogramRunning">Nekogram запущений</string>
++ <string name="UpdateNekogram">Оновити MurkoGram</string>
+- <string name="UpdateNekogram">Оновити Nekogram</string>
++ <string name="NekogramVersion">MurkoGram %1$s\nБазується на Nekogram і Telegram %2$s\nРозроблений %3$s</string>
+- <string name="NekogramVersion">Nekogram %1$s\nБазується на Telegram %2$s\nРозроблений %3$s</string>
++ <string name="UpdateInstalledNotification">Оновлення завершено, натисніть, щоб відкрити застосунок.</string>
+- <string name="UpdateInstalledNotification">Оновлення завершено, натисніть для перезапуску додатка.</string>
++ <string name="AppLinkNotVerifiedMessage">Щоб відкрити посилання t.me у MurkoGram на Android 12 та вище, вам необхідно вручну додати таке посилання до списку перевірених.</string>
+- <string name="AppLinkNotVerifiedMessage">Щоб відкрити посилання t.me у Nekogram на Android 12 та вище, вам необхідно вручну додати таке посилання до списку перевірених.</string>
++ <string name="PassQREncryption">Зіскануйте через MurkoGram, щоб увійти.</string>
+- <string name="PassQREncryption">Зіскануйте через Nekogram, щоб увійти.</string>
+
+TMessagesProj/src/main/res/values-v21/styles.xml
++ <item name="android:windowSplashScreenIconBackgroundColor">@color/fork_launcher_background</item>
+- <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+
+TMessagesProj/src/main/res/values/color_launcher.xml
++ <color name="fork_launcher_background">#5B2EE5</color>
+
+TMessagesProj/src/main/res/values/strings_neko.xml
++ <string name="Nekogram" translatable="false">MurkoGram</string>
++ <string name="NekogramBeta" translatable="false">MurkoGram</string>
+- <string name="Nekogram" translatable="false">Nekogram</string>
+- <string name="NekogramBeta" translatable="false">Nekogram Beta</string>
++ <string name="NekogramRunning">MurkoGram is running</string>
+- <string name="NekogramRunning">Nekogram is running</string>
++ <string name="Page1Message2">MurkoGram is an **unofficial** messaging app\nthat uses Telegram\'s API.</string>
+- <string name="Page1Message2">Nekogram is an **unofficial** messaging app\nthat uses Telegram\'s API.</string>
++ <string name="UpdateNekogram">Update MurkoGram</string>
+- <string name="UpdateNekogram">Update Nekogram</string>
++ <string name="NekogramVersion">MurkoGram %1$s\nBased on Nekogram and Telegram %2$s\nDesigned by %3$s</string>
+- <string name="NekogramVersion">Nekogram %1$s\nBased on Telegram %2$s\nDesigned by %3$s</string>
++ <string name="AppLinkNotVerifiedMessage">For Android 12 and newer, you need to manually add link to verified links in order to open t.me links in MurkoGram.</string>
+- <string name="AppLinkNotVerifiedMessage">For Android 12 and newer, you need to manually add link to verified links in order to open t.me links in Nekogram.</string>
++ <string name="PassQREncryption">Scan with MurkoGram to log in.</string>
+- <string name="PassQREncryption">Scan with Nekogram to log in.</string>
+
+TMessagesProj_App/build.gradle
++ telemetry = false
++ debuggable project.hasProperty("debuggable")
++ if (project.hasProperty("buildAbi")) {
++ universalApk false
++ include project.property("buildAbi")
+
+TMessagesProj_App/src/main/AndroidManifest.xml
++ <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
++ <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
++ <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
++ <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE" tools:node="remove" />
++ <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true" />
++ <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false" />
++ <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
++ <service android:name="android.net.http.MetaDataHolder" android:enabled="false" android:exported="false" tools:ignore="MissingClass">
++ <meta-data android:name="android.net.http.EnableTelemetry" android:value="false" />
++ <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" android:exported="false" tools:node="merge">
++ <meta-data android:name="backend:com.google.android.datatransport.cct.CctBackendFactory" tools:node="remove" />
+
+build-logic/convention/src/main/kotlin/org/telegram/plugin/TelegramBuildAppPlugin.kt
++ output.outputFileName.set("MurkoGram-${output.versionName.get()}-${baseVersionCode}-${abiName}.apk")
+- output.outputFileName.set("Nekogram-${output.versionName.get()}-${baseVersionCode}-${abiName}.apk")
